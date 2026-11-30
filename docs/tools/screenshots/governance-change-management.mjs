@@ -150,7 +150,7 @@ async function as(user) {
   return sessions[user].page;
 }
 const dialog = page => page.getByRole('dialog').or(page.getByRole('alertdialog')).last();
-const crUrl = id => `/dashboard/changes/${id}`;
+const crUrl = id => `/console/changes/${id}`;
 /** 섹션 제목이 화면 위쪽에 오도록 스크롤한다. */
 async function scrollTo(page, heading, offset = 100) {
   const el = page.getByText(heading, { exact: true }).first();
@@ -199,7 +199,7 @@ async function run() {
   // 맨 먼저 찍는다 — 아래 변경 요청이 적용되면 컬럼이 늘어 스키마 변경 표(최대 높이 360px)가 안에서 스크롤된다.
   if (want('create-schema-change', 'insert-schema-table', 'create-approval-line')) {
     const page = await as('mjkim');
-    await goto(page, `/dashboard/changes/new?dataset_id=${DS}`);
+    await goto(page, `/console/changes/new?dataset_id=${DS}`);
     await page.locator('#cr-title').fill('대여 주문 테이블 컬럼 정비');
     await page.getByLabel('store_id 타입').fill('INT');
     await page.locator('tr').filter({ hasText: 'legacy_flag' }).getByRole('button', { name: '컬럼 삭제' }).click();
@@ -241,7 +241,7 @@ async function run() {
   // 스키마를 바꾸지 않고 만들 때의 확인 창(만들지 않는다)
   if (want('no-schema-change-confirm')) {
     const page = await as('mjkim');
-    await goto(page, `/dashboard/changes/new?dataset_id=${DS}`);
+    await goto(page, `/console/changes/new?dataset_id=${DS}`);
     await page.locator('#cr-title').fill('대여 주문 테이블 점검 기록');
     await page.locator('#cr-rollback-plan').fill('해당 없음');
     await page.locator('#cr-business-justification').fill('분기 정기 점검');
@@ -488,13 +488,13 @@ async function run() {
   // 내 결재함 — 사이드바 배지와 승인 · 반려 버튼(admin 차례인 C)
   if (want('my-approvals')) {
     const page = await as('admin');
-    await goto(page, '/dashboard/my-approvals');
+    await goto(page, '/console/my-approvals');
     await shot(page, `${AREA}/my-approvals`);
   }
   // 데이터셋 상세 › 더보기 › 변경 요청 탭
   if (want('dataset-tab')) {
     const page = await as('mjkim');
-    await goto(page, `/dashboard/datasets/${DS}`);
+    await goto(page, `/console/datasets/${DS}`);
     await page.getByRole('button', { name: '더보기' }).click();
     await page.getByRole('menuitem', { name: '변경 요청' }).click();
     await settle(page);
@@ -504,7 +504,7 @@ async function run() {
   // 변경 관리 목록 — 요청자(mjkim)의 "내 요청" 탭: 결재중 · 반려됨 · 적용예정 · 적용완료 · 임시저장
   if (want('list')) {
     const page = await as('mjkim');
-    await goto(page, '/dashboard/changes');
+    await goto(page, '/console/changes');
     await page.getByRole('tab', { name: /내 요청/ }).click();
     await settle(page);
     await page.mouse.move(700, 30);
@@ -523,7 +523,7 @@ async function run() {
   // 설정 › 연동 › 변경관리 — 참조자 통지 활성화와 채널
   if (want('settings-referrer-notify')) {
     const page = await as('admin');
-    await goto(page, '/dashboard/settings?tab=change');
+    await goto(page, '/console/settings?tab=change');
     await shot(page, `${AREA}/settings-referrer-notify`);
   }
 }

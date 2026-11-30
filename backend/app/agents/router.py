@@ -11,7 +11,6 @@
 경로 매칭에서 가로채이지 않는다. 쓰기 권한은 ``_assert_agent_editor`` (관리자·등록자·소유자) 기준이다.
 """
 
-import hashlib
 import json
 import logging
 from typing import Literal
@@ -21,7 +20,7 @@ from fastapi.responses import PlainTextResponse, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agents import bulk, card_import, discovery, manifest, service, views
+from app.agents import bulk, card_import, discovery, manifest, policy_cache, service, views
 from app.agents.models import AIAgent
 from app.agents.schemas import (
     AgentResourceUsage,
@@ -37,6 +36,7 @@ from app.agents.schemas import (
     AIAgentDiscoveryResponse,
     AIAgentEvalCreate,
     AIAgentEvalResponse,
+    AIAgentInvocationBatch,
     AIAgentInvocationIngest,
     AIAgentLineageCreate,
     AIAgentLineageResponse,
@@ -63,6 +63,7 @@ from app.agents.schemas import (
 )
 from app.core.auth import AdminUser, CurrentUser, OptionalUser, PermissionDenied, TokenUser
 from app.core.database import get_session
+from app.core.rate_limit import check_telemetry_rate
 from app.permissions.router import check_feature, require_feature
 
 logger = logging.getLogger(__name__)
@@ -756,14 +757,30 @@ async def add_ai_agent_eval(current: CurrentUser,
 async def ingest_ai_agent_invocation(
     _caller: CurrentUser, name: str, req: AIAgentInvocationIngest, session: AsyncSession = Depends(get_session)
 ):
-    """외부 런타임이 호출 텔레메트리를 push 한다(관측 캐시/평판 갱신)."""
-    logger.info("POST /ai-agents/%s/invocations: status=%s", name, req.status)
+    """외부 런타임이 호출 텔레메트리를 push 한다(미터링 누적 — 관측 캐시·평판은 백그라운드 갱신)."""
+    logger.debug("POST /ai-agents/%s/invocations: status=%s", name, req.status)
+    check_telemetry_rate(_caller.username)
     registered = await _assert_telemetry_sender(session, name, _caller)
     if not registered or not await service.ingest_invocation(session, name, req):
         # 카탈로그에 없는 에이전트 — 응답은 404 그대로, 이름은 '미등록 에이전트'로 기록
         await discovery.record(session, name, "invocation", _caller.username, req.consumer)
         raise HTTPException(status_code=404, detail=_NOT_FOUND.format(name=name))
     return {"status": "ok"}
+
+
+@router.post("/{name}/invocations/batch")
+async def ingest_ai_agent_invocation_batch(
+    _caller: CurrentUser, name: str, req: AIAgentInvocationBatch, session: AsyncSession = Depends(get_session)
+):
+    """호출 텔레메트리 묶음(최대 1000건)을 한 요청으로 받는다. 속도 제한은 건수만큼 센다."""
+    logger.debug("POST /ai-agents/%s/invocations/batch: %d건", name, len(req.items))
+    check_telemetry_rate(_caller.username, cost=len(req.items))
+    registered = await _assert_telemetry_sender(session, name, _caller)
+    count = await service.ingest_invocations(session, name, req.items) if registered else None
+    if count is None:
+        await discovery.record(session, name, "invocation", _caller.username, req.items[0].consumer)
+        raise HTTPException(status_code=404, detail=_NOT_FOUND.format(name=name))
+    return {"status": "ok", "count": count}
 
 
 @router.get("/{name}/metering", response_model=AIAgentMeteringResponse)
@@ -818,19 +835,17 @@ async def get_ai_agent_policy(name: str, request: Request, session: AsyncSession
     응답 ``ETag`` 는 번들 내용의 해시다. 다음 요청에 ``If-None-Match`` 로 보내면 바뀌지 않았을 때 본문 없이 304 를 돌려준다.
     ``policy_version`` 폴링도 그대로 쓸 수 있다.
     """
-    bundle = await service.get_policy_bundle(session, name)
-    if not bundle:
+    # 정책 세대가 그대로면 미리 만든 번들·ETag 를 쓴다 — 바뀐 것이 없으면 조립 없이 304 (app.agents.policy_cache)
+    cached = await policy_cache.get_bundle(session, name)
+    if not cached:
         logger.info("GET /ai-agents/%s/policy: 404", name)
         raise HTTPException(status_code=404, detail=_NOT_FOUND.format(name=name))
-    # 응답 모델 직렬화와 같게 별칭(by_alias)으로 — 도구 스키마 키는 'schema'
-    body = bundle.model_dump_json(by_alias=True)
-    etag = '"' + hashlib.sha256(body.encode()).hexdigest()[:32] + '"'
-    headers = {"ETag": etag, "Cache-Control": "no-cache"}
-    if _etag_matches(request.headers.get("if-none-match"), etag):
-        logger.info("GET /ai-agents/%s/policy: 304", name)
+    headers = {"ETag": cached.etag, "Cache-Control": "no-cache"}
+    if _etag_matches(request.headers.get("if-none-match"), cached.etag):
+        logger.debug("GET /ai-agents/%s/policy: 304", name)
         return Response(status_code=304, headers=headers)
-    logger.info("GET /ai-agents/%s/policy: 200 version=%s", name, bundle.policy_version)
-    return Response(content=body, media_type="application/json", headers=headers)
+    logger.debug("GET /ai-agents/%s/policy: 200 version=%s", name, cached.policy_version)
+    return Response(content=cached.body, media_type="application/json", headers=headers)
 
 
 @router.post("/{name}/hook-events", response_model=HookEventResponse)
@@ -838,7 +853,8 @@ async def ingest_ai_agent_hook_event(
     _caller: CurrentUser, name: str, req: HookEventIngest, session: AsyncSession = Depends(get_session)
 ):
     """외부 런타임의 인라인 훅이 집행 결과(허용/차단/마스킹/HITL 등)를 보고한다."""
-    logger.info("POST /ai-agents/%s/hook-events: %s/%s", name, req.stage, req.decision)
+    logger.debug("POST /ai-agents/%s/hook-events: %s/%s", name, req.stage, req.decision)
+    check_telemetry_rate(_caller.username)
     registered = await _assert_telemetry_sender(session, name, _caller)
     ev = await service.ingest_hook_event(session, name, req) if registered else None
     if not ev:

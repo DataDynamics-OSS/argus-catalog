@@ -739,17 +739,18 @@ async def get_policy_bundle(name: str, request: Request, session: AsyncSession =
         await _guard_deployment(current, session, name)
     if not dep:
         _404(_DEP_404.format(name=name))
-    body = await bundle_mod.build_bundle(session, dep)
-    etag = bundle_mod.bundle_etag(body)
+    # 정책 세대가 그대로면 조립·직렬화·해시 없이 캐시한 번들·ETag 를 쓴다(DEF-MCP-002)
+    body, etag = await bundle_mod.cached_bundle(session, dep)
     headers = {"ETag": etag, "Cache-Control": "no-cache"}
     if token:
         before = bundle_mod.pull_state(dep, etag)
-        bundle_mod.record_pull(dep, etag=etag, instance_id=request.headers.get("X-Argus-Instance-Id"))
-        await session.flush()
-        if dep.policy_mode == "enforce" and before != "applied":
-            # policy_not_applied finding 자동 해소
-            await policy.evaluate_findings(session, dep)
-        await session.commit()
+        # 같은 번들을 거듭 받아가면 1분에 한 번만 기록한다. 관측 컬럼이라 배포 updated_at 은 그대로(DEF-MCP-001)
+        if bundle_mod.record_pull(dep, etag=etag, instance_id=request.headers.get("X-Argus-Instance-Id")):
+            await session.flush()
+            if dep.policy_mode == "enforce" and before != "applied":
+                # policy_not_applied finding 자동 해소 — 그 종류만 다시 본다
+                await policy.evaluate_policy_applied(session, dep)
+            await session.commit()
     if bundle_mod.etag_matches(request.headers.get("If-None-Match"), etag):
         logger.debug("정책 번들 변경 없음(304): deployment=%s etag=%s", name, etag)
         return Response(status_code=304, headers=headers)

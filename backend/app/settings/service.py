@@ -150,6 +150,11 @@ _CHANGE_DEFAULTS: list[tuple[str, str, str]] = [
 _QUALITY_DEFAULTS: list[tuple[str, str, str]] = [
     ("quality_source_timezone", "Asia/Seoul",
      "원천 데이터 시간대 (IANA 이름 또는 +09:00) — 시간대 없는 시각 값 해석(FRESHNESS)"),
+    # 기관 공통 기본값(TODO-091) — 규칙이 비워 두면 진단할 때 이 값을 쓴다
+    ("quality_default_yn_values", '["Y","N"]', "여부 컬럼의 허용 값(JSON 배열) — 여부 도메인의 허용 값 규칙을 비우면 이 값"),
+    ("quality_default_date_format", "YYYYMMDD", "날짜 표준 형식 — 날짜 형식 · 날짜 범위 규칙의 형식을 비우면 이 값"),
+    # 배치 이력 보존 기간(TODO-089) — 지난 끝난 작업 실행을 1시간마다 지운다. 0 이면 지우지 않음
+    ("quality_job_run_retention_days", "365", "품질 진단 작업 이력 보존 기간(일, 0 이면 지우지 않음)"),
 ]
 
 # 카탈로그 기본값: 일반 사용자(비관리자)의 데이터셋 직접 등록 — 기본 꺼짐(관리자·동기화 계정만 등록)
@@ -157,16 +162,26 @@ DATASET_CREATE_BY_USERS_KEY = "catalog_dataset_create_by_users"
 _CATALOG_DEFAULTS: list[tuple[str, str, str]] = [
     (DATASET_CREATE_BY_USERS_KEY, "false",
      "일반 사용자(비관리자)의 데이터셋 직접 등록 허용 여부 — 켜도 기능 권한 datasets.create 는 계속 적용"),
+    # 서버 표시 시간대(TODO-157) — 알림 문구 · 품질 리포트 · 데이터 카드 등 서버가 만드는 글의 시각(app/settings/display_tz.py)
+    ("catalog_display_timezone", "Asia/Seoul",
+     "서버 표시 시간대 (IANA 이름 또는 +09:00) — 알림 문구의 기한 날짜, 품질 리포트 · 데이터 카드 시각"),
 ]
 
 
 # 사이드바 브랜드(TODO-145) — 사이드바 위 제품명 · 회사명 문구와 눌렀을 때 갈 주소.
 # 제품명이 비면 "Argus Catalog", 회사명이 비면 회사명 줄을 숨기고, 주소가 비면 데이터셋 목록(카드 보기)으로 간다.
+# 포털 이름(TODO-UI-012)은 사용자 포털(/portal) 헤더 · 탭 제목 — 비면 "데이터·AI 카탈로그 포털".
+# 포털 안내 띠(TODO-UI-023)는 포털 헤더 맨 위 한 줄 문구 — 끄면 띠를 숨기고, 문구가 비면 기본 문구.
 BRANDING_DEFAULT_TITLE = "Argus Catalog"
+BRANDING_DEFAULT_PORTAL_TITLE = "데이터·AI 카탈로그 포털"
+BRANDING_DEFAULT_PORTAL_NOTICE = "사내 데이터 · API · AI 모델을 찾고 신청해서 쓰는 사용자 포털입니다."
 _BRANDING_DEFAULTS: list[tuple[str, str, str]] = [
     ("branding_title", BRANDING_DEFAULT_TITLE, "사이드바 제품명 — 비우면 Argus Catalog"),
     ("branding_subtitle", "Data Dynamics Inc", "사이드바 제품명 아래 문구(회사명) — 비우면 숨김"),
     ("branding_link_url", "", "사이드바 브랜드를 눌렀을 때 갈 주소(http(s):// 는 새 탭, / 로 시작하면 화면 안) — 비우면 데이터셋 카드 보기"),
+    ("branding_portal_title", BRANDING_DEFAULT_PORTAL_TITLE, "사용자 포털(/portal) 헤더 · 탭 제목 — 비우면 데이터·AI 카탈로그 포털"),
+    ("branding_portal_notice_enabled", "true", "사용자 포털(/portal) 헤더 맨 위 안내 띠를 보일지 (true/false)"),
+    ("branding_portal_notice", BRANDING_DEFAULT_PORTAL_NOTICE, "사용자 포털(/portal) 헤더 맨 위 안내 띠 문구 — 비우면 기본 문구"),
 ]
 
 

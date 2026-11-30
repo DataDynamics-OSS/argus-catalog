@@ -124,7 +124,7 @@ async def _more(sm, tables: dict[str, list[dict] | None]) -> dict[str, int]:
         base = (await s.execute(select(cm.Dataset))).scalars().first()
         out = {}
         for qualified, rules in tables.items():
-            d = cm.Dataset(urn=f"pg-1.{qualified}.dataset", name=qualified.split(".")[-1],
+            d = cm.Dataset(urn=f"urn:argus:dataset:pg-1:{qualified}", name=qualified.split(".")[-1],
                            datasource_id=base.datasource_id, catalog_id=base.catalog_id,
                            qualified_name=f"pg-1.{qualified}")
             s.add(d)
@@ -176,14 +176,10 @@ def test_resolve_targets_and_preview(tmp_path) -> None:
     _run(sm, remove)
     assert ids["audit.events"] not in resolve([_t(type="catalog", catalog_id=cat)])
 
-    whole = [_t(type="catalog", catalog_id=cat)]
-    p = _run(sm, lambda s: jobs.preview(s, whole, []))
-    assert (p.datasets_total, p.datasets_with_rules) == (3, 2)
-    p = _run(sm, lambda s: jobs.preview(s, whole, ["YN"]))
-    assert (p.datasets_total, p.datasets_with_rules) == (3, 1)
-
-    schemas = _run(sm, lambda s: jobs.list_schemas(s, cat))
-    assert [(o.schema_name, o.datasets) for o in schemas] == [("audit", 1), ("public", 2)]
+    whole = resolve([_t(type="catalog", catalog_id=cat)])
+    assert len(whole) == 3
+    assert len(_run(sm, lambda s: jobs._with_rules(s, whole, []))) == 2
+    assert len(_run(sm, lambda s: jobs._with_rules(s, whole, ["YN"]))) == 1
 
 
 # ---------------------------------------------------------------------------
@@ -399,10 +395,10 @@ def test_api_job_lifecycle(tmp_path, monkeypatch) -> None:
     assert [j["id"] for j in client.get("/api/v1/quality/jobs").json()] == [job_id]
     assert client.get(f"/api/v1/quality/jobs/{job_id}").json()["name"] == "주간 진단"
     assert client.get("/api/v1/quality/jobs/999").status_code == 404
-    assert client.get("/api/v1/quality/jobs/schemas", params={"catalog_id": cat}).json() == [
-        {"schema_name": "audit", "datasets": 2}, {"schema_name": "public", "datasets": 2}]
-    assert client.post("/api/v1/quality/jobs/preview", json={
-        "targets": body["targets"], "indicators": ["YN"]}).json() == {"datasets_total": 3, "datasets_with_rules": 2}
+    # 등록 화면이 더는 쓰지 않는 대상 미리보기 · 스키마 · 규칙 목록 API 는 없앴다(TODO-092)
+    assert client.get("/api/v1/quality/jobs/schemas", params={"catalog_id": cat}).status_code in (404, 405, 422)
+    assert client.post("/api/v1/quality/jobs/preview", json={"targets": body["targets"]}).status_code in (404, 405)
+    assert client.post("/api/v1/quality/jobs/rules", json={"targets": body["targets"]}).status_code in (404, 405)
 
     updated = client.put(f"/api/v1/quality/jobs/{job_id}", json={
         **body, "name": "수동 진단", "schedule_type": "NONE", "indicators": []})
@@ -641,8 +637,8 @@ def test_domain_decides_which_indicator_a_rule_counts_for(tmp_path, monkeypatch)
     from app.quality import reports
 
     sm, cat, ids = _setup(tmp_path)
-    whole = [_t(type="catalog", catalog_id=cat)]
-    count = lambda keys: _run(sm, lambda s: jobs.preview(s, whole, keys)).datasets_with_rules  # noqa: E731
+    whole = _run(sm, lambda s: jobs.resolve_dataset_ids(s, [_t(type="catalog", catalog_id=cat)]))
+    count = lambda keys: len(_run(sm, lambda s: jobs._with_rules(s, whole, keys)))  # noqa: E731
     assert (count(["YN"]), count(["CODE"])) == (2, 0), "use_yn 은 이름으로 여부"
 
     async def _mark_code(s):
@@ -664,48 +660,6 @@ def test_domain_decides_which_indicator_a_rule_counts_for(tmp_path, monkeypatch)
     assert trend.points[-1].indicators == {"CODE": 6.25}
 
 
-def test_rules_overview_lists_what_each_indicator_checks(tmp_path) -> None:
-    """등록 화면 — 대상 데이터셋이 지표마다 가진 규칙(컬럼·기준). 규칙이 있는 지표만, 정해진 순서로."""
-    sm, cat, ids = _setup(tmp_path)
-
-    async def _add(s):
-        s.add(QualityRule(dataset_id=ids["public.customers"], rule_name="가입일", check_type="DATE_FORMAT",
-                          column_name="join_ymd", expected_value="YYYY/MM/DD", threshold=100, severity="WARNING",
-                          is_active="true"))
-        s.add(QualityRule(dataset_id=ids["public.customers"], rule_name="꺼 둔 규칙", check_type="DATE_FORMAT",
-                          column_name="x", expected_value="YYYY", threshold=100, severity="WARNING", is_active="false"))
-        s.add(QualityRule(dataset_id=ids["public.customers"], rule_name="배치 전용", check_type="CUSTOM_SQL",
-                          expected_value="select 0", threshold=100, severity="WARNING", is_active="true"))
-        await s.commit()
-    _run(sm, _add)
-
-    whole = [_t(type="catalog", catalog_id=cat)]
-    overview = _run(sm, lambda s: jobs.rules_overview(s, whole))
-    assert [(g.indicator, g.rules_total, g.datasets, g.truncated) for g in overview] == [
-        ("REQUIRED", 2, 2, False), ("DATE", 1, 1, False), ("YN", 2, 2, False)]
-    date = overview[1].rules[0]
-    assert (date.dataset_name, date.column_name, date.check_type, date.expected_value) == (
-        "customers", "join_ymd", "DATE_FORMAT", "YYYY/MM/DD")
-    # 대상을 좁히면 그 데이터셋의 규칙만
-    audit = _run(sm, lambda s: jobs.rules_overview(s, [_t(type="schema", catalog_id=cat, schema_name="audit")]))
-    assert [(g.indicator, g.rules_total) for g in audit] == [("YN", 1)]
-    assert _run(sm, lambda s: jobs.rules_overview(s, [])) == []
-
-    # 많으면 앞의 일부만 싣고 개수는 그대로
-    jobs_limit = jobs.RULES_PER_INDICATOR
-    try:
-        jobs.RULES_PER_INDICATOR = 1
-        cut = _run(sm, lambda s: jobs.rules_overview(s, whole))
-        assert [(g.indicator, g.rules_total, len(g.rules), g.truncated) for g in cut] == [
-            ("REQUIRED", 2, 1, True), ("DATE", 1, 1, False), ("YN", 2, 1, True)]
-    finally:
-        jobs.RULES_PER_INDICATOR = jobs_limit
-
-    client = _api(sm)
-    body = client.post("/api/v1/quality/jobs/rules", json={"targets": [{"type": "catalog", "catalog_id": cat}]})
-    assert body.status_code == 200 and [g["indicator"] for g in body.json()] == ["REQUIRED", "DATE", "YN"]
-
-
 def test_job_measures_only_rules_of_chosen_definitions(tmp_path, monkeypatch) -> None:
     """품질 진단 작업이 미리 정의한 품질 지표를 고르면 그 지표가 할당된 규칙만 진단한다."""
     sm, cat, ids = _setup(tmp_path)
@@ -725,12 +679,9 @@ def test_job_measures_only_rules_of_chosen_definitions(tmp_path, monkeypatch) ->
         return d.id, unused.id
     yn_id, unused_id = _run(sm, _define)
 
-    whole = [_t(type="catalog", catalog_id=cat)]
-    p = _run(sm, lambda s: jobs.preview(s, whole, [], [yn_id]))
-    assert (p.datasets_total, p.datasets_with_rules) == (4, 1)
-
-    grouped = _run(sm, lambda s: jobs.rules_overview(s, whole, "definition"))
-    assert [(g.definition_id, g.rules_total, g.datasets) for g in grouped] == [(yn_id, 1, 1), (None, 3, 3)]
+    whole = _run(sm, lambda s: jobs.resolve_dataset_ids(s, [_t(type="catalog", catalog_id=cat)]))
+    assert len(whole) == 4
+    assert _run(sm, lambda s: jobs._with_rules(s, whole, [], [yn_id])) == {ids["public.customers"]}
 
     with pytest.raises(ValueError, match="없는 품질 지표"):
         _create(sm, cat, name="없는 지표", definition_ids=[9999])
@@ -748,6 +699,9 @@ def test_job_measures_only_rules_of_chosen_definitions(tmp_path, monkeypatch) ->
     # 고르지 않은 규칙은 분모에도 넣지 않는다(DEF-149)
     assert run.status == "SUCCEEDED" and (run.rules_total, run.rules_evaluated) == (1, 1)
     assert (run.checked_count, run.error_count) == (100, 4)
+    # 실행 상세의 규칙별 결과는 규칙의 품질 지표 이름을 함께 준다(TODO-094)
+    from app.quality import service
+    assert [r.definition_name for r in _run(sm, lambda s: service.get_run_results(s, run.id))] == ["여부 Y/N"]
     # 작업 이력 한 줄 — 데이터셋 실행이 하나뿐이면 그 실행·데이터셋·규칙 수·품질 점수를 함께 준다
     done = _run(sm, lambda s: jobs.get_job_run(s, started.id))
     assert (done.run_id, done.dataset_id, done.dataset_name) == (run.id, ids["public.customers"], "customers")
@@ -838,3 +792,14 @@ def test_check_and_profile_of_a_dataset_can_wait_together(tmp_path) -> None:
         _run(sm, lambda s: runs.create_run(s, orders, "alice", kind=runs.PROFILE_KIND))
     with pytest.raises(runs.RunConflictError, match="진단"):
         _run(sm, lambda s: runs.create_run(s, orders, "alice"))
+
+
+def test_cancelled_profiles_are_not_counted_as_failed(tmp_path) -> None:
+    """DEF-DQ-001 — 중지한 프로파일 실행은 실패가 아니라 중지로 센다(진단 실행의 DEF-156 과 같게)."""
+    sm, cat, ids = _setup(tmp_path)
+    job = _create(sm, cat, indicators=["REQUIRED"], include_profile=True)
+    started = _run(sm, lambda s: jobs.run_now(s, job.id, "bob"))
+    cancelled = _run(sm, lambda s: jobs.cancel_job_run(s, started.id, "carol"))
+    assert cancelled.status == "CANCELLED"
+    assert (cancelled.profiles_failed, cancelled.profiles_cancelled) == (0, 4)
+    assert (cancelled.runs_failed, cancelled.runs_cancelled) == (0, 2)

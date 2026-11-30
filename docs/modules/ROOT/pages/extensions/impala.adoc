@@ -1,0 +1,134 @@
+= Impala Query Agent
+
+ASM 기반의 *bytecode instrumentation agent* 입니다. impalad JVM 에 `-javaagent` 로 붙어 Impala Frontend 의
+`createExecRequest` 메서드를 계측하고, 쿼리 이벤트를 비동기로 Query Service 에 보냅니다.
+
+== 요구사항
+
+* Impala 4.0+ (Apache Impala, Java Frontend). Impala 3.x (CDP 7.x) 도 호환합니다.
+* *impalad 를 띄우는 JVM: JDK 8+.* Agent 는 Java 8 바이트코드(`--release 8`)로 빌드되고 HTTP 전송에
+  `HttpURLConnection` 을 쓰므로, JDK 8 로 기동하는 Impala 4.x 공식 이미지에도 붙습니다.
+* 빌드: JDK 9+ (`--release 8` 옵션 때문)
+
+Apache Impala 4.5.3 프런트엔드에서 JDK 8(이미지 기본 JVM)과 JDK 17 양쪽으로 동작을 확인했습니다.
+
+== 빌드
+
+[source,bash]
+----
+mvn clean install
+----
+
+빌드가 끝나면 `target/impala-query-agent-1.0.0.jar` 가 만들어집니다. ASM 과 Jackson 이 셰이드되어 들어 있고,
+매니페스트에 `Premain-Class` 가 지정되어 있습니다.
+
+== 동작 원리
+
+.Impala 쿼리 이벤트 전송
+image::diagrams/extensions-impala-01.png[Impala 쿼리 이벤트 전송,role="diagram"]
+
+ASM 계측 대상은 다음과 같습니다.
+
+* *클래스* — `org.apache.impala.service.Frontend`
+* *메서드* — `createExecRequest` 의 public 오버로드만 계측합니다(private 오버로드는 건너뜀).
+  ** Impala 3.x — `createExecRequest(TQueryCtx, StringBuilder)`
+  ** Impala 4.0+ — `createExecRequest(PlanCtx)` → `PlanCtx.getQueryContext()` 로 TQueryCtx 를 꺼냄
+* *데이터 접근* — Reflection 을 씁니다(Thrift 클래스 컴파일 의존성 없음).
+* *버전 자동 감지* — 첫 인자의 타입으로 3.x / 4.x 를 판별합니다.
+
+`TQueryCtx.client_request.stmt`, `session.connected_user`, `session.delegated_user`, `query_id` 와
+`TExecRequest.query_exec_request.query_plan` 의 구조는 3.x ~ 4.x 에서 같습니다.
+
+== 수집 정보
+
+[cols="2,4"]
+|===
+| 필드 | 설명
+
+| `queryId` | Impala 쿼리 ID. `TQueryCtx.query_id` 의 `hi:lo` 를 16자리 16진수로 표기합니다(예: `7d1b07fe12345678:0000000000000001`). Cloudera Manager 에 보이는 ID 와 같습니다. 꺼낼 수 없으면 생략합니다
+| `timestamp` | 쿼리 시작 시각 (epoch ms)
+| `query` | SQL 텍스트 (`TQueryCtx.client_request.stmt`)
+| `plan` | 실행 계획 (`TExecRequest.query_exec_request.query_plan`)
+| `connectedUser` | 인증된 연결 사용자
+| `delegateUser` | 위임 사용자 (proxy 사용 시)
+| `effectiveUser` | 실제 실행 사용자 (delegate 가 있으면 delegate, 없으면 connected)
+| `platformId` | Argus Catalog 플랫폼 ID (Agent 파라미터)
+|===
+
+[source,json]
+----
+{
+  "queryId": "7d1b07fe12345678:0000000000000001",
+  "timestamp": 1742536200000,
+  "query": "INSERT INTO db.summary SELECT c.name, sum(o.amount) FROM db.orders o JOIN db.customers c ON o.cid = c.id GROUP BY c.name",
+  "plan": "01:EXCHANGE [UNPARTITIONED]\n|  ...\n00:SCAN HDFS [db.orders o]\n   ...",
+  "connectedUser": "alice",
+  "delegateUser": "bob",
+  "effectiveUser": "bob",
+  "platformId": "impala-19d0bfe954e3fd2cd"
+}
+----
+
+Agent 는 쿼리 *계획 단계* 에서 이벤트를 만들기 때문에 실행 결과(성공·실패)는 알 수 없습니다. Query Service 는 이 이벤트를
+상태 `PLANNED` 로 저장합니다. `queryId` 가 있으면 그 값을 이력의 쿼리 ID 로 써서 같은 쿼리가 다시 들어와도 한 행으로 병합하고,
+없으면(구 Agent 등) 내용으로 만든 `agent-<sha256>` 형식의 ID 를 씁니다. 리니지는 Query Service 가 SQL 을 파싱해 만듭니다.
+
+TQueryCtx 를 꺼낼 수 없는 호출(예: 계획 컨텍스트가 비어 있는 경우)은 `Cannot resolve TQueryCtx from: …` 를 한 번 남기고 전송을 건너뜁니다.
+
+== 설정
+
+Agent 는 Impala Daemon 의 JVM 옵션으로 붙입니다. 파라미터는 `이름=값` 을 콤마로 이어 씁니다.
+
+[source,bash]
+----
+JAVA_TOOL_OPTIONS="-javaagent:/opt/argus-catalog-collectors/impala/impala-query-agent-1.0.0.jar=targetUrl=http://<query-service>:4620/collector/impala/query,platformId=impala-19d0bfe954e3fd2cd,token=change-me"
+----
+
+[cols="2,1,1,4"]
+|===
+| 파라미터 | 필수 | 기본값 | 설명
+
+| `targetUrl` | Yes | - | Query Service 의 `http://<호스트>:4620/collector/impala/query`
+| `platformId` | Yes | - | Argus Catalog 플랫폼 ID
+| `enabled` | No | `true` | Agent 사용 여부
+| `token` | 서버에 토큰 설정 시 Yes | - | Query Service 의 `ARGUS_QS_COLLECTOR_TOKEN` 과 같은 값. 헤더 `X-Argus-Collector-Token` 으로 보내며, 비우면 보내지 않습니다
+| `queueCapacity` | No | `10000` | 전송 큐 상한(건, 1~100000). 가득 차면 새 이벤트를 버립니다(impalad 힙 보호). 100000 초과는 100000 으로, 0 이하·숫자가 아닌 값은 기본값으로 바꿉니다
+|===
+
+[NOTE]
+====
+Agent 초기화(`premain`)가 어떤 이유로든 실패하면 stderr 에 원인을 남기고 *Agent 만 꺼지며* impalad 는 정상 기동합니다.
+계측된 메서드 안에서 생긴 오류도 Impala 로 전파하지 않습니다. 콘솔 메시지는 영문이며 `[ImpalaQueryAgent]` 접두어가 붙습니다.
+====
+
+=== Cloudera Manager
+
+*Cloudera Manager → Impala → Configuration → Impala Daemon Java Configuration Options for Impala Daemon*
+(또는 Safety Valve)에 다음을 추가합니다.
+
+----
+-javaagent:/opt/argus-catalog-collectors/impala/impala-query-agent-1.0.0.jar=targetUrl=http://<query-service>:4620/collector/impala/query,platformId=impala-19d0bfe954e3fd2cd
+----
+
+== 배포 순서
+
+수집기 패키지(`argus-catalog-collectors`, RPM · tar.gz)를 설치했다면 JAR 은
+`/opt/argus-catalog-collectors/impala/impala-query-agent-*.jar` 에 이미 있습니다.
+
+. 빌드한 `impala-query-agent-1.0.0.jar` 를 *모든 Impala Daemon 노드* 의 같은 경로에 배포합니다.
+. JVM 옵션을 추가한 뒤 Impala 서비스를 재시작합니다.
+. impalad 로그(stderr)에 `Agent loaded.` 와 `Instrumenting method: createExecRequest(…)` 가 찍혔는지 확인합니다.
+. 쿼리를 실행하고 Query Service 의 Impala 이력에 행이 생기는지 확인합니다.
+
+[WARNING]
+====
+같은 Impala 에 Query Service 의 Cloudera Manager 폴러(`ARGUS_QS_IMPALA_CM_ENABLED`)를 함께 켜면 같은 쿼리가 두 번 저장될 수 있습니다.
+수집 경로는 하나만 씁니다. 자세한 내용은 xref:extensions/query-service.adoc#cm-poller[Query Service] 를 참고합니다.
+====
+
+== 주의사항
+
+* 전송은 데몬 스레드에서 비동기로 이뤄지므로 Impala 의 쿼리 처리에는 영향을 주지 않습니다.
+* ASM·Jackson 은 maven-shade-plugin 으로 relocate 하여 Impala 내부 라이브러리와 충돌하지 않습니다.
+* Reflection 기반이라 대상 메서드나 필드가 없으면 null 로 처리해 버전 간 호환성을 유지합니다.
+* 큐 드롭 로그는 1·1000·2000…번째, 전송 실패 로그는 1·100·200…번째만 남습니다.

@@ -35,7 +35,7 @@ async function toastsGone(page) {
 }
 /** 데이터셋 상세를 탭 지정으로 열고 그래프가 그려질 때까지 기다린다. */
 async function openTab(page, id, tab) {
-  await goto(page, `/dashboard/datasets/${id}?tab=${tab}`);
+  await goto(page, `/console/datasets/${id}?tab=${tab}`);
   await page.locator('.react-flow__node').first().waitFor();
   await settle(page, 1200);
   await page.mouse.move(1300, 130);
@@ -129,7 +129,7 @@ try {
   // ---- 2. 리니지 추가(임시 데이터셋 sales.orders → sales.order_summary) ----------------------
 
   // 리니지 추가 ② 데이터셋 · 관계 유형 · 파이프라인
-  await goto(page, `/dashboard/datasets/${ORD}?tab=lineage`);
+  await goto(page, `/console/datasets/${ORD}?tab=lineage`);
   await page.getByRole('button', { name: '리니지 추가' }).first().click();
   const d = dialog(page);
   await d.getByText('소스 (상위)').click();

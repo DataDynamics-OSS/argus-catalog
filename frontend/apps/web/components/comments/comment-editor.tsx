@@ -4,7 +4,7 @@
  * 댓글 작성용 풀 기능 TipTap 에디터.
  *
  * 확장: StarterKit + Underline + Link + ResizableImage + Table 4종 +
- *       TextAlign + TaskList/Item + TextStyle + Color + Indent + Placeholder.
+ *       TextAlign + TaskList/Item + TextStyle + Color + Indent + Placeholder (+ Mention, 댓글만).
  * Toolbar: 텍스트 서식 / 색상 / 이모지 / 헤딩 / 목록 / 정렬 / 블록 / 링크·이미지 /
  *          표 / Undo·Redo.
  * 부가 기능: 이미지 paste & drop 자동 압축(base64), 표 우클릭 컨텍스트 메뉴, 격자 표 삽입,
@@ -20,6 +20,7 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model"
 import { Underline } from "@tiptap/extension-underline"
 import { Link } from "@tiptap/extension-link"
 import { Placeholder } from "@tiptap/extension-placeholder"
+import { CommentMention } from "./mention"
 import { Table } from "@tiptap/extension-table"
 import { TableRow } from "@tiptap/extension-table-row"
 import { TableHeader } from "@tiptap/extension-table-header"
@@ -93,6 +94,8 @@ type CommentEditorProps = {
   hideActions?: boolean
   /** 에디터 생성 시 인스턴스 전달(외부에서 표 삽입 등 명령 실행용). */
   onReady?: (editor: Editor) => void
+  /** `@` 사용자 멘션 — 저장할 때 멘션된 사람에게 알림이 가는 곳(댓글)에서만 켠다(TODO-081). */
+  mentions?: boolean
 }
 
 // paste / drop 한 이미지 파일들을 압축 → base64 → image node 로 삽입.
@@ -130,6 +133,7 @@ export function CommentEditor({
   onChange,
   hideActions = false,
   onReady,
+  mentions = false,
 }: CommentEditorProps) {
   const [category, setCategory] = useState(initialCategory)
   const [submitting, setSubmitting] = useState(false)
@@ -195,8 +199,9 @@ export function CommentEditor({
       // paragraph / heading 에 indent 정수 속성 부여.
       IndentExtension,
       Placeholder.configure({ placeholder }),
+      ...(mentions ? [CommentMention] : []),
     ],
-    [placeholder],
+    [placeholder, mentions],
   )
 
   const editorProps = useMemo<EditorProps>(
@@ -231,7 +236,9 @@ export function CommentEditor({
           // 기본 ``font-size: 0.857em`` (~12px) 도 ``text-sm`` 으로 본문과 통일.
           "[&_table]:border-collapse [&_table]:my-2 [&_table]:text-sm " +
           "[&_table_th]:border [&_table_th]:bg-muted/50 [&_table_th]:px-2 [&_table_th]:py-1 " +
-          "[&_table_td]:border [&_table_td]:px-2 [&_table_td]:py-1",
+          "[&_table_td]:border [&_table_td]:px-2 [&_table_td]:py-1 " +
+          // 멘션(TODO-081)
+          "[&_span[data-type=mention]]:rounded [&_span[data-type=mention]]:bg-primary/10 [&_span[data-type=mention]]:px-1 [&_span[data-type=mention]]:font-medium [&_span[data-type=mention]]:text-primary",
       },
       // 이미지 클립보드 paste / drag-drop — 압축 후 base64 inline.
       handlePaste(view, event) {

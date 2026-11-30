@@ -157,7 +157,9 @@ def test_plan_carries_source_timezone_into_judge() -> None:
 
 def test_seed_default_is_asia_seoul() -> None:
     seeded = {cat: {k: v for k, v, _ in items} for cat, items in settings_service._all_defaults()}
-    assert seeded["quality"] == {"quality_source_timezone": "Asia/Seoul"}
+    assert seeded["quality"] == {
+        "quality_source_timezone": "Asia/Seoul", "quality_default_yn_values": '["Y","N"]',
+        "quality_default_date_format": "YYYYMMDD", "quality_job_run_retention_days": "365"}
     assert service.DEFAULT_SOURCE_TIMEZONE == "Asia/Seoul"
 
 
@@ -192,7 +194,8 @@ def test_settings_endpoints(tmp_path) -> None:
     admin = _client(sm, admin=True)
 
     # 행이 없으면 기본값
-    assert admin.get(base).json() == {"source_timezone": "Asia/Seoul"}
+    defaults = {"default_yn_values": ["Y", "N"], "default_date_format": "YYYYMMDD", "job_run_retention_days": 365}
+    assert admin.get(base).json() == {"source_timezone": "Asia/Seoul", **defaults}
 
     async def tz_now():
         async with sm() as s:
@@ -207,8 +210,8 @@ def test_settings_endpoints(tmp_path) -> None:
     assert r.status_code == 422 and "알 수 없는 시간대" in r.json()["detail"]
     # 저장 → 조회·서비스 반영
     r = admin.put(base, json={"source_timezone": " UTC "})
-    assert r.status_code == 200 and r.json() == {"source_timezone": "UTC"}
-    assert admin.get(base).json() == {"source_timezone": "UTC"}
+    assert r.status_code == 200 and r.json() == {"source_timezone": "UTC", **defaults}
+    assert admin.get(base).json() == {"source_timezone": "UTC", **defaults}
     assert asyncio.run(tz_now()) is timezone.utc
 
     # DB 에 잘못된 값이 들어가 있어도 기본값으로 동작(검사 실패 아님)

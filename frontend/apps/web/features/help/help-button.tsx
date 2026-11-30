@@ -17,6 +17,7 @@ export function HelpButton() {
           variant="ghost"
           size="icon"
           className="h-9 w-9"
+          data-tour="help"
           aria-label={`도움말: ${help.title} (새 창)`}
           onClick={() => openHelp(help.url, help.title)}
         >

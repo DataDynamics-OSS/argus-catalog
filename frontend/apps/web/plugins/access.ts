@@ -1,4 +1,4 @@
-// 플러그인 화면 접근 판단 — 호스트 라우트(/dashboard/x/[...slug])가 사용한다.
+// 플러그인 화면 접근 판단 — 호스트 라우트(/console/x/[...slug])가 사용한다.
 //
 // 사이드바(components/app-sidebar-nav.tsx)와 같은 기준으로 판단한다:
 //   1) 메뉴 아이템이 adminOnly 면 관리자만 — grantedBy 기능을 받은 사람은 예외
@@ -10,7 +10,7 @@ import { urlToMenuKey } from "@/lib/permission-registry"
 
 /** slug 경로(예: "acme/billing")에 대응하는 플러그인 화면 URL. */
 export function pluginScreenUrl(slugPath: string): string {
-  return `/dashboard/x/${slugPath}`
+  return `/console/x/${slugPath}`
 }
 
 export function canAccessPluginScreen(

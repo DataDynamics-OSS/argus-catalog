@@ -192,6 +192,7 @@ export function CommentItem({
         {/* Content — RichTextViewer 가 prose 스타일 + highlight.js 적용을 모두 담당. 수정 중이면 에디터. */}
         {editing ? (
           <CommentEditor
+            mentions
             onSubmit={handleEdit}
             initialContent={comment.content}
             initialCategory={comment.category}
@@ -231,6 +232,7 @@ export function CommentItem({
       {canWrite && showReplyEditor && (
         <div className="mb-2 ml-6">
           <CommentEditor
+            mentions
             onSubmit={handleReply}
             placeholder={`${authorDisplayName} 님에게 댓글…`}
             submitLabel="댓글"

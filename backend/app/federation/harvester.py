@@ -10,6 +10,7 @@ peer 마다 임베딩 모델이 달라 cross-instance 유사도 비교가 깨지
 """
 
 import asyncio
+import json
 import logging
 import time
 from datetime import datetime, timedelta, timezone
@@ -20,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.html_sanitize import sanitize_rich_html
+from app.core.urn import federated_key
 from app.embedding.registry import get_provider
 from app.federation import capabilities, samples
 from app.federation.models import (
@@ -325,6 +327,8 @@ async def _harvest_locked(
 
         # --- 2.5단계: 샘플 미러링(SAMPLE) — 선택적, best-effort ---
         await _harvest_samples(session, instance, run, is_full)
+        # 배포본 — 허브 표시 해제 · peer 비노출이면 증분에서 안 건드린 행까지 비운다(TODO-096)
+        await _purge_hidden_distributions(session, instance)
 
         # --- 3단계: 정리/리니지(FINALIZE) ---
         run.phase = "FINALIZE"
@@ -450,7 +454,7 @@ async def _upsert_dataset(
     ``existing`` 이 주어지면(페이지 단위 선조회) 그 안에서 기존 행을 찾고, 새로 만든 행도
     등록해 같은 페이지 안의 중복 URN 이 두 번 insert 되지 않게 한다.
     """
-    federated_urn = f"{instance.instance_key}::{ds.urn}"
+    federated_urn = federated_key(instance.instance_key, ds.urn)
     source_text = build_source_text(ds)
 
     if existing is None:
@@ -472,10 +476,77 @@ async def _upsert_dataset(
     row.qualified_name = _clip(ds.qualified_name, 500)
     row.origin = _clip(ds.origin, 50)
     row.field_count = len(ds.fields)
+    row.distributions = mirror_distributions(ds.distributions, keep=_shows_distributions(instance))
     row.source_text = source_text
     row.remote_created_at = ds.created_at
     row.remote_updated_at = ds.updated_at
     return changed
+
+
+def _shows_distributions(instance: FederatedInstance) -> bool:
+    """허브(소비자)가 이 peer 의 배포본을 표시하는지 — 표시 선택이 없으면(NULL) 전부 표시."""
+    fields = _parse_display_fields(instance.display_fields)
+    return fields is None or "distributions" in fields
+
+
+async def _purge_hidden_distributions(session: AsyncSession, instance: FederatedInstance) -> int:
+    """허브가 배포본을 표시하지 않거나 peer 가 노출하지 않으면 이 peer 미러의 배포본을 모두 비운다. 비운 행 수 반환.
+
+    증분 가져오기는 바뀐 데이터셋만 다시 쓰므로, 표시 선택 · 노출 정책을 바꾼 뒤 남은 예전 배포본을 여기서 지운다.
+    peer 노출 항목 조회가 실패하면(판단 불가) 그대로 둔다 — 샘플(``_harvest_samples``)과 같은 기준.
+    """
+    from app.federation import client
+
+    stored = (await session.execute(
+        select(func.count()).select_from(FederatedDataset).where(
+            FederatedDataset.instance_id == instance.id, FederatedDataset.distributions.is_not(None),
+        )
+    )).scalar() or 0
+    if not stored:  # 지울 것이 없으면 peer 에 묻지 않는다
+        return 0
+    hide = not _shows_distributions(instance)
+    if not hide:
+        try:
+            caps = await client.fetch_export_capabilities(instance)
+            hide = not capabilities.is_exposed("distributions", caps.exposed)
+        except Exception as e:  # noqa: BLE001 — 판단 불가면 유지
+            logger.debug("peer capabilities 조회 실패 — 배포본 정리 건너뜀 [%s]: %s", instance.instance_key, e)
+            return 0
+    if not hide:
+        return 0
+    result = await session.execute(
+        update(FederatedDataset)
+        .where(FederatedDataset.instance_id == instance.id, FederatedDataset.distributions.is_not(None))
+        .values(distributions=None)
+    )
+    await session.commit()
+    if result.rowcount:
+        logger.info("미러 배포본 정리 [%s]: %d건", instance.instance_key, result.rowcount)
+    return result.rowcount or 0
+
+
+def mirror_distributions(items, *, keep: bool = True) -> str | None:
+    """peer 가 보낸 배포본 목록 → 미러에 저장할 JSON 배열 문자열(TODO-096). 없으면 None.
+
+    peer 값은 신뢰하지 않으므로 로컬 승격(``importer._copy_distributions``)과 같은 검사를 거친다 — 알려진 칸만,
+    타입·길이를 맞추고 ``normalize_distribution``(접속 URL 필수, http(s) 주소, 체크섬 형식)을 통과한 것만.
+    peer 가 '배포본' 항목을 노출하지 않거나(``items`` 가 None) 허브가 표시하지 않으면(``keep=False``) 저장된 값도 지운다 —
+    노출을 끈 뒤에도 허브가 예전 주소를 계속 들고 있지 않게.
+    """
+    if not keep or not isinstance(items, list):
+        return None
+    from app.catalog.ai_ready_export import DIST_FIELDS, normalize_distribution
+    from app.federation.importer import _clean_distribution
+
+    out: list[dict] = []
+    for d in items:
+        if not isinstance(d, dict):
+            continue
+        try:
+            out.append(normalize_distribution(_clean_distribution(d, DIST_FIELDS)))
+        except ValueError as e:
+            logger.debug("미러 배포본 건너뜀(형식 오류): %s", e)
+    return json.dumps(out, ensure_ascii=False) if out else None
 
 
 async def _prune_missing(

@@ -114,6 +114,22 @@ async def _fetch_distributions(session: AsyncSession, dataset_id: int) -> list[d
     ]
 
 
+async def _fetch_distributions_bulk(session: AsyncSession, dataset_ids: list[int]) -> dict[int, list[dict]]:
+    """여러 데이터셋의 배포본을 한 번에 — {dataset_id: [배포본 dict…]}(순서 ``ordinal`` 대로, 없으면 빈 목록)."""
+    from app.catalog.ai_ready_export import DIST_FIELDS
+    from app.catalog.models import DatasetDistribution
+
+    out: dict[int, list[dict]] = {i: [] for i in dataset_ids}
+    rows = (await session.execute(
+        select(DatasetDistribution)
+        .where(DatasetDistribution.dataset_id.in_(dataset_ids))
+        .order_by(DatasetDistribution.dataset_id, DatasetDistribution.ordinal, DatasetDistribution.id)
+    )).scalars().all()
+    for d in rows:
+        out[d.dataset_id].append({k: getattr(d, k) for k in DIST_FIELDS})
+    return out
+
+
 # 확장 메타데이터로 노출하는 Dataset 컬럼(로컬 상세가 보여주는 전체 항목).
 _EXTENDED_FIELDS = (
     "summary", "display_name", "note",
@@ -264,6 +280,11 @@ async def build_export_datasets(
         )).all():
             fields_by_ds[f.dataset_id].append(f)
 
+    # 배포본 — '배포본' 항목을 노출할 때만 페이지 단위로 한 번에(HARVEST 미러, TODO-096)
+    dists_by_ds: dict[int, list[dict]] | None = None
+    if rows and "distributions" in exposed:
+        dists_by_ds = await _fetch_distributions_bulk(session, list(fields_by_ds))
+
     items: list[FederatedExportDataset] = []
     for r in rows:
         fields_rows = fields_by_ds[r.id]
@@ -278,6 +299,7 @@ async def build_export_datasets(
                                      description=f.description)
                 for f in fields_rows
             ],
+            distributions=dists_by_ds.get(r.id, []) if dists_by_ds is not None else None,
         )
         items.append(FederatedExportDataset.model_validate(
             capabilities.filter_export_item(item.model_dump(), exposed)

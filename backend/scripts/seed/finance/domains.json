@@ -1,0 +1,20 @@
+[
+  {"domain_name": "번호", "domain_group": "문자형", "data_type": "VARCHAR", "data_length": 30, "description": "업무 번호 · 식별 번호"},
+  {"domain_name": "코드", "domain_group": "문자형", "data_type": "VARCHAR", "data_length": 20, "description": "코드 그룹의 코드 값"},
+  {"domain_name": "명칭", "domain_group": "문자형", "data_type": "VARCHAR", "data_length": 200, "description": "일반 이름"},
+  {"domain_name": "내용", "domain_group": "문자형", "data_type": "VARCHAR", "data_length": 4000, "description": "서술형 내용"},
+  {"domain_name": "주소", "domain_group": "문자형", "data_type": "VARCHAR", "data_length": 500, "description": "도로명 · 지번 주소"},
+  {"domain_name": "전화번호", "domain_group": "문자형", "data_type": "VARCHAR", "data_length": 20, "description": "하이픈 포함 전화번호 (예: 010-1234-5678)"},
+  {"domain_name": "여부", "domain_group": "문자형", "data_type": "CHAR", "data_length": 1, "description": "Y 또는 N"},
+  {"domain_name": "일자", "domain_group": "날짜형", "data_type": "DATE", "description": "연월일 (YYYY-MM-DD)"},
+  {"domain_name": "일시", "domain_group": "날짜형", "data_type": "TIMESTAMP", "description": "연월일 시분초 (KST)"},
+  {"domain_name": "수량", "domain_group": "숫자형", "data_type": "INTEGER", "description": "정수 개수"},
+  {"domain_name": "순번", "domain_group": "숫자형", "data_type": "INTEGER", "description": "1부터 시작하는 순서"},
+  {"domain_name": "계좌번호", "domain_group": "문자형", "data_type": "VARCHAR", "data_length": 20, "description": "하이픈 없는 계좌번호(개인정보)"},
+  {"domain_name": "카드번호", "domain_group": "문자형", "data_type": "CHAR", "data_length": 16, "description": "마스킹 저장(앞 6 · 뒤 4자리만)"},
+  {"domain_name": "금액", "domain_group": "숫자형", "data_type": "DECIMAL", "data_precision": 18, "data_scale": 2, "description": "통화 금액(외화 소수 둘째 자리)"},
+  {"domain_name": "금리", "domain_group": "숫자형", "data_type": "DECIMAL", "data_precision": 7, "data_scale": 4, "description": "연 이율(%) (예: 4.2500)"},
+  {"domain_name": "환율", "domain_group": "숫자형", "data_type": "DECIMAL", "data_precision": 12, "data_scale": 4, "description": "1 외화당 원화 (예: 1385.5000)"},
+  {"domain_name": "신용점수", "domain_group": "숫자형", "data_type": "SMALLINT", "description": "개인 신용평점 1 ~ 1000"},
+  {"domain_name": "은행코드", "domain_group": "문자형", "data_type": "CHAR", "data_length": 3, "description": "금융결제원 표준 은행코드 3자리"}
+]

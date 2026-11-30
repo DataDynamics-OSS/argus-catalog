@@ -55,7 +55,7 @@ class RegisteredModel(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     # 3-part 이름: catalog.schema.model (예: "argus.ml.iris_classifier")
     name = Column(String(255), nullable=False, unique=True)
-    # URN: {name}.{ENV}.model (예: "argus.ml.iris_classifier.PROD.model")
+    # URN: urn:argus:model:{name} (예: "urn:argus:model:argus.ml.iris_classifier")
     urn = Column(String(500), nullable=False, unique=True)
     # 데이터소스와의 선택적 연결 (nullable — ML 모델은 데이터소스에 속하지 않을 수 있음)
     datasource_id = Column(Integer, ForeignKey("catalog_datasources.id", ondelete="SET NULL"),
@@ -72,6 +72,8 @@ class RegisteredModel(Base):
     max_version_number = Column(Integer, nullable=False, default=0)
     # "active" 또는 "deleted" (소프트 삭제)
     status = Column(String(20), nullable=False, default="active")
+    # 누적 다운로드 수(비정규화) — 다운로드 기록 때 원자적으로 +1, updated_at 은 바꾸지 않는다(DEF-MDL-001)
+    download_count = Column(BigInteger, nullable=False, default=0, server_default="0")
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
     created_by = Column(String(200))

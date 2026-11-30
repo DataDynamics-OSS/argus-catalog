@@ -71,6 +71,10 @@ const VIEWER_PROSE_CLASS =
   "[&_ul[data-type=taskList]]:list-none [&_ul[data-type=taskList]]:pl-0 " +
   "[&_li[data-type=taskItem]]:flex [&_li[data-type=taskItem]]:items-start [&_li[data-type=taskItem]]:gap-1 " +
   "[&_li[data-type=taskItem]>label]:mt-1 " +
+  // 멘션(TODO-081)
+  "[&_span[data-type=mention]]:rounded [&_span[data-type=mention]]:bg-primary/10 [&_span[data-type=mention]]:px-1 [&_span[data-type=mention]]:font-medium [&_span[data-type=mention]]:text-primary " +
+  // 불러오지 않은 외부 이미지 자리(TODO-169, sanitize.ts)
+  "[&_a[data-external-image]]:rounded [&_a[data-external-image]]:border [&_a[data-external-image]]:border-dashed [&_a[data-external-image]]:px-1.5 [&_a[data-external-image]]:text-xs [&_a[data-external-image]]:text-muted-foreground " +
   // 이미지
   "[&_img]:max-w-full [&_img]:h-auto [&_img]:rounded"
 

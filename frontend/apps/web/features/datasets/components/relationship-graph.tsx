@@ -1,7 +1,7 @@
 "use client"
 
 import { Tip } from "@/components/tip"
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react"
 import {
   ReactFlow,
   Background,
@@ -62,7 +62,11 @@ type GraphData = { nodes: GraphNode[]; edges: GraphEdge[] }
 // Custom node — 데이터셋 카드 (focus 강조, datasource 색)
 // ---------------------------------------------------------------------------
 
+/** 노드 이름 링크 — 콘솔은 콘솔 상세 관계 탭, 사용자 포털은 포털 상세로(TODO-UI-010). */
+const RelHrefContext = createContext<(id: number) => string>((id) => datasetHref(id, "relationships"))
+
 function RelNode({ data }: { data: GraphNode }) {
+  const hrefFor = useContext(RelHrefContext)
   const pc = getDatasourceColor(data.datasourceType)
   // 노드 비율은 리니지 탭(DatasetNode)과 동일하게 맞춘다.
   const emphasis = data.isFocus
@@ -81,7 +85,7 @@ function RelNode({ data }: { data: GraphNode }) {
       <div className="flex items-center gap-2 mb-1">
         <Database className={`h-4 w-4 flex-shrink-0 ${pc.icon}`} />
         <Link
-          href={datasetHref(data.id, "relationships")}
+          href={hrefFor(data.id)}
           className="text-sm font-semibold text-foreground hover:underline truncate"
         >
           {data.name}
@@ -229,7 +233,7 @@ function edgeWeight(joinCount: number) {
 
 const DEPTHS = [1, 2, 3] as const
 
-export function RelationshipGraph({ datasetId }: { datasetId: number }) {
+export function RelationshipGraph({ datasetId, hrefFor }: { datasetId: number; hrefFor?: (id: number) => string }) {
   const [depth, setDepth] = useState(1)
   const [data, setData] = useState<GraphData | null>(null)
   const [loading, setLoading] = useState(true)
@@ -317,7 +321,7 @@ export function RelationshipGraph({ datasetId }: { datasetId: number }) {
     )
   }
 
-  return (
+  const graph = (
     <div style={{ height: 560 }} className="relative">
       {/* 홉 조절 컨트롤 */}
       <div className="absolute left-3 top-3 z-10 flex items-center gap-2">
@@ -381,4 +385,5 @@ export function RelationshipGraph({ datasetId }: { datasetId: number }) {
       </div>
     </div>
   )
+  return hrefFor ? <RelHrefContext.Provider value={hrefFor}>{graph}</RelHrefContext.Provider> : graph
 }

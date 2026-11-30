@@ -33,6 +33,7 @@ from app.permissions.models import Permission
 from app.usermgr import ownership
 from app.usermgr import router as umr
 from app.usermgr import service as usvc
+from app.notifications.models import UserNotification
 from app.usermgr.models import ArgusRole, ArgusUser, ArgusUserPreference
 
 
@@ -46,7 +47,7 @@ def _fast_hash(monkeypatch):
 @pytest.fixture
 async def factory(monkeypatch):
     engine = create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool)
-    tables = [Permission.__table__, ArgusRole.__table__, ArgusUser.__table__, ArgusUserPreference.__table__] + [a.model.__table__ for a in ownership._registry()]
+    tables = [Permission.__table__, ArgusRole.__table__, ArgusUser.__table__, ArgusUserPreference.__table__, UserNotification.__table__] + [a.model.__table__ for a in ownership._registry()]
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all, tables=tables)
     make = async_sessionmaker(engine, expire_on_commit=False)
@@ -333,3 +334,19 @@ async def test_delete_user_removes_preferences(factory):
     async with factory() as s:
         subs = (await s.execute(select(ArgusUserPreference.sub))).scalars().all()
     assert subs == [str(keep)]
+
+
+async def test_delete_user_removes_notifications(factory):
+    """DEF-AUTH-003 — 사용자를 지우면 그 아이디의 내 알림도 지운다. 같은 아이디로 새 계정을 만들어도 이전 알림이 보이지 않는다."""
+    await _add(factory, "boss", role="argus-admin")
+    uid = await _add(factory, "gone")
+    await _add(factory, "stay")
+    async with factory() as s:
+        s.add_all([UserNotification(recipient="gone", kind="ALERT", title="이전 사람 알림"),
+                   UserNotification(recipient="stay", kind="ALERT", title="남는 알림")])
+        await s.commit()
+    async with factory() as s:
+        assert await usvc.delete_user(s, uid)
+    async with factory() as s:
+        left = (await s.execute(select(UserNotification.recipient))).scalars().all()
+    assert left == ["stay"]

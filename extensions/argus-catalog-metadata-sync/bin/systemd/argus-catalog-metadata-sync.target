@@ -1,0 +1,7 @@
+# argus-catalog-metadata-sync.target — argus-catalog-metadata-sync 서비스 묶음. systemctl start argus-catalog-metadata-sync.target 으로 모두 올립니다.
+[Unit]
+Description=Argus Catalog Metadata Sync (all services)
+Wants=argus-catalog-metadata-sync.service
+
+[Install]
+WantedBy=multi-user.target

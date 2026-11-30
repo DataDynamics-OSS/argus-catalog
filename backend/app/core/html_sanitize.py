@@ -87,11 +87,15 @@ _cleaner = nh3.Cleaner(
 )
 
 
+# 체크박스가 아닌 input — nh3 는 type 속성만 지워 빈 입력 칸이 남는다(DEF-CMT-001). 정화 뒤 요소째 지운다.
+_NON_CHECKBOX_INPUT = re.compile(r'<input\b(?![^>]*\btype="checkbox")[^>]*>', re.IGNORECASE)
+
+
 def sanitize_rich_html(value: str | None) -> str | None:
     """리치 텍스트 HTML 정화. None·빈 값·태그 없는 텍스트는 그대로 돌려준다."""
     if not value or not _TAG_LIKE.search(value):
         return value
-    return _cleaner.clean(value)
+    return _NON_CHECKBOX_INPUT.sub("", _cleaner.clean(value))
 
 
 _BLOCK_END = re.compile(r"<br\s*/?>|</(?:p|div|li|h[1-6]|blockquote|pre|tr|table)\s*>", re.IGNORECASE)

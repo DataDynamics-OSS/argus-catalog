@@ -21,8 +21,11 @@ import {
   SelectValue,
 } from "@workspace/ui/components/select"
 import { Textarea } from "@workspace/ui/components/textarea"
-import { DATE_FORMAT_CHOICES, listedDateFormat } from "@/features/datasets/quality-rules"
-import { saveQualityDefinition, type QualityDefinition, type QualityIndicator } from "@/features/quality/api"
+import { codeGroupRef, DATE_FORMAT_CHOICES, listedDateFormat } from "@/features/datasets/quality-rules"
+import {
+  fetchQualityCodeGroups, saveQualityDefinition, type QualityCodeGroupOption, type QualityDefinition, type QualityIndicator,
+} from "@/features/quality/api"
+import { QualityCodeGroupSelect } from "@/features/quality/components/code-group-select"
 import { QualityCategorySelect, QualityCheckTypeSelect } from "@/features/quality/components/quality-category-select"
 import { QualitySqlPreviewBox } from "@/features/quality/components/quality-sql-preview"
 import {
@@ -31,6 +34,7 @@ import {
   definitionPayload,
   DEFINITION_TYPE_META,
   typeForCategory,
+  usesOrgDefault,
   type DefinitionForm,
 } from "@/features/quality/definitions"
 import { toast, notifyError } from "@/lib/notify"
@@ -38,6 +42,8 @@ import { TagInput } from "@/components/tag-input"
 import { decodeList, encodeList } from "@/lib/text-list"
 
 const CUSTOM = "__custom__"
+/** 날짜 형식 선택 상자의 "기관 표준 날짜 형식" — 기준값을 비워 저장한다 */
+const STANDARD = "__standard__"
 const EMPTY: DefinitionForm = {
   name: "", category: "", checkType: "", expected: "", threshold: "100", severity: "WARNING", description: "",
 }
@@ -56,12 +62,16 @@ export function QualityDefinitionDialog({ open, definition, template = null, ind
   const [form, setForm] = useState<DefinitionForm>(EMPTY)
   const [dateCustom, setDateCustom] = useState(false)
   const [saving, setSaving] = useState(false)
+  // 허용 값을 표준 코드 그룹으로 정하는가(TODO-160) — 그룹 목록은 그 방식을 고를 때 한 번 불러온다
+  const [codeGroupMode, setCodeGroupMode] = useState(false)
+  const [codeGroups, setCodeGroups] = useState<QualityCodeGroupOption[] | null>(null)
   const categories = useMemo(() => definableCategories(indicators), [indicators])
 
   useEffect(() => {
     if (!open) return
     setDateCustom(false)
     const from = definition ?? template?.source
+    setCodeGroupMode(from?.check_type === "ACCEPTED_VALUES" && codeGroupRef(from.expected_value) != null)
     setForm(from ? {
       name: template && !definition ? template.name : from.name, category: from.category, checkType: from.check_type,
       expected: from.expected_value ?? "", threshold: String(from.threshold),
@@ -69,10 +79,19 @@ export function QualityDefinitionDialog({ open, definition, template = null, ind
     } : EMPTY)
   }, [open, definition, template])
 
+  useEffect(() => {
+    if (!open || !codeGroupMode || codeGroups !== null) return
+    fetchQualityCodeGroups().then(setCodeGroups).catch((e) => {
+      setCodeGroups([])
+      notifyError(e, "표준 코드 그룹을 불러오지 못했습니다.")
+    })
+  }, [open, codeGroupMode, codeGroups])
+
   const set = (patch: Partial<DefinitionForm>) => setForm((f) => ({ ...f, ...patch }))
   const category = categories.find((c) => c.key === form.category)
   const meta = DEFINITION_TYPE_META[form.checkType]
-  const error = definitionFormError(form)
+  const groupPicking = codeGroupMode && form.checkType === "ACCEPTED_VALUES"
+  const error = groupPicking && codeGroupRef(form.expected) == null ? "표준 코드 그룹을 고르세요." : definitionFormError(form)
 
   const pickCategory = (key: string) => {
     const next = categories.find((c) => c.key === key)
@@ -140,14 +159,16 @@ export function QualityDefinitionDialog({ open, definition, template = null, ind
                 <div className="grid gap-1.5">
                   <Label className="text-sm">{meta.expectedLabel}</Label>
                   <Select
-                    value={showCustomDate ? CUSTOM : (listedDateFormat(form.expected) ?? "")}
+                    value={showCustomDate ? CUSTOM : (listedDateFormat(form.expected) ?? STANDARD)}
                     onValueChange={(v) => {
                       setDateCustom(v === CUSTOM)
-                      if (v !== CUSTOM) set({ expected: v })
+                      if (v !== CUSTOM) set({ expected: v === STANDARD ? "" : v })
                     }}
                   >
                     <SelectTrigger className="h-9"><SelectValue placeholder="형식을 고르세요" /></SelectTrigger>
                     <SelectContent>
+                      {/* 비워 두면 진단할 때 설정 › 데이터 품질의 기관 표준 날짜 형식을 쓴다 */}
+                      <SelectItem value={STANDARD}>기관 표준 날짜 형식 (설정 › 데이터 품질)</SelectItem>
                       {DATE_FORMAT_CHOICES.map((c) => (
                         <SelectItem key={c.value} value={c.value}>
                           {c.value} <span className="ml-2">{c.example}</span>
@@ -165,9 +186,26 @@ export function QualityDefinitionDialog({ open, definition, template = null, ind
               {meta.expected === "list" && (
                 <div className="grid gap-1.5">
                   <Label className="text-sm">{meta.expectedLabel}</Label>
-                  {/* 값 목록 — JSON 배열 문자열로 둔다(값 안의 쉼표 보존, TODO-143) */}
-                  <TagInput mono value={decodeList(form.expected)} onChange={(v) => set({ expected: encodeList(v) ?? "" })}
-                    placeholder={meta.hint} />
+                  {form.checkType === "ACCEPTED_VALUES" && (
+                    <Select value={groupPicking ? "group" : "list"}
+                      onValueChange={(v) => { setCodeGroupMode(v === "group"); set({ expected: "" }) }}>
+                      <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="list">값을 직접 넣기</SelectItem>
+                        <SelectItem value="group">데이터 표준의 코드 그룹 쓰기</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  )}
+                  {groupPicking ? (
+                    <QualityCodeGroupSelect groups={codeGroups} expected={form.expected} onChange={(v) => set({ expected: v })} />
+                  ) : (
+                    /* 값 목록 — JSON 배열 문자열로 둔다(값 안의 쉼표 보존, TODO-143) */
+                    <TagInput mono value={decodeList(form.expected)} onChange={(v) => set({ expected: encodeList(v) ?? "" })}
+                      placeholder={meta.hint} />
+                  )}
+                  {!groupPicking && usesOrgDefault(form.category, form.checkType) && (
+                    <p className="text-xs">비워 두면 진단할 때 기관 공통 여부 값(설정 › 데이터 품질, 기본 Y · N)을 씁니다.</p>
+                  )}
                 </div>
               )}
               {(meta.expected === "text" || meta.expected === "number") && (
@@ -212,6 +250,7 @@ export function QualityDefinitionDialog({ open, definition, template = null, ind
                 expected_value: meta.expected === "none" ? null : (form.expected.trim() || null),
                 threshold: meta.usesThreshold && !Number.isNaN(Number(form.threshold))
                   ? Math.min(100, Math.max(0, Number(form.threshold))) : 100,
+                domain: category.domain ?? null,
               }}
             />
           )}

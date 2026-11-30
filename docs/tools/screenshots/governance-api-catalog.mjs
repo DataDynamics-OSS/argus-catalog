@@ -248,8 +248,8 @@ async function ensureData(t) {
     await api(t, 'POST', '/apis/film-catalog-api/credentials',
       { scheme_name: 'catalogKey', label: '개발 키', type: 'apiKey', values: { key: 'film-catalog-dev-key' } });
     for (const [relation, target_type, target_ref, target_label] of [
-      ['consumes', 'dataset', 'sakila-mysql.sakila.film.dataset', '영화'],
-      ['consumes', 'dataset', 'sakila-mysql.sakila.actor.dataset', '배우'],
+      ['consumes', 'dataset', 'urn:argus:dataset:sakila-mysql:sakila.film', '영화'],
+      ['consumes', 'dataset', 'urn:argus:dataset:sakila-mysql:sakila.actor', '배우'],
       ['depends_on', 'api', 'store-inventory-api', '매장 재고 API'],
       ['provides', 'system', '대여 키오스크', '대여 키오스크'],
       ['provides', 'api', 'recommendation-api', '영화 추천 API'],
@@ -356,7 +356,7 @@ async function cleanup(t) {
 
 // ───────────────────────── 화면 도우미 ─────────────────────────
 
-const detail = (name, tab) => `/dashboard/apis?api=${name}${tab ? `&tab=${tab}` : ''}`;
+const detail = (name, tab) => `/console/apis?api=${name}${tab ? `&tab=${tab}` : ''}`;
 const dialog = page => page.getByRole('dialog').last();
 async function writeTmp(name, text) {
   await mkdir(TMP, { recursive: true });
@@ -388,14 +388,14 @@ async function run(page) {
 
   // API 목록 — 통계 카드 · 필터 · 표 보기
   if (want('list')) {
-    await goto(page, '/dashboard/apis?size=10');
+    await goto(page, '/console/apis?size=10');
     await page.mouse.move(700, 30);
     await shot(page, `${AREA}/list`);
   }
 
   // 통계 카드("미확인 Breaking 변경")를 눌러 필터를 건 모습 — 검색창 아래 조건 칩
   if (want('list-stat-filter')) {
-    await goto(page, '/dashboard/apis');
+    await goto(page, '/console/apis');
     await page.getByTitle('미확인 Breaking 변경 기준으로 목록 보기').click();
     await settle(page);
     await page.mouse.move(700, 700);
@@ -404,7 +404,7 @@ async function run(page) {
 
   // 카드 보기 — 부서 › 분류, 이름, 배지, 설명, 기본 주소, 엔드포인트 수 · 소유자 · 수정일
   if (want('list-card-view')) {
-    await goto(page, '/dashboard/apis?size=10&view=card');
+    await goto(page, '/console/apis?size=10&view=card');
     await page.mouse.move(700, 30);
     await page.waitForTimeout(300);
     await shot(page, `${AREA}/list-card-view`);
@@ -412,7 +412,7 @@ async function run(page) {
 
   // 행 메뉴(⋮) — 새 탭에서 열기 / 링크 복사 / URN 복사
   if (want('list-row-menu')) {
-    await goto(page, '/dashboard/apis?size=10');
+    await goto(page, '/console/apis?size=10');
     await page.getByRole('button', { name: '결제 서비스 API 메뉴' }).click();
     await page.getByRole('menu').waitFor();
     await page.waitForTimeout(300);
@@ -424,7 +424,7 @@ async function run(page) {
   // YAML 파일을 불러와 등록할 때의 미리보기(등록하지는 않는다)
   if (want('register-spec')) {
     await withTall(async page => {
-      await goto(page, '/dashboard/apis?size=10');
+      await goto(page, '/console/apis?size=10');
       await page.getByRole('button', { name: 'API 등록' }).click();
       await dialog(page).waitFor();
       await dialog(page).locator('input[type=file]').first().setInputFiles(await writeTmp('rental-stats-api.yaml', RENTAL_STATS_YAML));
@@ -438,7 +438,7 @@ async function run(page) {
 
   // 서버 주소가 상대 경로(/v1)인 스펙 — 경고와 Base URL 입력란
   if (want('register-base-url')) {
-    await goto(page, '/dashboard/apis?size=10');
+    await goto(page, '/console/apis?size=10');
     await page.getByRole('button', { name: 'API 등록' }).click();
     await dialog(page).waitFor();
     await setEditor(page, dialog(page), RELATIVE_SERVER_SPEC);
@@ -452,7 +452,7 @@ async function run(page) {
   // AsyncAPI 문서를 스펙 탭에 넣었을 때의 안내
   if (want('register-asyncapi-rejected')) {
     await withTall(async page => {
-      await goto(page, '/dashboard/apis?size=10');
+      await goto(page, '/console/apis?size=10');
       await page.getByRole('button', { name: 'API 등록' }).click();
       await dialog(page).waitFor();
       await dialog(page).locator('input[type=file]').first().setInputFiles(await writeTmp('rental-events.asyncapi.yaml', ASYNCAPI_YAML));
@@ -465,7 +465,7 @@ async function run(page) {
   // 수동 등록 탭 — 프로토콜 Webhook, 계약 문서로 AsyncAPI 원문
   if (want('register-manual')) {
     await withTall(async page => {
-      await goto(page, '/dashboard/apis?size=10');
+      await goto(page, '/console/apis?size=10');
       await page.getByRole('button', { name: 'API 등록' }).click();
       await dialog(page).waitFor();
       await dialog(page).getByRole('tab', { name: '수동 등록' }).click();
@@ -652,7 +652,7 @@ async function run(page) {
     for (const [name, method, p] of mine) await api(t, 'POST', `/apis/${name}/favorites`, { method, path: p }).catch(() => {});
     try {
       // 즐겨찾기 화면 — API 별 그룹, 서버 · 자격증명 선택
-      await goto(page, '/dashboard/apis/favorites');
+      await goto(page, '/console/apis/favorites');
       await page.mouse.move(700, 30);
       await shot(page, `${AREA}/favorites`);
 

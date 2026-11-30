@@ -1,12 +1,12 @@
 "use client"
 
 // 정의 파일 보기 — 현재 에이전트 내용을 정의 파일(agent.yaml) 형식으로 보여 주고 복사·내려받기.
-// 내용은 읽기 전용 Monaco(CodeViewer, YAML 강조·줄 번호, 글꼴 text-sm)로 표시한다.
+// 내용은 읽기 전용 Monaco(CodeViewer, YAML 강조·줄 번호, 글꼴 text-sm)로 표시한다. 복사는 뷰어의 복사 단추 하나로(TODO-030).
 // 내려받은 파일을 그대로 반영하면 '변경 없음'이 된다(GET /ai-agents/{name}/manifest).
 
 import { useEffect, useState } from "react"
-import { Copy, Download, Loader2 } from "lucide-react"
-import { errorMessage, toast } from "@/lib/notify"
+import { Download, Loader2 } from "lucide-react"
+import { errorMessage } from "@/lib/notify"
 import { CodeViewer } from "@/components/code-viewer"
 
 import { Button } from "@workspace/ui/components/button"
@@ -20,7 +20,6 @@ import {
 } from "@workspace/ui/components/dialog"
 
 import { fetchAgentManifest } from "../api"
-import { copyText } from "@/lib/clipboard"
 
 export function AIAgentsManifestDialog({
   agentName,
@@ -44,16 +43,6 @@ export function AIAgentsManifestDialog({
   }, [open, agentName])
 
   const missingRequired = !!text && /^\s+(owner|department|category): null$/m.test(text)
-
-  async function copy() {
-    if (!text) return
-    try {
-      await copyText(text)
-      toast.success("정의 파일 내용을 클립보드에 복사했습니다.")
-    } catch {
-      toast.error("클립보드에 복사하지 못했습니다.")
-    }
-  }
 
   function download() {
     if (!text) return
@@ -98,9 +87,6 @@ export function AIAgentsManifestDialog({
         )}
         <DialogFooter className="gap-2">
           <Button variant="outline" onClick={() => onOpenChange(false)}>닫기</Button>
-          <Button variant="secondary" disabled={!text} onClick={copy}>
-            <Copy className="mr-1 h-4 w-4" /> 복사
-          </Button>
           <Button disabled={!text} onClick={download}>
             <Download className="mr-1 h-4 w-4" /> 내려받기
           </Button>

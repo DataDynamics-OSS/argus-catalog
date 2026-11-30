@@ -66,7 +66,7 @@ export type FeatureEntry = {
 
 /**
  * 설정 메뉴를 여는 위임 키(TODO-123) — 백엔드 SETTINGS_DELEGATE_FEATURES 와 일치.
- * 설정 화면은 받은 키의 탭만 보인다(app/dashboard/settings/page.tsx). 인증 · CORS · 데이터셋 등록 · 변경관리 ·
+ * 설정 화면은 받은 키의 탭만 보인다(app/console/settings/page.tsx). 인증 · CORS · 데이터셋 등록 · 변경관리 ·
  * 쿼리 분석은 관리자 고정.
  */
 export const SETTINGS_DELEGATE_FEATURES = [
@@ -79,43 +79,48 @@ export const SETTINGS_DELEGATE_FEATURES = [
 // ---------------------------------------------------------------------------
 
 const CORE_MENU_REGISTRY: MenuEntry[] = [
-  { key: "dashboard", label: "대시보드", group: "데이터 카탈로그", url: "/dashboard" },
-  { key: "taxonomies", label: "분류 체계", group: "데이터 카탈로그", url: "/dashboard/taxonomies", serverWrite: true },
-  { key: "datasets", label: "데이터셋", group: "데이터 카탈로그", url: "/dashboard/datasets" },
-  { key: "catalogs", label: "카탈로그", group: "데이터 카탈로그", url: "/dashboard/catalogs" },
-  { key: "datasources", label: "데이터 소스", group: "데이터 카탈로그", url: "/dashboard/datasources" },
-  { key: "changes", label: "변경 관리", group: "데이터 카탈로그", url: "/dashboard/changes" },
-  { key: "my-approvals", label: "내 결재함", group: "데이터 카탈로그", url: "/dashboard/my-approvals" },
-  { key: "federation", label: "페더레이션", group: "데이터 카탈로그", url: "/dashboard/federation", serverEnforced: true },
-  { key: "ai-agents", label: "AI Agent", group: "AI 카탈로그", url: "/dashboard/ai-agents", serverEnforced: true },
-  { key: "mcp-servers", label: "MCP Server", group: "AI 카탈로그", url: "/dashboard/mcp-servers", serverEnforced: true },
-  { key: "models", label: "MLflow 모델", group: "AI 카탈로그", url: "/dashboard/models", serverEnforced: true },
-  { key: "mlflow-files", label: "MLflow 모델 파일", group: "AI 카탈로그", url: "/dashboard/mlflow-files", adminOnly: true },
-  { key: "oci-hub", label: "OCI 모델 허브", group: "AI 카탈로그", url: "/dashboard/oci-hub", serverEnforced: true },
-  { key: "oci-files", label: "OCI 모델 파일", group: "AI 카탈로그", url: "/dashboard/oci-files", adminOnly: true },
-  { key: "apis", label: "API", group: "API 카탈로그", url: "/dashboard/apis", serverEnforced: true },
-  { key: "apis-favorites", label: "즐겨찾기", group: "API 카탈로그", url: "/dashboard/apis/favorites" },
-  { key: "standards", label: "데이터 표준", group: "거버넌스", url: "/dashboard/standards", serverWrite: true },
-  { key: "glossary", label: "용어집", group: "거버넌스", url: "/dashboard/glossary", serverWrite: true },
-  { key: "tags", label: "태그", group: "거버넌스", url: "/dashboard/tags", serverWrite: true },
-  { key: "alerts", label: "알림", group: "거버넌스", url: "/dashboard/alerts", serverEnforced: true },
+  { key: "dashboard", label: "대시보드", group: "데이터 카탈로그", url: "/console" },
+  { key: "taxonomies", label: "분류 체계", group: "데이터 카탈로그", url: "/console/taxonomies", serverWrite: true },
+  { key: "datasets", label: "데이터셋", group: "데이터 카탈로그", url: "/console/datasets" },
+  { key: "catalogs", label: "카탈로그", group: "데이터 카탈로그", url: "/console/catalogs" },
+  { key: "datasources", label: "데이터 소스", group: "데이터 카탈로그", url: "/console/datasources" },
+  { key: "changes", label: "변경 관리", group: "데이터 카탈로그", url: "/console/changes" },
+  { key: "my-approvals", label: "내 결재함", group: "데이터 카탈로그", url: "/console/my-approvals" },
+  { key: "federation", label: "페더레이션", group: "데이터 카탈로그", url: "/console/federation", serverEnforced: true },
+  { key: "ai-agents", label: "AI Agent", group: "AI 카탈로그", url: "/console/ai-agents", serverEnforced: true },
+  { key: "mcp-servers", label: "MCP Server", group: "AI 카탈로그", url: "/console/mcp-servers", serverEnforced: true },
+  { key: "models", label: "MLflow 모델", group: "AI 카탈로그", url: "/console/models", serverEnforced: true },
+  { key: "mlflow-files", label: "MLflow 모델 파일", group: "AI 카탈로그", url: "/console/mlflow-files", adminOnly: true },
+  { key: "oci-hub", label: "OCI 모델 허브", group: "AI 카탈로그", url: "/console/oci-hub", serverEnforced: true },
+  { key: "oci-files", label: "OCI 모델 파일", group: "AI 카탈로그", url: "/console/oci-files", adminOnly: true },
+  { key: "apis", label: "API", group: "API 카탈로그", url: "/console/apis", serverEnforced: true },
+  { key: "apis-favorites", label: "즐겨찾기", group: "API 카탈로그", url: "/console/apis/favorites" },
+  { key: "standards", label: "데이터 표준", group: "거버넌스", url: "/console/standards", serverWrite: true },
+  { key: "glossary", label: "용어집", group: "거버넌스", url: "/console/glossary", serverWrite: true },
+  { key: "tags", label: "태그", group: "거버넌스", url: "/console/tags", serverWrite: true },
+  { key: "alerts", label: "알림", group: "거버넌스", url: "/console/alerts", serverEnforced: true },
   // 전용 prefix 가 없어 SERVER_ENFORCED_MENUS 에는 없지만 overview · scopes API 가 require_menu("ai-ready") 로 403(DEF-126, DEF-162)
-  { key: "ai-ready", label: "AI-Ready 점검", group: "거버넌스", url: "/dashboard/ai-ready", serverEnforced: true },
-  { key: "data-reports", label: "오류 신고 처리", group: "거버넌스", url: "/dashboard/data-reports", serverWrite: true },
-  { key: "users", label: "사용자 관리", group: "관리", url: "/dashboard/users", adminOnly: true, grantedBy: ["users.manage"] },
-  { key: "sync-runs", label: "메타데이터 수집", group: "관리", url: "/dashboard/sync-runs", adminOnly: true, grantedBy: ["datasources.sync"] },
-  { key: "quality-runs", label: "데이터 품질", group: "관리", url: "/dashboard/quality-runs", adminOnly: true, grantedBy: ["quality.manage"] },
-  { key: "settings", label: "설정", group: "관리", url: "/dashboard/settings", adminOnly: true, grantedBy: SETTINGS_DELEGATE_FEATURES },
-  { key: "audit", label: "감사 로그", group: "관리", url: "/dashboard/audit", adminOnly: true, grantedBy: ["audit.view"] },
-  { key: "permissions", label: "권한 관리", group: "관리", url: "/dashboard/permissions", adminOnly: true },
+  { key: "ai-ready", label: "AI-Ready 점검", group: "거버넌스", url: "/console/ai-ready", serverEnforced: true },
+  { key: "data-reports", label: "오류 신고 처리", group: "거버넌스", url: "/console/data-reports", serverWrite: true },
+  // 포털 운영(TODO-UI-024) — 정보공유 글 관리. 그 글의 쓰기 · 관리 권한(명시 허용형)을 받으면 연다(백엔드 ADMIN_MENU_GRANTS)
+  { key: "portal-notices", label: "공지사항", group: "포털 운영", url: "/console/portal/notices", adminOnly: true, grantedBy: ["notices.write"] },
+  { key: "portal-use-cases", label: "활용 사례", group: "포털 운영", url: "/console/portal/use-cases", adminOnly: true, grantedBy: ["usecases.manage"] },
+  { key: "portal-faq", label: "자주 묻는 질문", group: "포털 운영", url: "/console/portal/faq", adminOnly: true, grantedBy: ["faq.write"] },
+  { key: "users", label: "사용자 관리", group: "관리", url: "/console/users", adminOnly: true, grantedBy: ["users.manage"] },
+  { key: "sync-runs", label: "메타데이터 수집", group: "관리", url: "/console/sync-runs", adminOnly: true, grantedBy: ["datasources.sync"] },
+  { key: "quality-runs", label: "데이터 품질", group: "관리", url: "/console/quality-runs", adminOnly: true, grantedBy: ["quality.manage"] },
+  { key: "settings", label: "설정", group: "관리", url: "/console/settings", adminOnly: true, grantedBy: SETTINGS_DELEGATE_FEATURES },
+  { key: "audit", label: "감사 로그", group: "관리", url: "/console/audit", adminOnly: true, grantedBy: ["audit.view"] },
+  { key: "access-ledger", label: "이용 권한 대장", group: "관리", url: "/console/access-ledger", adminOnly: true, grantedBy: ["access.ledger"] },
+  { key: "permissions", label: "권한 관리", group: "관리", url: "/console/permissions", adminOnly: true },
 ]
 
-const CORE_GROUP_ORDER = ["데이터 카탈로그", "AI 카탈로그", "API 카탈로그", "거버넌스", "관리"]
+const CORE_GROUP_ORDER = ["데이터 카탈로그", "AI 카탈로그", "API 카탈로그", "거버넌스", "포털 운영", "관리"]
 
 /**
  * 플러그인 메뉴 — plugins/registry 의 활성 플러그인 메뉴 아이템마다 행을 하나씩 만든다.
  * key 에 "plugin." 접두어를 붙여 코어 메뉴 key 와 충돌하지 않게 한다. 이 행이 없으면
- * /dashboard/x/... 가 가장 긴 prefix 인 "dashboard" 에 매핑돼 개별 통제가 불가능하다.
+ * /console/x/... 가 가장 긴 prefix 인 "dashboard" 에 매핑돼 개별 통제가 불가능하다.
  */
 const PLUGIN_MENU_REGISTRY: MenuEntry[] = pluginMenus.flatMap((group) =>
   group.items.map((item) => ({
@@ -154,6 +159,21 @@ export function adminMenuOpenTo(key: string | null, canUseFeature: (feature: str
   return !m?.adminOnly || menuGrantedByFeature(key, canUseFeature)
 }
 
+/**
+ * 대시보드 메뉴가 닫힌 사용자가 대시보드(/console)로 들어왔을 때 보낼 곳 — 사이드바 순서로 처음 열린 메뉴의 주소
+ * (TODO-079, DEF-063 의 남은 부분: 로그인 뒤 돌아갈 주소가 없으면 대시보드로 가는데 그 메뉴가 닫혀 있으면 막힌 화면만 보였다).
+ * 관리자 전용 메뉴는 grantedBy 기능을 받았을 때만, 열린 메뉴가 없으면 null.
+ */
+export function firstAllowedMenuUrl(
+  isMenuAllowed: (key: string | null) => boolean,
+  canUseFeature: (feature: string) => boolean,
+): string | null {
+  const m = MENU_REGISTRY.find(
+    (x) => x.key !== "dashboard" && isMenuAllowed(x.key) && adminMenuOpenTo(x.key, canUseFeature),
+  )
+  return m?.url ?? null
+}
+
 /** 사이드바 url → 메뉴 key (필터링용). 가장 긴 prefix 매칭. */
 export function urlToMenuKey(url: string): string | null {
   let best: MenuEntry | null = null
@@ -185,7 +205,10 @@ export const FEATURE_REGISTRY: FeatureEntry[] = [
   { key: "lineage.edit", label: "리니지 편집", menuKey: "datasets", description: "데이터셋 · API 리니지와 파이프라인 추가 · 수정 · 삭제 (미설정 시 관리자만)", defaultDeny: true },
   { key: "standards.map", label: "표준 용어 매핑", menuKey: "datasets", description: "데이터셋 컬럼 ↔ 표준 용어 매핑 · 자동 매핑 · 기본 사전 선택 (자기 데이터셋만)" },
   { key: "aiready.judge", label: "AI-Ready 수동 판정", menuKey: "datasets", description: "AI-Ready 체크리스트 항목의 수동 판정 저장 · 해제 (자기 데이터셋만, 데이터셋 정보 수정 권한도 필요)" },
-  { key: "comments.write", label: "댓글 · 오류 신고 작성", menuKey: "datasets", description: "데이터셋 · 모델 댓글과 오류 신고 · 개선 요청 작성 · 수정" },
+  { key: "access.request", label: "데이터셋 이용 신청", menuKey: "datasets", description: "데이터셋 이용(접근 권한) 신청 — 결재는 소유자 · 스튜어드 · 보안 담당(TODO-083)" },
+  { key: "access.fulfill", label: "이용 권한 이행 표시", menuKey: "datasets", description: "승인된 이용 권한의 이행 완료 · 원천 권한 회수 확인 — 모든 데이터셋(소유자는 자기 데이터셋만 이 권한 없이 가능, 미설정 시 관리자만)", defaultDeny: true },
+  { key: "access.ledger", label: "이용 권한 대장 조회", menuKey: "access-ledger", description: "관리 > 이용 권한 대장 · CSV 내려받기 · 정책 조회(저장은 관리자만, 미설정 시 관리자만)", defaultDeny: true, view: true },
+  { key: "comments.write", label: "댓글 · 오류 신고 작성", menuKey: "datasets", description: "데이터셋 · 모델 댓글과 오류 신고 · 개선 요청 작성 · 수정, 데이터셋 이용자 평가(별점 · 사용 사례)" },
   { key: "data-reports.handle", label: "오류 신고 처리", menuKey: "data-reports", description: "오류 신고 · 개선 요청의 처리 상태 변경 (자기 데이터셋만)" },
   { key: "datasets.create", label: "데이터셋 등록", menuKey: "datasets", description: "데이터셋 직접 등록 (동기화로 생기는 데이터셋과 무관). 일반 사용자는 설정 > 데이터셋 등록이 켜져 있을 때만 적용" },
   // 페더레이션
@@ -248,6 +271,13 @@ export const FEATURE_REGISTRY: FeatureEntry[] = [
   // AI
   { key: "ai.assistant", label: "AI 어시스턴트 사용", menuKey: "dashboard", description: "플로팅 챗 노출·어시스턴트 대화 API" },
   { key: "ai.generate", label: "AI 메타데이터 생성", menuKey: "datasets", description: "데이터셋 설명·요약·컬럼·태그·PII 생성 (자기 데이터셋만 — LLM 호출 비용)" },
+  // 정보공유(사용자 포털, TODO-UI-004) — 포털 화면이라 메뉴는 대시보드에 붙인다
+  { key: "notices.write", label: "공지사항 작성", menuKey: "portal-notices", description: "포털 › 정보공유 › 공지사항 작성 · 수정 · 삭제, 중요 공지 알림 발송, 포털 운영 › 공지사항 메뉴 (미설정 시 관리자만)", defaultDeny: true },
+  { key: "faq.write", label: "자주 묻는 질문 작성", menuKey: "portal-faq", description: "포털 › 정보공유 › 자주 묻는 질문 추가 · 수정 · 삭제, 포털 운영 › 자주 묻는 질문 메뉴 (미설정 시 관리자만)", defaultDeny: true },
+  { key: "usecases.write", label: "활용 사례 등록", menuKey: "dashboard", description: "포털 › 정보공유 › 활용 사례 등록 · 내 사례 수정 · 삭제" },
+  { key: "usecases.manage", label: "활용 사례 관리", menuKey: "portal-use-cases", description: "다른 사람의 활용 사례 수정 · 숨김 · 삭제, 포털 운영 › 활용 사례 메뉴 (미설정 시 관리자만)", defaultDeny: true },
+  // 데이터 요청 지원센터(사용자 포털, TODO-UI-007)
+  { key: "requests.manage", label: "데이터 요청 관리", menuKey: "dashboard", description: "포털 › 데이터 요청 지원센터 — 모든 데이터 제공 요청 · 오류 신고 보기 · 처리, 담당자 지정, 접수 알림 받기 (미설정 시 관리자만)", defaultDeny: true },
   // 관리 기능 위임(TODO-123) — 모두 명시 허용형. 인증 · CORS · 권한 관리 · 역할 변경은 관리자 고정
   { key: "users.manage", label: "사용자 관리", menuKey: "users", description: "사용자 관리 메뉴 — 사용자 추가 · 정보 수정 · 비밀번호 재설정 · 활성 · 비활성 · 잠금 해제 · 삭제 (관리자 계정 · 역할 변경은 관리자만)", defaultDeny: true },
   { key: "audit.view", label: "관리 감사 로그 조회", menuKey: "audit", description: "관리 › 감사 로그 메뉴와 변경 이력 단추 — 사용자 · 설정 · 권한(변경 · 거부) · 운영 작업 감사 로그 보기 (미설정 시 관리자만)", defaultDeny: true },

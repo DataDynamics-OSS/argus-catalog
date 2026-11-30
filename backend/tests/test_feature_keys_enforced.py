@@ -49,8 +49,8 @@ ENDPOINTS: dict[str, list[tuple[str, str, dict | None]]] = {
         ("POST", "/api/v1/quality/datasets/1/runs", None),
         ("POST", "/api/v1/quality/runs/1/cancel", None),
     ],
-    # quality.schedule 은 품질 진단 작업의 주기 저장에서 본다(관리 메뉴 API — quality.run 을 명시 허용받아야 닿는다)
-    #   — 그 검사(router._require_schedule)의 테스트는 TODO-094 에 남아 있다
+    # quality.schedule 은 품질 진단 작업의 주기 저장에서 본다(관리 메뉴 API — quality.manage 를 명시 허용받아야 닿는다)
+    #   — 그 검사(router._require_schedule)는 test_quality_menu_review 가 본다(TODO-094)
     "changes.create": [("POST", "/api/v1/changes", {})],
     "changes.approve": [("POST", "/api/v1/changes/1/decisions", {"decision": "APPROVED"})],
     "taxonomies.edit": [

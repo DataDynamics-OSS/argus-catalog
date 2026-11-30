@@ -81,7 +81,7 @@ def _row_dict(row: SchemaRegistryVersion, subject: str) -> dict:
 # ---------------------------------------------------------------------------
 
 async def resolve_subject(session: AsyncSession, subject: str) -> tuple[int, str] | None:
-    """subject(데이터셋 URN — 옛 URN·별칭 포함) → (dataset_id, 정규 URN). 외부 API 의 URN 매핑 캐시를 같이 쓴다."""
+    """subject(데이터셋 URN) → (dataset_id, URN). 외부 API 의 URN 매핑 캐시를 같이 쓴다."""
     return await _resolve_dataset_id(session, subject)
 
 

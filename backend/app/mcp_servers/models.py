@@ -37,12 +37,15 @@ from sqlalchemy import (
     Column,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
     UniqueConstraint,
+    event,
     func,
 )
+from sqlalchemy import inspect as sa_inspect
 
 from app.core.database import Base
 
@@ -273,11 +276,35 @@ class McpDeployment(Base):
     observed_hash = Column(String(64))
     last_observed_at = Column(DateTime(timezone=True))
     observed_source = Column(String(30))
+    # 마지막 finding 전체 재계산 시각 — 일일 작업이 하루 안에 재계산한 배포를 건너뛴다(재기동해도 다시 돌지 않게)
+    findings_evaluated_at = Column(DateTime(timezone=True))
     # --- 감사 ---
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
     created_by = Column(String(200))
     updated_by = Column(String(200))
+
+
+# 관측·기록용 컬럼 — 이것만 바뀐 UPDATE 는 ``updated_at`` 을 그대로 둔다(DEF-MCP-001).
+# ``updated_at`` 은 연결된 AI 에이전트 정책의 ``policy_version`` 근거라, 헬스 체크·정책 받기 기록·관측 해시 갱신마다
+# 바뀌면 런타임이 같은 정책을 다시 받는다. ``app.agents.policy_cache.OBSERVED_COLUMNS`` 와 같게 유지한다.
+DEPLOYMENT_OBSERVED_COLUMNS = frozenset({
+    "policy_pulled_at", "policy_pulled_version", "policy_pull_instance", "health_fail_count", "health_status",
+    "last_health_check_at", "latency_ms", "instance_id", "observed_hash", "last_observed_at", "observed_source",
+    "ingest_token_hash", "ingest_token_hint", "ingest_token_created_at", "findings_evaluated_at",
+})
+
+
+@event.listens_for(McpDeployment, "before_update")
+def _keep_updated_at_on_observation(mapper, connection, target) -> None:
+    """관측 컬럼만 바뀐 UPDATE 면 ``updated_at = updated_at`` 으로 보내 onupdate(now())가 적용되지 않게 한다.
+
+    SQL 식을 넣은 속성은 flush 뒤 만료되므로(onupdate 와 같음) 다음 접근 때 DB 값을 다시 읽는다.
+    """
+    state = sa_inspect(target)
+    changed = {a.key for a in mapper.column_attrs if state.attrs[a.key].history.has_changes()}
+    if changed and changed <= DEPLOYMENT_OBSERVED_COLUMNS:
+        target.updated_at = McpDeployment.__table__.c.updated_at
 
 
 class McpDeploymentCredential(Base):
@@ -354,6 +381,10 @@ class McpResourceScope(Base):
     """리소스 범위 규칙 — 서버별 설정 키를 "종류 × 동작 × 효과 × 패턴" 으로 정규화."""
 
     __tablename__ = "catalog_mcp_resource_scopes"
+    __table_args__ = (
+        Index("ix_mcp_resource_scopes_deployment", "deployment_id"),
+        Index("ix_mcp_resource_scopes_agent_link", "agent_link_id"),
+    )
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     deployment_id = Column(
@@ -455,6 +486,9 @@ class McpAuditEvent(Base):
     __tablename__ = "catalog_mcp_audit_events"
     __table_args__ = (
         UniqueConstraint("deployment_id", "event_hash", name="uq_mcp_audit_event"),
+        Index("ix_mcp_audit_events_ts", "deployment_id", "ts"),
+        # 배포 조건 없는 최신순 목록(통제 현황 최근 호출·전체 감사 이벤트)용
+        Index("ix_mcp_audit_events_ts_id", "ts", "id"),
     )
 
     id = Column(Integer, primary_key=True, autoincrement=True)
@@ -513,6 +547,10 @@ class McpSyncLog(Base):
     """수집·헬스체크·가져오기 실행 이력."""
 
     __tablename__ = "catalog_mcp_sync_log"
+    __table_args__ = (
+        Index("ix_mcp_sync_log_deployment", "deployment_id"),
+        Index("ix_mcp_sync_log_server", "mcp_server_id", "id"),
+    )
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     mcp_server_id = Column(

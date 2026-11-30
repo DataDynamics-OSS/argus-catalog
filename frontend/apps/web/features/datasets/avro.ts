@@ -2,24 +2,18 @@
 // 외부 Avro API(backend/app/external/service.py `_build_avro_schema`)와 같은 결과가 되도록 맞춘다.
 
 import { markdownToPlain } from "@/features/search/excerpt"
+import { parseUrn } from "@/lib/urn"
 
 import type { SchemaField } from "./data/schema"
 
 /**
- * URN 의 가운데 path 부분만 추출한다.
- * URN 은 ``{datasource_id}.{path}.dataset`` 형태(구 URN 은 ``{datasource_id}.{path}.{ENV}.dataset``)이며
- * path 의 segment 수는 데이터 소스별로 다르다 (PG: db.schema.table, MySQL/Hive: db.table, Iceberg: 가변).
- * 끝의 ``dataset``, (있으면) 환경 토큰, 맨 앞 datasource_id 를 떼어내고 나머지를 ``.`` 로 합친다.
- * 형식이 맞지 않으면 원문 URN 을 반환.
+ * 데이터셋 URN 의 경로(qualified_name). URN 은 ``urn:argus:dataset:{카탈로그 키}:{경로}``(design/urn-design.md).
+ * 데이터셋 URN 이 아니면 원문을 돌려준다.
  */
 export function pathFromUrn(urn: string | null | undefined): string {
   if (!urn) return ""
-  const parts = urn.split(".")
-  if (parts.length < 3 || parts[parts.length - 1] !== "dataset") return urn
-  let body = parts.slice(1, -1)
-  // 구 URN 의 환경 suffix (서버 get_dataset_by_urn 의 구 URN 재매칭과 같은 집합)
-  if (body.length > 1 && ["PROD", "DEV", "STAGING"].includes(body[body.length - 1]!)) body = body.slice(0, -1)
-  return body.join(".")
+  const p = parseUrn(urn)
+  return p?.kind === "dataset" ? p.name : urn
 }
 
 const AVRO_TIMESTAMP = { type: "long", logicalType: "timestamp-millis" }

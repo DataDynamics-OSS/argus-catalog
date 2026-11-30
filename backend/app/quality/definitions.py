@@ -225,10 +225,33 @@ async def delete_definition(session: AsyncSession, definition_id: int) -> int:
     for rule in rules:
         rule.definition_id = None  # DB 의 SET NULL 을 기다리지 않고 세션의 객체도 맞춘다
     await session.flush()
+    dropped = await _drop_from_jobs(session, definition.id)
     await session.delete(definition)
     await session.flush()
-    logger.info("품질 지표 삭제됨: id=%d name=%s (직접 정한 규칙으로 남은 것 %d개)", definition_id, definition.name, len(rules))
+    logger.info("품질 지표 삭제됨: id=%d name=%s (직접 정한 규칙으로 남은 것 %d개, 진단 범위에서 뺀 작업 %d개)",
+                definition_id, definition.name, len(rules), dropped)
     return len(rules)
+
+
+async def _drop_from_jobs(session: AsyncSession, definition_id: int) -> int:
+    """지우는 지표를 작업의 진단 범위(``definition_ids``)에서 뺀다 — 뺀 작업 수(TODO-092).
+
+    그 지표가 작업의 유일한 지표면 그대로 둔다: 비우면 "활성 규칙 전부" 로 범위가 넓어지기 때문이다. 그 작업은 목록에
+    "지운 지표" 로 보이고(``deleted_definition_ids``), 수정해 범위를 다시 정할 때까지 진단할 규칙이 없다.
+    작업 이력(작업 실행)의 지표 목록은 실행 시점의 기록이라 고치지 않는다.
+    """
+    rows = (await session.execute(
+        select(QualityJob).where(QualityJob.definition_ids.is_not(None)))).scalars().all()
+    dropped = 0
+    for job in rows:
+        chosen = runs.load_definition_ids(job.definition_ids)
+        rest = [i for i in chosen if i != definition_id]
+        if len(rest) == len(chosen) or not rest:
+            continue
+        job.definition_ids = runs.dump_definition_ids(rest)
+        dropped += 1
+        logger.info("지운 품질 지표를 작업의 진단 범위에서 뺌: job_id=%d definition_id=%d", job.id, definition_id)
+    return dropped
 
 
 async def add_defaults(session: AsyncSession) -> int:
@@ -343,10 +366,7 @@ async def unassign(session: AsyncSession, definition_id: int, rule_ids: list[int
     owned = (await session.execute(
         select(QualityRule.id).where(QualityRule.id.in_(rule_ids), QualityRule.definition_id == definition_id)
     )).scalars().all()
-    removed = 0
-    for rule_id in owned:
-        if await service.delete_rule(session, rule_id):
-            removed += 1
+    removed = await service.delete_rules(session, owned)
     logger.info("품질 지표 할당 해제: id=%d 규칙 %d개 삭제", definition_id, removed)
     return removed
 
@@ -386,6 +406,10 @@ async def list_candidates(
                               Dataset.name.ilike(like, escape=LIKE_ESCAPE)))
     else:
         guesses = [func.lower(DatasetSchema.field_path).endswith(w.lower(), autoescape=True) for w in sorted(words)]
+        # 데이터 표준 용어의 물리명과 같은 컬럼 — 용어의 표준 도메인이 이 분류인 것
+        terms = sorted(t.lower() for t in quality_indicators.standard_terms(category))
+        if terms:
+            guesses.append(func.lower(DatasetSchema.field_path).in_(terms))
         if hint is not None:
             guesses.append(hint)
         if not guesses:
@@ -478,6 +502,10 @@ def _judgement(check_type: str, expected: str | None, threshold: float) -> tuple
                 ("진단 건수 (NULL 제외)", "오류 건수 — 함수가 true 가 아닌 값"))
     if check_type == "REFERENTIAL":
         return ("참조 테이블에 없는 값이 하나도 없으면 통과합니다. NULL 은 진단하지 않습니다.", ())
+    if check_type == "CROSS_DUPLICATE":
+        return (f"비교 테이블의 컬럼에 없는 값의 행 비율이 임계값 {threshold:g}% 이상이면 통과합니다(100 이면 겹치는 값이 "
+                "없어야 합니다). 비교 테이블에도 있는 값의 행이 오류 건수입니다. NULL 은 진단하지 않습니다. "
+                "결과 순서: 진단 건수, 겹치는 값의 행 수.", ())
     if check_type == "DUMMY_VALUE":
         values = ", ".join(rule_sql.dummy_values(expected))
         return (f"더미 값({values})이 아닌 값의 비율((진단 건수 − 더미 값 건수) ÷ 진단 건수)이 임계값 {threshold:g}% 이상이면 "
@@ -538,7 +566,7 @@ async def _preview_direct(
                         "이 유형은 Trino 에서만 평가할 수 있어(Trino 에 등록한 함수) 이 데이터셋의 진단에서는 건너뜁니다.")
         return preview
     reference = None
-    if check == "REFERENTIAL":
+    if check in rule_sql.REFERENCE_TYPES:
         resolved = await execution._resolve_reference(
             session, req.expected_value, target.datasource_id, runs.DIRECT_ENGINE, source_type,
             execution._source_database(source_type, dataset.qualified_name))
@@ -565,7 +593,7 @@ async def _preview_direct(
         preview.mode = "SEPARATE"
     elif plan.scan:
         columns = rule_direct.columns_of([plan.probes[0]])
-        preview.sql = rule_direct.select_sql(source_type, *table, columns)
+        preview.sql = rule_direct.select_sql(source_type, *table, columns, plan.types)
         preview.mode = "READ"
         notes.append(f"이 규칙은 {source_name} 에서 집계로 세지 않고(DB 마다 함수 · 문자열 비교가 달라서) 품질 워커가 위 쿼리로 "
                      "행을 읽어 판정합니다. 행이 많으면 워커의 행 수 상한(direct_max_rows)까지만 읽습니다.")
@@ -575,6 +603,26 @@ async def _preview_direct(
         notes.append("날짜·시각 타입 컬럼이라 값의 유효성은 DBMS 가 보장합니다 — 진단 건수만 셉니다.")
     preview.note = " ".join(notes) or None
     return preview
+
+
+async def _fill_defaults(
+    session: AsyncSession, req: QualitySqlPreviewRequest, column: str,
+) -> tuple[QualitySqlPreviewRequest, str | None]:
+    """비운 날짜 형식 · 여부 허용 값을 진단과 같게 기관 공통 기본값(설정 › 데이터 품질)으로 채운다(``rule_sql.with_defaults``).
+    채웠으면 (채운 요청, 화면에 보일 알림)."""
+    check = req.check_type
+    if check not in ("ACCEPTED_VALUES", "DATE_FORMAT", "DATE_RANGE"):
+        return req, None
+    domain = quality_indicators.resolve_domain(check, req.domain, column or None)
+    if rule_sql.with_defaults(check, req.expected_value, domain, ["?"], "?") == req.expected_value:
+        return req, None  # 기본값이 필요 없다 — 설정을 읽지 않는다
+    defaults = await service.get_rule_defaults(session)
+    filled = rule_sql.with_defaults(check, req.expected_value, domain, defaults.yn_values, defaults.date_format)
+    if check == "ACCEPTED_VALUES":
+        note = f"허용 값을 비워 기관 공통 여부 값({' · '.join(defaults.yn_values)})으로 진단합니다(설정 › 데이터 품질)."
+    else:
+        note = f"날짜 형식을 적지 않아 기관 표준 날짜 형식({defaults.date_format})으로 진단합니다(설정 › 데이터 품질)."
+    return req.model_copy(update={"expected_value": filled}), note
 
 
 async def preview_sql(session: AsyncSession, req: QualitySqlPreviewRequest) -> QualitySqlPreview:
@@ -594,6 +642,9 @@ async def preview_sql(session: AsyncSession, req: QualitySqlPreviewRequest) -> Q
             "expected_value": await execution.resolve_code_group(session, check, req.expected_value)})
     table, types, actual, notes = _SAMPLE_TABLE, None, False, []
     column = (req.column_name or "").strip()
+    req, default_note = await _fill_defaults(session, req, column)
+    if default_note:
+        notes.append(default_note)
     reference = None
     engine_datasource_id = None
     if req.dataset_id is not None:
@@ -607,7 +658,10 @@ async def preview_sql(session: AsyncSession, req: QualitySqlPreviewRequest) -> Q
             # 진단과 같은 경로 해석 — Trino 연결이 없고 원천을 직접 읽을 수 있으면 원천 직접 경로(DEF-152)
             target = await runs.resolve_engine_target(session, dataset, connection=False)
             if target.engine == runs.DIRECT_ENGINE:
-                return await _preview_direct(session, req, dataset, target, types, column)
+                preview = await _preview_direct(session, req, dataset, target, types, column)
+                if default_note:
+                    preview.note = " ".join(n for n in (default_note, preview.note) if n)
+                return preview
             table, actual, engine_datasource_id = target.table, True, target.datasource_id
         except runs.EngineUnavailableError as e:
             parts = [p for p in (dataset.qualified_name or "").split(".") if p]
@@ -618,7 +672,7 @@ async def preview_sql(session: AsyncSession, req: QualitySqlPreviewRequest) -> Q
         notes.append("테이블·컬럼 이름은 예시입니다. 할당된 컬럼을 고르면 실제 이름으로 보여 줍니다.")
     if not column and check not in rule_sql.TABLE_LEVEL_TYPES and req.dataset_id is None:
         column = _SAMPLE_COLUMN
-    if check == "REFERENTIAL":
+    if check in rule_sql.REFERENCE_TYPES:
         if engine_datasource_id is not None:
             from app.quality import execution
 

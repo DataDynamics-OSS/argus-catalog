@@ -36,7 +36,7 @@ const MODEL_STATUS_COLORS: Record<string, string> = {
   draft: "#a1a1aa", review: "#f59e0b", approved: "#3b82f6", production: "#16a34a", deprecated: "#52525b", archived: "#27272a",
 }
 
-const href = (name: string) => `/dashboard/oci-hub/${encodeURIComponent(name)}`
+const href = (name: string) => `/console/oci-hub/${encodeURIComponent(name)}`
 
 /**
  * OCI 모델 허브 대시보드 — 요약 카드 4개, 활동 추이(기간 토글) + 출처 분포,

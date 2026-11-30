@@ -29,7 +29,7 @@ export function DetailSection({
       {hasHead && (
         <div className="flex min-h-8 flex-wrap items-center justify-between gap-2">
           {title !== undefined ? (
-            <h3 className="flex items-center gap-2 text-base font-semibold [&_svg]:size-4 [&_svg]:text-muted-foreground">
+            <h3 data-slot="detail-section-title" className="flex items-center gap-2 text-base font-semibold [&_svg]:size-4 [&_svg]:text-muted-foreground">
               {icon}
               {title}
             </h3>

@@ -247,7 +247,7 @@ export function FederationDatasetDetailView({ urn }: { urn: string }) {
   // 브라우저 이력이 없으면(새 탭·직접 링크) 페더레이션 메인으로 이동
   const goBack = useCallback(() => {
     if (typeof window !== "undefined" && window.history.length > 1) router.back()
-    else router.push("/dashboard/federation")
+    else router.push("/console/federation")
   }, [router])
 
   useEffect(() => {
@@ -425,7 +425,7 @@ export function FederationDatasetDetailView({ urn }: { urn: string }) {
           <span className="min-w-0">{importResult.text}</span>
           {importResult.ok && importResult.id != null && (
             <Link
-              href={`/dashboard/datasets/${importResult.id}`}
+              href={`/console/datasets/${importResult.id}`}
               className="ml-auto shrink-0 font-medium underline"
             >
               로컬 데이터셋 열기 →

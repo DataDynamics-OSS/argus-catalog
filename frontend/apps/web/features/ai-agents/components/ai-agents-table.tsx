@@ -128,7 +128,7 @@ export function AgentCard({ agent, onOpen }: { agent: AIAgentSummary; onOpen: ()
       identifier={agent.display_name ? agent.name : null}
       onOpen={onOpen}
       menuLabel={`${title} 메뉴`}
-      menu={<LinkMenuItems href={`/dashboard/ai-agents?agent=${encodeURIComponent(agent.name)}`} />}
+      menu={<LinkMenuItems href={`/console/ai-agents?agent=${encodeURIComponent(agent.name)}`} />}
       footer={
         <>
           <span className="flex min-w-0 items-center gap-1.5">

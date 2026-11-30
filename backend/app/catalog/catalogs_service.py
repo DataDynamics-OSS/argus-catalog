@@ -27,8 +27,6 @@ ARGUS 카탈로그에는 실제 데이터 소스를 SYNC 로 연결할 수 없�
 from __future__ import annotations
 
 import logging
-import secrets
-import time
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -276,10 +274,23 @@ async def _sync_catalog(session: AsyncSession, datasource_id: int) -> Catalog | 
 # 카탈로그 생성·수정·삭제 (커밋 포함)
 # ---------------------------------------------------------------------------
 
-def _new_catalog_key(kind: str | None) -> str:
-    # 데이터 소스 datasource_id 와 같은 모양 — "{kind}-{ts_hex}{rand_hex}"
-    prefix = "".join(ch for ch in (kind or "catalog").lower() if ch.isalnum() or ch in "-_")[:40] or "catalog"
-    return f"{prefix}-{int(time.time() * 1000):x}{secrets.token_hex(3)}"
+async def allocate_key(session: AsyncSession, requested: str | None, name: str | None, fallback: str | None) -> str:
+    """데이터 소스 식별자 · 카탈로그 키 정하기(design/urn-design.md 4장).
+
+    둘은 같은 이름 공간이다 — 자동 카탈로그의 키가 데이터 소스 식별자라서, 데이터 소스 식별자와 카탈로그 키 모두와
+    겹치면 안 된다. ``requested`` 를 주면 그대로 쓰고 이미 있으면 ``CatalogConflictError``. 없으면 이름을 소문자 · ``-``
+    로 바꾼 값, 그것도 안 되면(한글 이름 등) ``fallback``(유형 등), 끝으로 ``catalog`` — 이미 있으면 ``-2``, ``-3`` 을 붙인다.
+    """
+    from app.core import urn as urn_mod
+    taken = set((await session.execute(select(Datasource.datasource_id))).scalars().all())
+    taken |= set((await session.execute(select(Catalog.catalog_key))).scalars().all())
+    if requested:
+        urn_mod.validate_key(requested)
+        if requested in taken:
+            raise CatalogConflictError(f"이미 쓰고 있는 식별자입니다: {requested}")
+        return requested
+    base = urn_mod.slugify_key(name) or urn_mod.slugify_key(fallback) or "catalog"
+    return urn_mod.unique_key(base, taken)
 
 
 async def _set_manual_system(session: AsyncSession, catalog: Catalog, system_id: int | None) -> None:
@@ -300,13 +311,31 @@ async def _set_manual_system(session: AsyncSession, catalog: Catalog, system_id:
     manual.system_id = system_id
 
 
+async def _ensure_unique_manual_name(session: AsyncSession, name: str, exclude_id: int | None = None) -> None:
+    """직접 등록(ARGUS) 카탈로그끼리 이름이 겹치지 않게 한다(대소문자 · 앞뒤 공백 무시, TODO-CAT-007).
+
+    같은 이름 둘이 데이터셋 추가 · 일괄 등록 · 분류 체계 등록의 카탈로그 선택지에서 구분되지 않는다.
+    데이터 소스와 함께 생긴 카탈로그는 데이터 소스 이름을 따르므로 비교하지 않는다.
+    """
+    stmt = select(Catalog.id).where(
+        Catalog.source_type == "ARGUS",
+        func.lower(func.trim(Catalog.name)) == name.strip().lower(),
+    )
+    if exclude_id is not None:
+        stmt = stmt.where(Catalog.id != exclude_id)
+    if await session.scalar(stmt.limit(1)) is not None:
+        raise CatalogConflictError(f"같은 이름의 직접 등록 카탈로그가 이미 있습니다: {name.strip()}")
+
+
 async def create_catalog(session: AsyncSession, req: CatalogCreate) -> CatalogResponse:
     if req.system_id is not None and req.source_type != "ARGUS":
         raise CatalogConflictError("데이터 소스에서 수집하는 카탈로그의 시스템은 데이터 소스 화면에서 지정합니다.")
     if req.system_id is not None and await session.get(System, req.system_id) is None:
         raise CatalogNotFoundError(f"시스템을 찾을 수 없습니다: {req.system_id}")
+    if req.source_type == "ARGUS":
+        await _ensure_unique_manual_name(session, req.name)
     catalog = Catalog(
-        catalog_key=_new_catalog_key(req.kind),
+        catalog_key=await allocate_key(session, req.catalog_key, req.name, req.kind),
         name=req.name.strip(),
         kind=req.kind,
         source_type=req.source_type,
@@ -331,6 +360,8 @@ async def update_catalog(session: AsyncSession, catalog_id: int, req: CatalogUpd
     if req.name is not None:
         if catalog.auto_created:
             raise CatalogConflictError("데이터 소스와 함께 만들어진 카탈로그의 이름은 데이터 소스 이름을 따릅니다.")
+        if catalog.source_type == "ARGUS":
+            await _ensure_unique_manual_name(session, req.name, exclude_id=catalog.id)
         catalog.name = req.name.strip()
         manual = await manual_datasource_of(session, catalog.id)
         if manual is not None:

@@ -1,0 +1,6 @@
+# argus-sql-parse 는 로컬 모노레포 패키지 — editable 로 설치한다.
+-e ../argus-sql-parse
+-e ../argus-catalog-sqlglot-impala
+sqlalchemy>=2.0
+psycopg2-binary>=2.9
+pymysql>=1.1

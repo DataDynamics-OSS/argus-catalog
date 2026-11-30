@@ -10,7 +10,7 @@
     argus-catalog-ai assistant --port 8930
 
     # 단일 데이터셋 설명 생성 (제안 모드 — UI 에서 승인)
-    argus-catalog-ai enrich describe --urn sakila-mysql.sakila.film.dataset \\
+    argus-catalog-ai enrich describe --urn urn:argus:dataset:sakila-mysql:sakila.film \\
         --api-url http://localhost:4600 --username admin --password '...'
 
     # 데이터 소스 전체에 모든 작업 일괄 실행

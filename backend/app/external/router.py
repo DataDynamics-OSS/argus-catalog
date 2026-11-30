@@ -2,7 +2,7 @@
 """외부 시스템(Schema Registry, 데이터 파이프라인 등) 용 dataset 메타데이터/Avro 스키마 API.
 
 dataset_id(int) 와 URN(string) 양쪽 식별자를 모두 지원하며, TTL 캐시(``app.external.cache``)
-를 사이에 끼워 서버 부하를 줄인다. URN 예: ``mysql-19d0bfe954e2cfdaa.sakila.actor.PROD.dataset``.
+를 사이에 끼워 서버 부하를 줄인다. URN 예: ``urn:argus:dataset:sakila-mysql:sakila.actor``.
 캐시 진단 정보는 응답 본문 대신 ``X-Cache-*`` 헤더로 분리해 표준 Avro record 호환성을 유지한다.
 """
 
@@ -56,7 +56,7 @@ def _avro_response(avro: dict, hit: bool) -> JSONResponse:
 
 @router.get("/metadata")
 async def get_metadata_by_urn(
-    urn: str = Query(..., description="Dataset URN, e.g. mysql-xxx.sakila.actor.PROD.dataset"),
+    urn: str = Query(..., description="Dataset URN, e.g. urn:argus:dataset:sakila-mysql:sakila.actor"),
     no_cache: bool = Query(False),
     user: OptionalUser = None,
     session: AsyncSession = Depends(get_session),

@@ -15,14 +15,20 @@ import {
 } from "@xyflow/react"
 import "@xyflow/react/dist/style.css"
 
-const datasetHref = (id: number | string) => `/dashboard/datasets/${id}`
+const datasetHref = (id: number | string) => `/console/datasets/${id}`
+
+/** 리니지 이웃 — `hop` 은 대상에서 몇 단계, `via` 는 대상 쪽으로 한 단계 가까운 데이터셋 id(여러 단계 조회, TODO-039). */
+export type LineageNeighbor = { id?: number; name?: string; relation?: string; hop?: number; via?: number }
 
 export type LineageResult = {
   dataset?: { id?: number; name?: string }
-  upstream?: { id?: number; name?: string; relation?: string }[]
-  downstream?: { id?: number; name?: string; relation?: string }[]
+  upstream?: LineageNeighbor[]
+  downstream?: LineageNeighbor[]
   quality_warnings?: { name?: string; status?: string }[]
+  truncated?: boolean
 }
+
+const HOP_X = 200
 
 export type ErdResult = {
   tables?: { dataset_id?: number; name?: string }[]
@@ -75,43 +81,60 @@ const nodeLabel = (name: string, clickable: boolean) => (
   <div className={`truncate ${clickable ? "cursor-pointer" : ""}`} title={name}>{name}</div>
 )
 
+/**
+ * 리니지 미니 그래프 — 대상을 가운데, 상류는 왼쪽 · 하류는 오른쪽에 단계(hop)마다 한 열씩 놓는다.
+ * 여러 단계 결과는 `via`(한 단계 가까운 데이터셋)로 잇고, 옛 결과(hop · via 없음)는 모두 대상에 바로 잇는다.
+ */
 export function LineageMiniGraph({ result }: { result: LineageResult }) {
   const { nodes, edges } = useMemo(() => {
     const warn = new Set((result.quality_warnings ?? []).map((w) => w.name))
-    const up = result.upstream ?? []
-    const down = result.downstream ?? []
     const self = result.dataset
     const nodes: Node[] = [{
       id: "self",
-      position: { x: 200, y: 0 },
+      position: { x: 0, y: 0 },
       data: { label: nodeLabel(self?.name || "대상", self?.id != null), datasetId: self?.id },
       sourcePosition: Position.Right, targetPosition: Position.Left,
       style: FOCUS,
     }]
     const edges: Edge[] = []
-    const add = (side: "up" | "down", d: { id?: number; name?: string; relation?: string }, i: number, len: number) => {
-      const nid = `${side}-${i}`
-      const name = d.name || "(이름 없음)"
-      nodes.push({
-        id: nid,
-        position: { x: side === "up" ? 0 : 400, y: colY(i, len) },
-        data: { label: nodeLabel(name, d.id != null), datasetId: d.id },
-        sourcePosition: Position.Right, targetPosition: Position.Left,
-        style: warn.has(d.name) ? WARN : NORMAL,
+    const place = (side: "up" | "down", list: LineageNeighbor[]) => {
+      const nodeId = (d: LineageNeighbor, i: number) => `${side}-${d.id ?? `i${i}`}`
+      const idOf = new Map<number, string>()
+      list.forEach((d, i) => { if (d.id != null) idOf.set(d.id, nodeId(d, i)) })
+      // 단계별 열 — 같은 열 안에서 위아래로 나눈다
+      const byHop = new Map<number, number[]>()
+      list.forEach((d, i) => {
+        const hop = Math.max(1, d.hop ?? 1)
+        byHop.set(hop, [...(byHop.get(hop) ?? []), i])
       })
-      edges.push({
-        id: `e-${nid}`,
-        source: side === "up" ? nid : "self",
-        target: side === "up" ? "self" : nid,
-        label: d.relation || undefined,
-        labelStyle: { fontSize: 10, fill: "#475569" },
-        labelBgStyle: { fill: "#ffffff" },
-        style: { stroke: "#64748b", strokeWidth: 1.2 },
-        markerEnd: { type: MarkerType.ArrowClosed, color: "#64748b" },
-      })
+      for (const [hop, idxs] of byHop) {
+        idxs.forEach((i, row) => {
+          const d = list[i]!
+          const nid = nodeId(d, i)
+          const name = d.name || "(이름 없음)"
+          nodes.push({
+            id: nid,
+            position: { x: (side === "up" ? -1 : 1) * hop * HOP_X, y: colY(row, idxs.length) },
+            data: { label: nodeLabel(name, d.id != null), datasetId: d.id },
+            sourcePosition: Position.Right, targetPosition: Position.Left,
+            style: warn.has(d.name) ? WARN : NORMAL,
+          })
+          const near = d.via == null || d.via === self?.id ? "self" : idOf.get(d.via) ?? "self"
+          edges.push({
+            id: `e-${nid}`,
+            source: side === "up" ? nid : near,
+            target: side === "up" ? near : nid,
+            label: d.relation || undefined,
+            labelStyle: { fontSize: 10, fill: "#475569" },
+            labelBgStyle: { fill: "#ffffff" },
+            style: { stroke: "#64748b", strokeWidth: 1.2 },
+            markerEnd: { type: MarkerType.ArrowClosed, color: "#64748b" },
+          })
+        })
+      }
     }
-    up.forEach((d, i) => add("up", d, i, up.length))
-    down.forEach((d, i) => add("down", d, i, down.length))
+    place("up", result.upstream ?? [])
+    place("down", result.downstream ?? [])
     return { nodes, edges }
   }, [result])
   return <MiniFlow nodes={nodes} edges={edges} label={`${result.dataset?.name ?? "데이터셋"} 리니지: 상류 ${result.upstream?.length ?? 0}개, 하류 ${result.downstream?.length ?? 0}개`} />

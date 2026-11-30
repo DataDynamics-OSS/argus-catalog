@@ -10,7 +10,7 @@ export interface ResolvedHelp {
   url: string
 }
 
-const PLUGIN_PREFIX = "/dashboard/x/"
+const PLUGIN_PREFIX = "/console/x/"
 
 /** 경로·덮어쓴 주제 id 로 열 도움말을 정한다. */
 export function resolveHelp(pathname: string, overrideId: string | null): ResolvedHelp {

@@ -18,7 +18,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 
 import httpx
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.models import AIAgent, AIAgentMcpServer
@@ -122,13 +122,15 @@ def _now() -> datetime:
 
 
 def _server_urn(name: str) -> str:
-    """서버 정의 URN — ``<name>.mcp``."""
-    return f"{name}.mcp"
+    """서버 정의 URN — ``urn:argus:mcp:{name}``."""
+    from app.core.urn import mcp_urn
+    return mcp_urn(name)
 
 
 def _deployment_urn(name: str, environment: str) -> str:
-    """배포 URN — ``<name>.<environment>.mcp`` (환경이 바뀌면 다시 계산)."""
-    return f"{name}.{environment}.mcp"
+    """배포 URN — ``urn:argus:mcp-deployment:{서버}:{환경}`` (환경이 바뀌면 다시 계산)."""
+    from app.core.urn import mcp_deployment_urn
+    return mcp_deployment_urn(name, environment)
 
 
 def _risk_max(values: list[str | None]) -> str | None:
@@ -1372,10 +1374,12 @@ async def import_manifest(session: AsyncSession, *, server_name: str | None = No
 
 
 async def health_check(session: AsyncSession, name: str, by: str | None = None,
-                       transport: httpx.AsyncBaseTransport | None = None) -> DeploymentSummary | None:
-    """배포 헬스 체크 후 상태·지연·연속 실패 횟수를 갱신하고 이력·finding 재평가까지 커밋한다.
+                       transport: httpx.AsyncBaseTransport | None = None, *,
+                       summary: bool = True) -> DeploymentSummary | None:
+    """배포 헬스 체크 후 상태·지연·연속 실패 횟수를 갱신하고 이력·unhealthy finding 까지 커밋한다.
 
     stdio 이거나 endpoint 가 없으면 검사하지 않고 unknown 으로 둔다(실패 횟수는 그대로). 배포가 없으면 None.
+    ``summary`` 가 False 면(정기 점검) 배포 요약을 만들지 않고 None 을 돌려준다(DEF-MCP-005).
     """
     dep = await _get_deployment(session, name)
     if not dep:
@@ -1399,14 +1403,18 @@ async def health_check(session: AsyncSession, name: str, by: str | None = None,
         dep.health_fail_count = 0 if ok else (dep.health_fail_count or 0) + 1
     dep.last_health_check_at = _now()
     _log_sync(session, server.id, dep.id, "health", None, ok, msg, duration_ms=dep.latency_ms, by=by)
-    from app.mcp_servers.policy import evaluate_findings
+    from app.mcp_servers.policy import evaluate_health_finding
 
+    # 헬스 값은 관측 컬럼이라 배포 updated_at(에이전트 정책 버전)은 바뀌지 않는다(DEF-MCP-001).
+    # finding 은 unhealthy 만 맞춘다 — 전체 재계산(7일 감사 집계 등)은 수집·정책 저장·일일 작업이 한다(DEF-MCP-003).
     await session.flush()
-    await evaluate_findings(session, dep)
+    await evaluate_health_finding(session, dep)
     await session.commit()
-    await session.refresh(dep)
     logger.debug("MCP 헬스 체크 결과: deployment=%s status=%s fail_count=%d", name, dep.health_status,
                  dep.health_fail_count or 0)
+    if not summary:
+        return None
+    await session.refresh(dep)
     return (await _deployment_summaries(session, [dep]))[0]
 
 
@@ -1524,6 +1532,26 @@ async def list_sync_log(session: AsyncSession, *, server_name: str | None = None
     return [SyncLogResponse.model_validate(r) for r in rows]
 
 
+async def purge_sync_log(session: AsyncSession, cutoff: datetime, *, batch: int = 5000) -> int:
+    """``cutoff`` 보다 오래된 실행 이력을 오래된 것부터 ``batch`` 건씩 지우고 묶음마다 커밋한다(일일 작업 — DEF-MCP-005).
+
+    id 순서가 기록 순서이므로 가장 작은 id 묶음만 본다 — 묶음에 보존 기간 안의 행이 나오면 멈춘다(전체 스캔 없음).
+    반환: 지운 건수.
+    """
+    total = 0
+    while True:
+        rows = (await session.execute(
+            select(McpSyncLog.id, McpSyncLog.created_at).order_by(McpSyncLog.id).limit(batch)
+        )).all()
+        ids = [i for i, created in rows if created is None or _aware(created) < cutoff]
+        if ids:
+            total += (await session.execute(delete(McpSyncLog).where(McpSyncLog.id.in_(ids)))).rowcount or 0
+            await session.commit()
+        if len(ids) < len(rows) or len(rows) < batch:
+            break
+    return total
+
+
 # ---------------------------------------------------------------------------
 # 실효 상태·리소스 범위·시뮬레이터
 # ---------------------------------------------------------------------------
@@ -1534,30 +1562,74 @@ async def _effective_tools(session: AsyncSession, dep: McpDeployment) -> tuple[l
 
     도구 노출은 도구 관측값, 없으면 그룹 관측값으로 대신한다. 승인 필요는 배포 승인값 또는 도구 정의값.
     """
-    groups = (
+    return (await _effective_tools_many(session, [dep]))[dep.id]
+
+
+async def _effective_tools_many(session: AsyncSession, deps: list[McpDeployment],
+                                ) -> dict[int, tuple[list[EffectiveTool], list[EffectiveGroup]]]:
+    """여러 배포의 실효 도구·그룹 상태 {배포 id: (도구, 그룹)} — 배포 수와 관계없이 쿼리 4개(DEF-MCP-002).
+
+    도구는 필요한 컬럼만 읽는다(``input_schema`` 등 큰 컬럼 제외).
+    """
+    if not deps:
+        return {}
+    dep_ids = sorted({d.id for d in deps})
+    server_ids = sorted({d.mcp_server_id for d in deps})
+    groups_by_server: dict[int, list] = defaultdict(list)
+    for g in (
         await session.execute(
-            select(McpServerToolGroup).where(McpServerToolGroup.mcp_server_id == dep.mcp_server_id)
+            select(McpServerToolGroup.id, McpServerToolGroup.mcp_server_id, McpServerToolGroup.key,
+                   McpServerToolGroup.label, McpServerToolGroup.config_key, McpServerToolGroup.default_risk,
+                   McpServerToolGroup.mutating)
+            .where(McpServerToolGroup.mcp_server_id.in_(server_ids))
             .order_by(McpServerToolGroup.sort_order, McpServerToolGroup.key)
         )
-    ).scalars().all()
-    by_id = {g.id: g for g in groups}
-    gstates = {
-        gs.group_id: gs for gs in (
-            await session.execute(select(McpDeploymentGroupState).where(McpDeploymentGroupState.deployment_id == dep.id))
-        ).scalars().all()
-    }
-    tools = (
+    ).all():
+        groups_by_server[g.mcp_server_id].append(g)
+    gstates: dict[int, dict] = defaultdict(dict)
+    for gs in (
         await session.execute(
-            select(McpServerTool).where(McpServerTool.mcp_server_id == dep.mcp_server_id,
-                                        McpServerTool.removed_at.is_(None))
+            select(McpDeploymentGroupState.deployment_id, McpDeploymentGroupState.group_id,
+                   McpDeploymentGroupState.observed_enabled, McpDeploymentGroupState.observed_basis,
+                   McpDeploymentGroupState.approved_enabled)
+            .where(McpDeploymentGroupState.deployment_id.in_(dep_ids))
+        )
+    ).all():
+        gstates[gs.deployment_id][gs.group_id] = gs
+    tools_by_server: dict[int, list] = defaultdict(list)
+    for t in (
+        await session.execute(
+            select(McpServerTool.id, McpServerTool.mcp_server_id, McpServerTool.name, McpServerTool.group_id,
+                   McpServerTool.risk, McpServerTool.mutating, McpServerTool.requires_approval,
+                   McpServerTool.resource_types, McpServerTool.source)
+            .where(McpServerTool.mcp_server_id.in_(server_ids), McpServerTool.removed_at.is_(None))
             .order_by(McpServerTool.name)
         )
-    ).scalars().all()
-    tstates = {
-        s.tool_id: s for s in (
-            await session.execute(select(McpDeploymentToolState).where(McpDeploymentToolState.deployment_id == dep.id))
-        ).scalars().all()
-    }
+    ).all():
+        tools_by_server[t.mcp_server_id].append(t)
+    tstates: dict[int, dict] = defaultdict(dict)
+    for st in (
+        await session.execute(
+            select(McpDeploymentToolState.deployment_id, McpDeploymentToolState.tool_id,
+                   McpDeploymentToolState.observed_exposed, McpDeploymentToolState.approved_blocked,
+                   McpDeploymentToolState.approved_requires_approval)
+            .where(McpDeploymentToolState.deployment_id.in_(dep_ids))
+        )
+    ).all():
+        tstates[st.deployment_id][st.tool_id] = st
+    out: dict[int, tuple[list[EffectiveTool], list[EffectiveGroup]]] = {}
+    for dep in deps:
+        if dep.id in out:
+            continue
+        out[dep.id] = _build_effective(groups_by_server[dep.mcp_server_id], gstates[dep.id],
+                                       tools_by_server[dep.mcp_server_id], tstates[dep.id])
+    return out
+
+
+def _build_effective(groups: list, gstates: dict, tools: list,
+                     tstates: dict) -> tuple[list[EffectiveTool], list[EffectiveGroup]]:
+    """한 배포의 실효 도구·그룹 계산(DB 조회 없음)."""
+    by_id = {g.id: g for g in groups}
     eff_tools = []
     counts: Counter = Counter()
     exposed_counts: Counter = Counter()
@@ -1743,19 +1815,36 @@ def _filter_agent_tools(tools: list[EffectiveTool], allowed_groups: list[str] | 
 
 async def effective_tools_for_link(session: AsyncSession, link: AIAgentMcpServer) -> list[tuple[EffectiveTool, McpServerTool]]:
     """에이전트 연결의 실효 도구 (노출 − 차단 ∩ 허용 그룹·도구)."""
-    if not link.mcp_deployment_id:
-        return []
-    dep = await session.get(McpDeployment, link.mcp_deployment_id)
-    if not dep or dep.status in ("blocked", "retired"):
-        return []
-    tools, _ = await _effective_tools(session, dep)
-    chosen = _filter_agent_tools(tools, link.allowed_groups, link.allowed_tools)
-    rows = {
-        t.id: t for t in (
-            await session.execute(select(McpServerTool).where(McpServerTool.id.in_([c.id for c in chosen])))
-        ).scalars().all()
-    } if chosen else {}
-    return [(c, rows[c.id]) for c in chosen if c.id in rows]
+    return (await effective_tools_for_links(session, [link])).get(link.id, [])
+
+
+async def effective_tools_for_links(session: AsyncSession, links: list[AIAgentMcpServer], *,
+                                    with_rows: bool = True,
+                                    ) -> dict[int, list[tuple[EffectiveTool, McpServerTool | None]]]:
+    """여러 에이전트 연결의 실효 도구 {연결 id: [(실효 도구, 도구 행)]} — 연결 수와 관계없이 쿼리 수가 일정하다(DEF-MCP-002).
+
+    배포가 없거나 차단·폐기된 연결은 빈 목록. 같은 배포는 한 번만 계산한다. ``with_rows`` 가 False 면 도구 행
+    (설명·``input_schema``)을 읽지 않고 None 을 넣는다(실효 도구 수만 필요할 때).
+    """
+    dep_ids = {link.mcp_deployment_id for link in links if link.mcp_deployment_id}
+    deps = {d.id: d for d in (
+        await session.execute(select(McpDeployment).where(McpDeployment.id.in_(dep_ids)))
+    ).scalars().all()} if dep_ids else {}
+    live = [d for d in deps.values() if d.status not in ("blocked", "retired")]
+    effective = await _effective_tools_many(session, live)
+    chosen: dict[int, list[EffectiveTool]] = {}
+    for link in links:
+        tools = effective.get(link.mcp_deployment_id)
+        chosen[link.id] = _filter_agent_tools(tools[0], link.allowed_groups, link.allowed_tools) if tools else []
+    if not with_rows:
+        return {lid: [(c, None) for c in cs] for lid, cs in chosen.items()}
+    ids = sorted({c.id for cs in chosen.values() for c in cs})
+    rows: dict[int, McpServerTool] = {}
+    for i in range(0, len(ids), 500):
+        rows.update({t.id: t for t in (
+            await session.execute(select(McpServerTool).where(McpServerTool.id.in_(ids[i:i + 500])))
+        ).scalars().all()})
+    return {lid: [(c, rows[c.id]) for c in cs if c.id in rows] for lid, cs in chosen.items()}
 
 
 async def resolve_deployment(session: AsyncSession, name: str) -> tuple[McpDeployment, McpServer] | None:
@@ -1796,6 +1885,8 @@ async def enrich_agent_links(session: AsyncSession, links: list[AIAgentMcpServer
         await session.execute(select(McpServer.id, McpServer.name)
                               .where(McpServer.id.in_({d.mcp_server_id for d in deps.values()})))
     ).all()) if deps else {}
+    # 실효 도구 수만 쓰므로 도구 행은 읽지 않는다 — 연결 수와 관계없이 쿼리 수 일정(DEF-MCP-002)
+    effective = await effective_tools_for_links(session, links, with_rows=False) if deps else {}
     out = []
     for link in links:
         item = {
@@ -1809,7 +1900,7 @@ async def enrich_agent_links(session: AsyncSession, links: list[AIAgentMcpServer
                 registered=True, mcp_deployment_name=dep.name, mcp_deployment_urn=dep.urn,
                 mcp_server_name=servers.get(dep.mcp_server_id), deployment_status=dep.status,
                 deployment_environment=dep.environment,
-                effective_tool_count=len(await effective_tools_for_link(session, link)),
+                effective_tool_count=len(effective.get(link.id, [])),
             )
         out.append(item)
     return out
@@ -2087,12 +2178,18 @@ def _aware(dt: datetime) -> datetime:
 
 
 async def _enforce_applied(session: AsyncSession, deps: list[McpDeployment]) -> int:
-    """현재 번들(ETag)을 받아가 적용 중(applied)인 배포 수."""
+    """현재 번들(ETag)을 받아가 적용 중(applied)인 배포 수.
+
+    ETag 는 정책 번들 캐시로 얻는다(DEF-MCP-006 — 세대가 그대로면 배포마다 번들을 조립하지 않음). 받아간 적이 없거나
+    오래된(never/stale) 배포는 ETag 와 관계없이 applied 가 아니므로 ETag 를 구하지 않는다.
+    """
     from app.mcp_servers import bundle as bundle_mod
 
     n = 0
     for d in deps:
-        etag = bundle_mod.bundle_etag(await bundle_mod.build_bundle(session, d))
+        if bundle_mod.pull_state(d, None) != "applied":
+            continue
+        _, etag = await bundle_mod.cached_bundle(session, d)
         if bundle_mod.pull_state(d, etag) == "applied":
             n += 1
     return n

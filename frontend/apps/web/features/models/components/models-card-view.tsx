@@ -7,7 +7,7 @@ import { type ModelSummary } from "../data/schema"
 import { StageBadge, VersionStatusBadge } from "./detail/shared"
 
 export function modelDetailHref(name: string): string {
-  return `/dashboard/models/${encodeURIComponent(name)}`
+  return `/console/models/${encodeURIComponent(name)}`
 }
 
 /**

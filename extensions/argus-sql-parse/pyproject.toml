@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "argus-sql-parse"
+version = "1.0.0"
+description = "sqlglot 기반 SQL 파싱 — 컬럼 lineage / JOIN 키 관계 추출 (DB·설정 비의존 순수 라이브러리)"
+license = {text = "Apache-2.0"}
+authors = [{name = "Data Dynamics Inc."}]
+requires-python = ">=3.10"
+dependencies = [
+    "sqlglot>=30.30",  # 30.8 에서는 CTE+IN 서브쿼리 평면 폴백 테스트가 실패 — 30.30 으로 검증
+    "argus-catalog-sqlglot-impala",  # impala 전처리 재사용(로컬 모노레포)
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0",
+    "ruff>=0.4",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -55,10 +55,9 @@ const TOOLTIP_DIRECT = new Set([
   "features/ai-agents/components/ai-agents-detail.tsx",
   "features/mcp-servers/components/mcp-badges.tsx",
   "features/datasets/components/dataset-metadata-summary.tsx",
-  "features/datasets/components/datasets-semantic-search.tsx",
   "features/datasets/components/quality-tab.tsx",
   "features/quality/components/quality-category-select.tsx",
-  "app/dashboard/ai-ready/page.tsx",
+  "app/console/ai-ready/page.tsx",
 ])
 
 /** 본문이 아이콘뿐인지 — 글자(문자열 · {label})가 있으면 아니다 */

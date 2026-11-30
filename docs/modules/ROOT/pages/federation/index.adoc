@@ -38,7 +38,7 @@ toc::[]
 
 | federated URN
 | 허브 안에서 peer 데이터셋을 전역으로 식별하는 키로, `{식별 키}::{원격 URN}` 형태입니다
-(예: `it-peer::postgresql-….it_fed.customers.dataset`).
+(예: `it-peer::urn:argus:dataset:fed-pg:it_fed.public.customers`). URN 이 아니라 허브 안에서만 쓰는 참조 키입니다.
 |===
 
 허브가 각 peer 의 export API 를 통해 메타데이터를 가져와 로컬에 미러로 보관합니다.
@@ -48,7 +48,7 @@ image::diagrams/federation-index-01.png[허브·peer·미러의 연결,role="dia
 
 === 메뉴 위치
 
-좌측 사이드바 **데이터 카탈로그 → 페더레이션** (`/dashboard/federation`) 으로 들어갑니다.
+좌측 사이드바 **데이터 카탈로그 → 페더레이션** (`/console/federation`) 으로 들어갑니다.
 화면은 다섯 개 탭으로 되어 있고, 고른 탭은 주소의 `?tab=` 에 남아 링크로 공유할 수 있습니다.
 
 [cols="1,1,3",options="header"]

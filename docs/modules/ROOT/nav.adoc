@@ -2,6 +2,13 @@
 * xref:getting-started.adoc[시작하기]
 
 .사용자 가이드
+* 사용자 포털
+** xref:portal/index.adoc[개요 · 홈 · 정보공유]
+** xref:portal/find.adoc[데이터 찾기]
+** xref:portal/requests.adoc[이용 신청 · 지원센터]
+** xref:portal/my.adoc[마이페이지]
+** xref:portal/my-data.adoc[내 데이터 관리]
+
 * 데이터 카탈로그
 ** xref:catalog/catalogs.adoc[카탈로그]
 ** xref:catalog/platforms.adoc[데이터 소스]
@@ -64,6 +71,8 @@
 ** xref:ops/users.adoc[사용자 관리]
 ** xref:ops/permissions.adoc[권한 관리]
 ** xref:ops/audit.adoc[감사 로그]
+** xref:ops/access-ledger.adoc[이용 권한 대장]
+** xref:ops/portal-ops.adoc[포털 운영(공지 · 활용 사례 · FAQ)]
 ** xref:ops/settings.adoc[설정 · 감사]
 
 * 설치 · 배포

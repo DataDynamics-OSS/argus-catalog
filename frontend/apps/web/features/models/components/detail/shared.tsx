@@ -43,7 +43,7 @@ export function VersionStatusBadge({ status }: { status: string | null }) {
 
 /** MLflow 모델 파일 브라우저에서 해당 경로를 여는 주소. */
 export function filesHref(path: string): string {
-  return `/dashboard/mlflow-files?path=${encodeURIComponent(path)}`
+  return `/console/mlflow-files?path=${encodeURIComponent(path)}`
 }
 
 /** 대표 flavor + 버전 표시 문자열 (예: "sklearn 1.5.2"). */

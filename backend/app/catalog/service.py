@@ -74,6 +74,7 @@ from app.catalog.schemas import (
     TagUsage,
     TagUsageRef,
 )
+from app.core import urn as urn_mod
 from app.core.text_list import encode_list
 from app.schema_registry.changes import mark_changed as mark_avro_changed
 
@@ -95,24 +96,24 @@ def _generate_datasource_id(datasource_type: str) -> str:
 
 import re as _re
 
-# 구 URN 의 환경 suffix (`.DEV.dataset` 등) 를 제거해 신 포맷으로 정규화한다.
-# 마이그레이션 / 해소 폴백 / alias 에서 공용.
-_ENV_URN_SUFFIX = _re.compile(r"\.(DEV|STAGING|PROD)\.dataset$")
 
+async def dataset_urn_scope(session: AsyncSession, datasource: Datasource) -> tuple[int | None, str]:
+    """데이터 소스에 새로 만드는 데이터셋의 (카탈로그 id, 카탈로그 키) — URN 범위(design/urn-design.md 4장).
 
-def strip_env_urn(urn: str) -> str:
-    """``{datasource}.{path}.{ENV}.dataset`` → ``{datasource}.{path}.dataset``."""
-    return _ENV_URN_SUFFIX.sub(".dataset", urn)
-
-
-def _generate_urn(datasource_id: str, path: str, entity_type: str = "dataset") -> str:
-    """URN 생성: {datasource_id}.{path}.{type}
-
-    환경(DEV/STAGING/PROD)은 URN 에 포함하지 않는다 — datasource_id 가 이미 인스턴스
-    고유값이라 유일성에 충분하고, 환경은 ``Dataset.origin`` 컬럼으로 표현한다.
-    이렇게 하면 서버 승격(DEV→PROD) 시에도 URN 이 불변이다.
+    데이터셋은 데이터 소스의 SYNC 카탈로그에 속하고, URN 범위는 그 카탈로그의 키다. SYNC 카탈로그가 없으면
+    (엔진 등 — 보통 ``ensure_can_own_datasets`` 가 먼저 막는다) 데이터 소스 식별자를 쓴다.
     """
-    return f"{datasource_id}.{path}.{entity_type}"
+    from app.catalog.catalogs_service import _sync_catalog
+    catalog = await _sync_catalog(session, datasource.id)
+    if catalog is None:
+        return None, datasource.datasource_id
+    return catalog.id, catalog.catalog_key
+
+
+def dataset_identity(catalog_key: str, path: str | list[str] | tuple[str, ...]) -> tuple[str, str]:
+    """(카탈로그 키, 경로) → (URN, qualified_name). 경로는 단계 목록이나 ``.`` 로 이은 문자열."""
+    segs = list(path) if not isinstance(path, str) else urn_mod.split_path(path)
+    return urn_mod.dataset_urn(catalog_key, segs), urn_mod.qualified_name(segs)
 
 
 # ---------------------------------------------------------------------------
@@ -125,7 +126,19 @@ async def _datasource_response(session: AsyncSession, datasource: Datasource) ->
     if datasource.system_id is not None:
         resp.system_name = await session.scalar(
             select(System.name).where(System.id == datasource.system_id))
+    resp.catalog_key = (await _sync_catalog_keys(session)).get(datasource.id)
     return resp
+
+
+async def _sync_catalog_keys(session: AsyncSession) -> dict[int, str]:
+    """데이터 소스 id → SYNC 카탈로그 키(데이터셋 URN 범위)."""
+    from app.catalog.models import Catalog, CatalogConnection
+    rows = (await session.execute(
+        select(CatalogConnection.datasource_id, Catalog.catalog_key)
+        .join(Catalog, Catalog.id == CatalogConnection.catalog_id)
+        .where(CatalogConnection.role == "SYNC")
+    )).all()
+    return {ds_id: key for ds_id, key in rows}
 
 
 async def list_datasources(session: AsyncSession, include_manual: bool = False) -> list[DatasourceResponse]:
@@ -141,18 +154,21 @@ async def list_datasources(session: AsyncSession, include_manual: bool = False) 
     if not include_manual:
         stmt = stmt.where(Datasource.type != MANUAL_DATASOURCE_TYPE)
     rows = (await session.execute(stmt)).all()
+    keys = await _sync_catalog_keys(session)
     out = []
     for ds, system_name in rows:
         resp = DatasourceResponse.model_validate(ds)
         resp.system_name = system_name
+        resp.catalog_key = keys.get(ds.id)
         out.append(resp)
     return out
 
 
 async def create_datasource(session: AsyncSession, req: DatasourceCreate) -> DatasourceResponse:
     """데이터 소스를 등록하고 유형별 메타데이터를 같은 트랜잭션에서 시드한 뒤 커밋한다."""
+    from app.catalog.catalogs_service import allocate_key
     datasource = Datasource(
-        datasource_id=_generate_datasource_id(req.type),
+        datasource_id=await allocate_key(session, req.datasource_id, req.name, req.type),
         name=req.name,
         type=req.type,
         logo_url=req.logo_url,
@@ -1227,8 +1243,8 @@ async def get_dataset_created_by(session: AsyncSession, dataset_id: int) -> str 
 async def create_dataset(session: AsyncSession, req: DatasetCreate, created_by: str | None = None) -> DatasetResponse:
     """데이터셋을 스키마 필드·태그·소유자·속성과 함께 만들고 커밋한다.
 
-    URN 은 ``{datasource_id}.{qualified_name 또는 name}.dataset``, qualified_name 은
-    ``{datasource_id}.{path}`` 로 저장한다. 커밋 후 임베딩을 요청하고 쿼리 리니지를 점증 해석한다
+    URN 은 ``urn:argus:dataset:{카탈로그 키}:{경로}``(경로는 ``qualified_name`` 또는 ``name``), ``qualified_name`` 은
+    경로를 그대로 저장한다(design/urn-design.md). 커밋 후 임베딩을 요청하고 쿼리 리니지를 점증 해석한다
     (해석 실패는 경고만). 데이터 소스가 없으면 ``ValueError``.
     """
     from app.catalog.catalogs_service import (
@@ -1262,18 +1278,20 @@ async def create_dataset(session: AsyncSession, req: DatasetCreate, created_by: 
         if mapped is not None:
             raise ManualMappedError(
                 f"'{path}' 는 수동 데이터셋(id={mapped.dataset_id})에 매핑되어 있어 수집하지 않습니다.")
-    urn = _generate_urn(datasource.datasource_id, path)
-    qualified_name = f"{datasource.datasource_id}.{path}"
+    catalog_id, catalog_key = await dataset_urn_scope(session, datasource)
+    try:
+        urn, qualified_name = dataset_identity(catalog_key, path)
+    except urn_mod.UrnError as e:
+        raise ValueError(f"데이터셋 경로가 맞지 않습니다: {e}") from e
 
     import json as _json
 
-    from app.catalog.catalogs_service import sync_catalog_id
     dataset = Dataset(
         urn=urn,
         name=req.name,
         display_name=req.display_name,
         datasource_id=datasource.id,
-        catalog_id=await sync_catalog_id(session, datasource.id),
+        catalog_id=catalog_id,
         summary=req.summary,
         description=req.description,
         created_by=created_by,
@@ -1363,32 +1381,24 @@ async def get_dataset(session: AsyncSession, dataset_id: int) -> DatasetResponse
 
 
 async def get_dataset_by_urn(session: AsyncSession, urn: str) -> DatasetResponse | None:
-    """URN 으로 데이터셋 하나를 모든 연관 관계와 함께 조회한다.
-
-    구 URN(`...DEV.dataset`)으로 들어와도 해소되도록 폴백한다:
-    직접 매칭 → 환경 suffix 제거 정규화 → URN alias 테이블.
-    """
+    """URN 으로 데이터셋 하나를 모든 연관 관계와 함께 조회한다(정확히 같은 URN)."""
     result = await session.execute(select(Dataset).where(Dataset.urn == urn))
     dataset = result.scalars().first()
-
-    if dataset is None:
-        normalized = strip_env_urn(urn)
-        if normalized != urn:
-            result = await session.execute(select(Dataset).where(Dataset.urn == normalized))
-            dataset = result.scalars().first()
-
-    if dataset is None:
-        from app.catalog.models import DatasetUrnAlias
-        result = await session.execute(
-            select(Dataset)
-            .join(DatasetUrnAlias, DatasetUrnAlias.dataset_id == Dataset.id)
-            .where(DatasetUrnAlias.old_urn == urn)
-        )
-        dataset = result.scalars().first()
 
     if not dataset:
         return None
     return await _build_dataset_response(session, dataset)
+
+
+async def _dataset_catalog_key(session: AsyncSession, dataset: Dataset) -> str | None:
+    """데이터셋 URN 범위 — 속한 카탈로그의 키. 카탈로그가 없으면 데이터 소스의 SYNC 카탈로그 키."""
+    from app.catalog.models import Catalog
+    if dataset.catalog_id is not None:
+        key = await session.scalar(select(Catalog.catalog_key).where(Catalog.id == dataset.catalog_id))
+        if key:
+            return key
+    datasource = await session.get(Datasource, dataset.datasource_id)
+    return (await dataset_urn_scope(session, datasource))[1] if datasource is not None else None
 
 
 async def update_dataset(
@@ -1469,21 +1479,16 @@ async def update_dataset(
     ai_ready.apply_update(dataset, req)
     await ai_ready.record_version(session, dataset, before_version, actor)
 
-    # qualified_name 이 바뀔 때만 URN 을 재생성한다.
-    # origin 은 더 이상 URN 에 포함되지 않으므로 승격(origin 변경) 시 URN 은 불변이다.
+    # qualified_name 이 바뀔 때만 URN 을 다시 만든다(범위는 데이터셋이 속한 카탈로그의 키).
+    # origin(환경)은 URN 에 없으므로 승격(origin 변경) 때 URN 은 그대로다.
     if req.qualified_name is not None:
-        datasource_row = await session.execute(
-            select(Datasource).where(Datasource.id == dataset.datasource_id)
-        )
-        datasource = datasource_row.scalars().first()
-        if datasource:
-            qn = dataset.qualified_name or dataset.name
-            prefix = f"{datasource.datasource_id}."
-            path = qn[len(prefix):] if qn.startswith(prefix) else qn
-            dataset.urn = _generate_urn(datasource.datasource_id, path)
-            # 생성 시와 같은 저장 형식({datasource_id}.{path})으로 맞춘다 — metadata-sync 는
-            # 갱신 때 접두사 없는 경로(db.t)를 보내 생성 시와 형식이 달라졌다.
-            dataset.qualified_name = f"{prefix}{path}"
+        catalog_key = await _dataset_catalog_key(session, dataset)
+        if catalog_key:
+            try:
+                dataset.urn, dataset.qualified_name = dataset_identity(
+                    catalog_key, dataset.qualified_name or dataset.name)
+            except urn_mod.UrnError as e:
+                raise ValueError(f"데이터셋 경로가 맞지 않습니다: {e}") from e
 
     if newly_removed:
         # 외부 metadata-sync 는 원본에서 사라진 테이블을 이 API(status=removed)로 표시한다 — 알림 규칙 평가(DEF-055)
@@ -1550,6 +1555,7 @@ async def list_datasets(
     card: bool = False,
     catalog_id: int | None = None,
     manual: bool | None = None,
+    owner: str | None = None,
 ) -> PaginatedDatasets:
     """선택적 필터·페이지네이션으로 데이터셋 목록을 조회한다.
 
@@ -1562,6 +1568,9 @@ async def list_datasets(
     ``term_id`` 는 해당 용어집 용어가 연결된 데이터셋.
     ``card`` 면 카드 보기용으로 앞쪽 컬럼 이름(최대 ``COLUMN_PREVIEW``개)도 채운다.
     ``catalog_id`` 는 소속 카탈로그, ``manual`` 은 수동 데이터셋(True)만 / 수동 제외(False) — TODO-CAT-001.
+    ``owner`` 는 그 사용자 아이디가 생성자이거나 소유자 목록(``catalog_owners``)에 오른 데이터셋 — TODO-084.
+    소유자 목록 이름 형식(``"이름 (username)"`` · ``"username"``)은 :func:`app.catalog.dataset_owner.owner_username`
+    기준으로 맞추고, ``"이름 (username)"`` 을 넘겨도 괄호 안 아이디로 거른다.
     """
     from app.catalog.models import Catalog
     base = (
@@ -1682,6 +1691,12 @@ async def list_datasets(
             )
         )
 
+    from app.catalog.dataset_owner import owned_dataset_ids, owner_username
+    owner_id = owner_username(owner) if owner else ""
+    if owner_id:
+        # 생성자 · 소유자 목록 — 오류 신고 '내 데이터셋'과 같은 기준(dataset_owner.owned_dataset_ids)
+        base = base.where(Dataset.id.in_(await owned_dataset_ids(session, owner_id)))
+
     # 개수 집계
     count_query = select(func.count()).select_from(base.subquery())
     total = (await session.execute(count_query)).scalar() or 0
@@ -1693,9 +1708,9 @@ async def list_datasets(
     rows = result.all()
 
     logger.debug(
-        "데이터셋 목록 조회: search=%s datasource=%s status=%s org_id=%s system_id=%s category_id=%s "
+        "데이터셋 목록 조회: search=%s datasource=%s status=%s org_id=%s system_id=%s category_id=%s owner=%s "
         "total=%d page=%d rows=%d",
-        search, datasource, status, org_id, system_id, category_id, total, page, len(rows),
+        search, datasource, status, org_id, system_id, category_id, owner_id or None, total, page, len(rows),
     )
 
     # 수동 데이터셋의 원천 매핑 상태(한 번에) — UNMAPPED / UNCHECKED / check_status
@@ -1932,6 +1947,45 @@ _SCHEMA_SYNC_ATTRS = (
 )
 
 
+def _norm_type(value) -> str:
+    return str(value or "").strip().lower()
+
+
+def find_column_rename(old: list[tuple], new: list[tuple]) -> tuple[str, str] | None:
+    """다시 수집 · 스키마 교체 한 번에서 "이름 변경 후보" 로 볼 수 있으면 ``(옛 이름, 새 이름)`` (TODO-DSET-001).
+
+    ``old`` · ``new`` 는 ``(field_path, field_type, native_type, ordinal)`` 목록. 아래를 **모두** 만족할 때만 후보다 —
+    하나라도 어긋나면 ``None``. 후보여도 값은 자동으로 옮기지 않는다(같은 자리 · 같은 타입의 다른 컬럼일 수 있음,
+    예: ``phone`` 삭제 · ``email`` 추가). 사람이 스키마 변경 이력에서 [값 옮기기]로 확정한다.
+
+    1. 옛 목록에만 있는 컬럼이 정확히 1개, 새 목록에만 있는 컬럼이 정확히 1개(삭제 2 · 추가 1 같은 경우는 모호)
+    2. 두 컬럼의 위치(``ordinal``)가 같다(둘 다 값이 있어야 함)
+    3. 논리 타입(``field_type``)이 같다 — 대소문자 · 앞뒤 공백 무시, 빈 값이면 아님
+    4. 원천 타입(``native_type``)은 둘 다 값이 있으면 같아야 한다(대소문자 무시, ``varchar(20)`` ≠ ``varchar(50)``)
+
+    Null 허용 · 키 같은 나머지 속성은 달라도 된다(DROP · ADD 항목의 before/after 에 그대로 보인다).
+    """
+    old_by = {}
+    for t in old:
+        old_by.setdefault(t[0], t)
+    new_by = {}
+    for t in new:
+        new_by.setdefault(t[0], t)
+    dropped = [p for p in old_by if p not in new_by]
+    added = [p for p in new_by if p not in old_by]
+    if len(dropped) != 1 or len(added) != 1:
+        return None
+    _, o_type, o_native, o_ord = old_by[dropped[0]]
+    _, n_type, n_native, n_ord = new_by[added[0]]
+    if o_ord is None or n_ord is None or int(o_ord) != int(n_ord):
+        return None
+    if not _norm_type(o_type) or _norm_type(o_type) != _norm_type(n_type):
+        return None
+    if _norm_type(o_native) and _norm_type(n_native) and _norm_type(o_native) != _norm_type(n_native):
+        return None
+    return dropped[0], added[0]
+
+
 async def apply_schema_fields(
     session: AsyncSession,
     dataset_id: int,
@@ -1952,6 +2006,8 @@ async def apply_schema_fields(
     - 그 밖의 동기화 속성은 dict 에 키가 있을 때만 갱신(백엔드 내장 sync 처럼 파티션/분산 키를
       모르는 호출자가 기존 값을 지우지 않도록).
     - 사라진 컬럼만 삭제, 새 컬럼만 추가.
+    - 이름 변경으로 보이는 경우도 삭제 + 추가다 — 값을 자동으로 옮기지 않는다. 옛 컬럼의 큐레이션 값은
+      ``save_schema_snapshot`` 이 "이름 변경 후보" 에 담아 두고 사람이 [값 옮기기]로 확정한다(TODO-DSET-001).
     """
     by_path: dict[str, DatasetSchema] = {}
     for f in existing:
@@ -2401,6 +2457,9 @@ def detect_schema_changes(
 ) -> list[dict]:
     """기존 스키마 필드와 새 컬럼 간의 ADD/MODIFY/DROP 변경을 감지한다.
 
+    이름 변경 후보(``find_column_rename``)면 DROP 항목에 ``rename_candidate: {to}``, ADD 항목에
+    ``rename_candidate: {from, status}`` 를 붙인다(TODO-DSET-001).
+
     Args:
         old_fields: DatasetSchema ORM 객체 목록(기존)
         new_columns: DatasetSchema ORM 객체 또는 동기화 ColumnInfo 객체 목록
@@ -2433,6 +2492,25 @@ def detect_schema_changes(
     for key in sorted(old_keys - new_keys):
         changes.append({"type": "DROP", "field": key, "before": old_map[key], "after": None})
 
+    # 이름 변경 후보 — 삭제 1 · 추가 1 이 같은 위치 · 같은 타입이면 DROP · ADD 쌍에 표시만 한다(TODO-DSET-001).
+    # 변경 종류는 그대로 삭제 + 추가라 알림 · 버전 제안 · AI-Ready 는 예전처럼 본다. 옮길 값은 save_schema_snapshot 이 채운다.
+    def _key(obj, path_attr: str, type_attr: str) -> tuple:
+        return (getattr(obj, path_attr), getattr(obj, type_attr, None),
+                getattr(obj, "native_type", None), getattr(obj, "ordinal", None))
+
+    if from_sync:
+        new_keys_list = [_key(c, "name", "data_type") for c in new_columns]
+    else:
+        new_keys_list = [_key(f, "field_path", "field_type") for f in new_columns]
+    rename = find_column_rename([_key(f, "field_path", "field_type") for f in old_fields], new_keys_list)
+    if rename:
+        old_path, new_path = rename
+        for c in changes:
+            if c["type"] == "DROP" and c["field"] == old_path:
+                c["rename_candidate"] = {"to": new_path}
+            elif c["type"] == "ADD" and c["field"] == new_path:
+                c["rename_candidate"] = {"from": old_path, "status": RENAME_PENDING}
+
     # 변경됨
     for key in sorted(old_keys & new_keys):
         old_val = old_map[key]
@@ -2447,6 +2525,17 @@ def detect_schema_changes(
             })
 
     return changes
+
+
+def _alert_changes(changes: list[dict]) -> list[dict]:
+    """알림에 넘길 변경 — 이름 변경 후보는 옛 · 새 이름만 남긴다(옮길 값 사본은 알림 상세에 싣지 않음)."""
+    out = []
+    for c in changes:
+        cand = c.get("rename_candidate")
+        if cand:
+            c = {**c, "rename_candidate": {k: cand[k] for k in ("from", "to") if k in cand}}
+        out.append(c)
+    return out
 
 
 async def save_schema_snapshot(
@@ -2469,6 +2558,10 @@ async def save_schema_snapshot(
         select(func.count()).where(SchemaSnapshot.dataset_id == dataset_id)
     )
     has_prior_snapshot = (existing_snapshots.scalar() or 0) > 0
+    if not has_prior_snapshot and not old_fields:
+        # 처음 수집한 테이블(이전 컬럼도 스냅샷도 없음)은 변경이 아니라 기준점이다 — 모든 컬럼을 '추가'로 적어
+        # 스키마 변경 알림 · AI-Ready C20 이 새 테이블마다 울리지 않게 한다(DEF-DSRC-001)
+        changes = []
 
     # 변경이 감지되었거나, 이전 스냅샷이 없는 경우(최초 기준점) 저장
     if not changes and has_prior_snapshot:
@@ -2493,12 +2586,17 @@ async def save_schema_snapshot(
     if dropped:
         parts.append(f"삭제 {dropped}개")
     summary = ", ".join(parts) if parts else ("최초 동기화" if not has_prior_snapshot else "변경 없음")
+    candidates = [c for c in changes if c["type"] == "ADD" and c.get("rename_candidate")]
+    if candidates:
+        summary += " · 이름 변경 후보 " + ", ".join(
+            f"{c['rename_candidate']['from']} → {c['field']}" for c in candidates)
+        await _fill_rename_candidates(session, old_fields, candidates)
 
     snapshot = SchemaSnapshot(
         dataset_id=dataset_id,
         schema_json=_json.dumps(schema_entries, ensure_ascii=False),
         field_count=len(schema_entries),
-        change_summary=summary,
+        change_summary=summary[:500],
         changes_json=_json.dumps(changes, ensure_ascii=False) if changes else "[]",
     )
     session.add(snapshot)
@@ -2510,7 +2608,7 @@ async def save_schema_snapshot(
             from app.alert.service import evaluate_rules_and_create_alerts
             # savepoint — 알림 평가가 실패해도 스냅샷 저장 트랜잭션은 살린다
             async with session.begin_nested():
-                alerts = await evaluate_rules_and_create_alerts(session, dataset_id, changes)
+                alerts = await evaluate_rules_and_create_alerts(session, dataset_id, _alert_changes(changes))
             if alerts:
                 logger.info("dataset_id=%d 에 대해 리니지 알림 %d건 생성", dataset_id, len(alerts))
         except Exception as e:
@@ -2536,6 +2634,133 @@ async def save_schema_snapshot(
     logger.info("스키마 스냅샷 저장: dataset_id=%d, %s, fields=%d",
                 dataset_id, summary, len(schema_entries))
     return snapshot
+
+
+# 이름 변경 후보 상태(스냅샷 changes_json 의 ADD 항목 ``rename_candidate.status``, TODO-DSET-001)
+RENAME_PENDING, RENAME_APPLIED, RENAME_DISMISSED = "pending", "applied", "dismissed"
+# 후보에 담아 두고 [값 옮기기]로 새 컬럼에 채우는 큐레이션 값
+RENAME_CURATED_ATTRS = ("display_name", "description", "pii_type", "unit", "calculation")
+
+
+async def _fill_rename_candidates(session: AsyncSession, old_fields: list, candidates: list[dict]) -> None:
+    """후보(ADD 항목)에 옛 컬럼의 큐레이션 값과 표준 용어 매핑을 복사해 둔다 — 옛 행은 곧 지워지므로(CASCADE)
+    나중에 [값 옮기기]가 이 사본으로 새 컬럼을 채운다."""
+    by_path = {getattr(f, "field_path", None): f for f in old_fields}
+    for c in candidates:
+        cand = c["rename_candidate"]
+        old = by_path.get(cand["from"])
+        cand["curated"] = {a: v for a in RENAME_CURATED_ATTRS if (v := getattr(old, a, None))}
+        cand["terms"] = []
+        old_id = getattr(old, "id", None)
+        if old_id is None:
+            continue
+        try:
+            from app.standard.models import TermColumnMapping
+            async with session.begin_nested():
+                rows = (await session.execute(
+                    select(TermColumnMapping.term_id, TermColumnMapping.mapping_type)
+                    .where(TermColumnMapping.schema_id == old_id)
+                )).all()
+            cand["terms"] = [{"term_id": t, "mapping_type": m} for t, m in rows]
+        except Exception as e:  # noqa: BLE001 — 매핑 조회 실패가 수집을 막지 않게
+            logger.warning("이름 변경 후보의 용어 매핑 조회 실패 schema_id=%s: %s", old_id, e)
+
+
+class RenameCandidateError(Exception):
+    """[값 옮기기] · [무시] 실패 — ``status`` 는 HTTP 상태(404 · 409)."""
+
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+
+
+async def _load_rename_candidate(session: AsyncSession, dataset_id: int, snapshot_id: int, field: str | None):
+    """스냅샷과 그 안의 이름 변경 후보(ADD 항목)를 잠가 읽는다. ``field`` 가 없으면 스냅샷의 유일한 후보."""
+    import json as _json
+    snap = (await session.execute(
+        select(SchemaSnapshot).where(SchemaSnapshot.id == snapshot_id, SchemaSnapshot.dataset_id == dataset_id)
+        .with_for_update()
+    )).scalar_one_or_none()
+    if snap is None:
+        raise RenameCandidateError(404, "스키마 변경 이력을 찾을 수 없습니다.")
+    changes = _json.loads(snap.changes_json or "[]")
+    found = [c for c in changes if c.get("type") == "ADD" and c.get("rename_candidate")
+             and (field is None or c.get("field") == field)]
+    if len(found) != 1:
+        raise RenameCandidateError(404, "이름 변경 후보를 찾을 수 없습니다.")
+    cand = found[0]["rename_candidate"]
+    if cand.get("status", RENAME_PENDING) != RENAME_PENDING:
+        done = "옮겼습니다" if cand.get("status") == RENAME_APPLIED else "무시했습니다"
+        raise RenameCandidateError(409, f"이미 처리한 이름 변경 후보입니다({cand.get('by') or '?'} 님이 {done}).")
+    return snap, changes, found[0]
+
+
+def _close_candidate(snap, changes: list[dict], cand: dict, status: str, user: str | None) -> None:
+    import json as _json
+    from datetime import datetime, timezone
+    cand.update(status=status, by=user, at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    snap.changes_json = _json.dumps(changes, ensure_ascii=False)
+
+
+async def apply_rename_candidate(
+    session: AsyncSession, dataset_id: int, snapshot_id: int, user: str | None, field: str | None = None,
+) -> dict:
+    """이름 변경 후보의 큐레이션 값을 새 컬럼에 옮긴다(TODO-DSET-001).
+
+    새 컬럼의 **빈 칸에만** 채우고, 이미 값이 있는 칸은 건너뛴다(``skipped``). 표준 용어 매핑은 용어가 아직 있고 같은
+    매핑이 없으면 새 컬럼에 다시 만든다. 후보는 ``applied`` 로 바꾸고 누가 · 언제 옮겼는지 남긴다 — 다시 부르면 409.
+    """
+    snap, changes, entry = await _load_rename_candidate(session, dataset_id, snapshot_id, field)
+    cand = entry["rename_candidate"]
+    row = (await session.execute(
+        select(DatasetSchema).where(DatasetSchema.dataset_id == dataset_id,
+                                    DatasetSchema.field_path == entry["field"]).limit(1)
+    )).scalar_one_or_none()
+    if row is None:
+        raise RenameCandidateError(409, f"새 컬럼 '{entry['field']}' 이(가) 지금 스키마에 없습니다.")
+
+    applied, skipped = [], []
+    for attr, value in (cand.get("curated") or {}).items():
+        if attr not in RENAME_CURATED_ATTRS or not value:
+            continue
+        if getattr(row, attr):
+            skipped.append(attr)
+        else:
+            setattr(row, attr, value)
+            applied.append(attr)
+
+    from app.standard.models import StandardTerm, TermColumnMapping
+    terms_restored, terms_skipped = [], []
+    for t in cand.get("terms") or []:
+        term_id = t.get("term_id")
+        exists = (await session.execute(select(StandardTerm.id).where(StandardTerm.id == term_id))).scalar()
+        dup = (await session.execute(select(TermColumnMapping.id).where(
+            TermColumnMapping.term_id == term_id, TermColumnMapping.schema_id == row.id))).scalar()
+        if exists is None or dup is not None:
+            terms_skipped.append(term_id)
+            continue
+        session.add(TermColumnMapping(term_id=term_id, dataset_id=dataset_id, schema_id=row.id,
+                                      mapping_type=t.get("mapping_type") or "MATCHED"))
+        terms_restored.append(term_id)
+
+    cand.update(applied=applied, skipped=skipped, terms_restored=terms_restored)
+    _close_candidate(snap, changes, cand, RENAME_APPLIED, user)
+    await session.commit()
+    logger.info("이름 변경 후보 값 옮김: dataset_id=%d %s → %s by %s applied=%s skipped=%s terms=%s",
+                dataset_id, cand.get("from"), entry["field"], user, applied, skipped, terms_restored)
+    return {"from": cand.get("from"), "to": entry["field"], "applied": applied, "skipped": skipped,
+            "terms_restored": terms_restored, "terms_skipped": terms_skipped}
+
+
+async def dismiss_rename_candidate(
+    session: AsyncSession, dataset_id: int, snapshot_id: int, user: str | None, field: str | None = None,
+) -> dict:
+    """이름 변경 후보를 옮기지 않고 닫는다(다른 컬럼이었음) — 다시 부르면 409."""
+    snap, changes, entry = await _load_rename_candidate(session, dataset_id, snapshot_id, field)
+    _close_candidate(snap, changes, entry["rename_candidate"], RENAME_DISMISSED, user)
+    await session.commit()
+    logger.info("이름 변경 후보 무시: dataset_id=%d → %s by %s", dataset_id, entry["field"], user)
+    return {"from": entry["rename_candidate"].get("from"), "to": entry["field"], "status": RENAME_DISMISSED}
 
 
 async def evaluate_dataset_removed_alerts(session: AsyncSession, dataset_id: int) -> int:

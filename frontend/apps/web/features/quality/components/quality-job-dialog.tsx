@@ -27,14 +27,14 @@ import {
 } from "@workspace/ui/components/select"
 import { Switch } from "@workspace/ui/components/switch"
 import { Textarea } from "@workspace/ui/components/textarea"
-import { fetchDataset, fetchDatasets, fetchDatasources } from "@/features/datasets/api"
+import { fetchDataset, fetchDatasets } from "@/features/datasets/api"
+import { fetchCatalogs } from "@/features/catalogs/api"
 import {
-  assignQualityDefinition,
   fetchQualityDatasetRules,
   fetchQualityDefinitions,
   fetchQualityEngineStatus,
+  previewQualityJobSchedule,
   saveQualityJob,
-  unassignQualityDefinition,
   type QualityDatasetRule,
   type QualityDefinition,
   type QualityEngineStatus,
@@ -43,7 +43,16 @@ import {
   type QualityScheduleType,
 } from "@/features/quality/api"
 import { criteriaText } from "@/features/quality/definitions"
-import { engineLabel, scheduleProblem, WEEKDAYS } from "@/features/quality/format"
+import {
+  browserTimezone,
+  DEFAULT_JOB_TIMEZONE,
+  engineLabel,
+  fmtInZone,
+  scheduleProblem,
+  timezoneChoices,
+  WEEKDAYS,
+} from "@/features/quality/format"
+import { fmtTime } from "@/features/datasources/sync-format"
 import {
   definitionsOf,
   mappedDefinitionIds,
@@ -74,12 +83,12 @@ const SCHEDULE_TYPES: { value: QualityScheduleType; label: string }[] = [
   { value: "NONE", label: "수동 실행만" },
 ]
 
-/** 데이터 소스 선택 상자의 "가리지 않음" */
-const ANY_SOURCE = "__any__"
+/** 카탈로그 선택 상자의 "가리지 않음" */
+const ANY_CATALOG = "__any__"
 /** 목록에 한 번에 보여 줄 데이터셋 수(서버의 페이지 크기 상한) */
 const PICK_LIMIT = 100
 
-type DatasetHit = { id: number; name: string; datasource_name: string }
+type DatasetHit = { id: number; name: string; datasource_name: string; catalog_name: string | null }
 type Column = { name: string; type: string }
 /** 고른 데이터셋의 컬럼 · 지금 할당된 규칙 · 정밀 진단 경로(Trino 또는 원천 직접) */
 type Loaded = { columns: Column[]; rules: QualityDatasetRule[]; engine: QualityEngineStatus | null }
@@ -110,6 +119,12 @@ export function QualityJobDialog({ open, job, onOpenChange, onSaved }: Props) {
   const [intervalHours, setIntervalHours] = useState("6")
   const [enabled, setEnabled] = useState(true)
   const [includeProfile, setIncludeProfile] = useState(false)
+  // 주기를 해석할 시간대(TODO-089) — 기본 Asia/Seoul
+  const [timezone, setTimezone] = useState(DEFAULT_JOB_TIMEZONE)
+  // 오류율 알림 임계(%) — 빈 값이면 실패만 알림
+  const [alertRate, setAlertRate] = useState("")
+  // 주기 미리보기 — 서버(스케줄러와 같은 계산)가 준 다음 실행 시각
+  const [nextRuns, setNextRuns] = useState<string[] | null>(null)
   // 진단 범위(DEF-147) — ALL: 데이터셋의 활성 규칙 전부(지표 없이 직접 만든 규칙 포함, definition_ids 비움),
   // MAPPED: 매핑한 품질 지표만. 예전 방식에서 옮겨 온 작업은 ALL 로 열린다.
   const [scope, setScope] = useState<"ALL" | "MAPPED">("MAPPED")
@@ -119,10 +134,9 @@ export function QualityJobDialog({ open, job, onOpenChange, onSaved }: Props) {
   const [definitionsError, setDefinitionsError] = useState<string | null>(null)
   const [searchError, setSearchError] = useState<string | null>(null)
   const [reload, setReload] = useState(0)
-  // 데이터셋 고르기 — 데이터 소스를 골라 목록에서 고르거나, 이름으로 찾는다(둘을 함께 써도 된다)
-  // key 는 데이터셋 목록의 조건이 받는 데이터 소스 식별자(datasource_id 문자열 — 숫자 id 가 아니다)
-  const [sources, setSources] = useState<{ key: string; name: string }[]>([])
-  const [sourceId, setSourceId] = useState(ANY_SOURCE)
+  // 데이터셋 고르기 — 카탈로그를 골라 그 안의 목록에서 고르거나, 이름으로 찾는다(둘을 함께 써도 된다, TODO-089)
+  const [catalogs, setCatalogs] = useState<{ id: number; name: string; count: number }[]>([])
+  const [catalogId, setCatalogId] = useState(ANY_CATALOG)
   const [search, setSearch] = useState("")
   const [hits, setHits] = useState<DatasetHit[]>([])
   const [hitsTotal, setHitsTotal] = useState(0)
@@ -142,14 +156,18 @@ export function QualityJobDialog({ open, job, onOpenChange, onSaved }: Props) {
     setIntervalHours(String(job?.schedule_interval_hours ?? 6))
     setEnabled(job?.enabled ?? true)
     setIncludeProfile(job?.include_profile ?? false)
+    setTimezone(job?.timezone ?? DEFAULT_JOB_TIMEZONE)
+    setAlertRate(job?.alert_error_rate != null ? String(job.alert_error_rate) : "")
     setScope(job && job.definition_ids.length === 0 ? "ALL" : "MAPPED")
     setSearch("")
-    setSourceId(ANY_SOURCE)
+    setCatalogId(ANY_CATALOG)
     setHits([])
     setHitsTotal(0)
-    fetchDatasources()
-      .then((rows) => setSources(rows.map((r) => ({ key: r.datasource_id, name: r.name }))))
-      .catch(() => setSources([]))
+    fetchCatalogs()
+      .then((rows) => setCatalogs(rows
+        .map((r) => ({ id: r.id, name: r.name, count: r.dataset_count }))
+        .sort((a, b) => a.name.localeCompare(b.name))))
+      .catch(() => setCatalogs([]))
     setDefinitions(null)
     setDefinitionsError(null)
     fetchQualityDefinitions().then(setDefinitions).catch((e) => setDefinitionsError(errorMessage(e) ?? String(e)))
@@ -160,11 +178,11 @@ export function QualityJobDialog({ open, job, onOpenChange, onSaved }: Props) {
     if (open && !job && !canSchedule) setScheduleType("NONE")
   }, [open, job, canSchedule])
 
-  // 데이터 소스를 골랐으면 그 데이터셋 목록을, 아니면 이름을 2글자 이상 적었을 때 찾은 것을 보여 준다(입력이 멈춘 뒤)
+  // 카탈로그를 골랐으면 그 데이터셋 목록을, 아니면 이름을 2글자 이상 적었을 때 찾은 것을 보여 준다(입력이 멈춘 뒤)
   const picking = open && dataset == null
   useEffect(() => {
     const term = search.trim()
-    if (!picking || (sourceId === ANY_SOURCE && term.length < 2)) {
+    if (!picking || (catalogId === ANY_CATALOG && term.length < 2)) {
       setHits([])
       setHitsTotal(0)
       setSearching(false)
@@ -175,10 +193,13 @@ export function QualityJobDialog({ open, job, onOpenChange, onSaved }: Props) {
     setSearchError(null)
     const t = setTimeout(() => {
       fetchDatasets({
-        search: term || undefined, datasource: sourceId === ANY_SOURCE ? undefined : sourceId, pageSize: PICK_LIMIT,
+        search: term || undefined, catalogId: catalogId === ANY_CATALOG ? undefined : Number(catalogId),
+        pageSize: PICK_LIMIT,
       }).then((page) => {
         if (stale) return
-        setHits(page.items.map((d) => ({ id: d.id, name: d.name, datasource_name: d.datasource_name })))
+        setHits(page.items.map((d) => ({
+          id: d.id, name: d.name, datasource_name: d.datasource_name, catalog_name: d.catalog_name ?? null,
+        })))
         setHitsTotal(page.total)
       }).catch((e) => {
         if (stale) return
@@ -191,7 +212,7 @@ export function QualityJobDialog({ open, job, onOpenChange, onSaved }: Props) {
       stale = true
       clearTimeout(t)
     }
-  }, [picking, sourceId, search])
+  }, [picking, catalogId, search])
 
   // 데이터셋을 고르면 그 컬럼과 지금 할당된 지표를 읽어 매핑의 처음 상태로 삼는다
   const datasetId = dataset?.id ?? null
@@ -244,6 +265,29 @@ export function QualityJobDialog({ open, job, onOpenChange, onSaved }: Props) {
   // 주기 입력은 저장 전에 검사한다 — 서버가 거절하기 전에 매핑(할당·해제)이 먼저 반영되지 않게
   const scheduleError = scheduleProblem({ type: scheduleType, time, monthDay, intervalHours })
   const scheduleDenied = !canSchedule && scheduleType !== "NONE"
+  const alertRateValue = alertRate.trim() === "" ? null : Number(alertRate)
+  const alertRateError = alertRateValue != null && !(Number.isFinite(alertRateValue) && alertRateValue >= 0 && alertRateValue <= 100)
+    ? "오류율 알림 임계는 0 ~ 100 사이의 숫자(%)로 넣거나 비워 두세요." : null
+  const zones = useMemo(() => timezoneChoices(timezone, browserTimezone()), [timezone])
+  const browserZone = useMemo(() => browserTimezone(), [])
+
+  // 주기 미리보기 — 입력이 멈춘 뒤 서버에 다음 실행 시각을 묻는다(스케줄러와 같은 계산, 시간대 포함)
+  useEffect(() => {
+    setNextRuns(null)
+    if (!open || scheduleType === "NONE" || scheduleError) return
+    let stale = false
+    const t = setTimeout(() => {
+      previewQualityJobSchedule({
+        schedule_type: scheduleType, schedule_time: timed ? time : null,
+        schedule_day: scheduleType === "WEEKLY" ? Number(weekday) : scheduleType === "MONTHLY" ? Number(monthDay) : null,
+        schedule_interval_hours: scheduleType === "HOURLY" ? Number(intervalHours) : null, timezone,
+      }).then((rows) => !stale && setNextRuns(rows)).catch(() => !stale && setNextRuns(null))
+    }, 400)
+    return () => {
+      stale = true
+      clearTimeout(t)
+    }
+  }, [open, scheduleType, scheduleError, timed, time, weekday, monthDay, intervalHours, timezone])
   // 매핑한 지표만 진단하면 매핑이 하나 이상, 전부 진단하면 규칙(매핑 또는 직접 만든 규칙)이 하나 이상 있어야 한다
   const hasTarget = scope === "MAPPED" ? mapped > 0 : mapped + direct > 0
   // 원래 전부 진단하던 작업을 '매핑한 지표만' 으로 줄이는지 — 저장 전에 알린다
@@ -258,17 +302,14 @@ export function QualityJobDialog({ open, job, onOpenChange, onSaved }: Props) {
   const leaving = savedMapped ? [...jobDefinitionIds].filter((id) => !mappedIds.includes(id)) : []
   const nameOf = (id: number) => byId.get(id)?.name ?? `삭제된 지표 #${id}`
   const canSave = name.trim().length > 0 && dataset != null && loaded != null && hasTarget && !scheduleError
-    && !scheduleDenied && !saving
+    && !scheduleDenied && !alertRateError && !saving
 
   const save = async () => {
     if (!dataset || !loaded || scheduleError) return
     setSaving(true)
     try {
-      // 매핑을 먼저 맞춘다 — 더한 것은 할당, 뺀 것은 할당 해제
-      for (const a of changes.assign) {
-        await assignQualityDefinition(a.definitionId, a.columns.map((c) => ({ dataset_id: dataset.id, column_name: c })))
-      }
-      for (const u of changes.unassign) await unassignQualityDefinition(u.definitionId, u.ruleIds)
+      // 매핑 바꾼 것(더한 것은 할당, 뺀 것은 할당 해제)을 작업 저장과 한 요청으로 보낸다 — 서버가 한 트랜잭션으로
+      // 반영하므로 중간에 실패해도 매핑만 바뀌고 작업은 저장되지 않는 일이 없다(TODO-092)
       const payload: QualityJobWrite = {
         name: name.trim(),
         description: description.trim() || null,
@@ -280,20 +321,24 @@ export function QualityJobDialog({ open, job, onOpenChange, onSaved }: Props) {
         schedule_time: timed ? time : null,
         schedule_day: scheduleType === "WEEKLY" ? Number(weekday) : scheduleType === "MONTHLY" ? Number(monthDay) : null,
         schedule_interval_hours: scheduleType === "HOURLY" ? Number(intervalHours) : null,
-        timezone: job?.timezone ?? "Asia/Seoul",
+        timezone,
         enabled,
         include_profile: includeProfile,
+        alert_error_rate: alertRateValue,
+        mapping: changes.assign.length + changes.unassign.length > 0
+          ? {
+            assign: changes.assign.map((a) => ({ definition_id: a.definitionId, columns: a.columns })),
+            unassign: changes.unassign.map((u) => ({ definition_id: u.definitionId, rule_ids: u.ruleIds })),
+          }
+          : null,
       }
       await saveQualityJob(job?.id ?? null, payload)
       toast.success(job ? "품질 진단 작업을 수정했습니다." : "품질 진단 작업을 등록했습니다.")
       onSaved()
       onOpenChange(false)
     } catch (e) {
+      // 실패하면 매핑도 반영되지 않는다 — 고친 내용을 그대로 두고 다시 저장할 수 있다
       notifyError(e, "품질 진단 작업을 저장하지 못했습니다.")
-      // 매핑 일부가 이미 반영됐을 수 있다 — 지금 상태를 다시 읽는다
-      fetchQualityDatasetRules(dataset.id)
-        .then((rules) => setLoaded((prev) => (prev ? { ...prev, rules } : prev)))
-        .catch(() => undefined)
     } finally {
       setSaving(false)
     }
@@ -346,19 +391,21 @@ export function QualityJobDialog({ open, job, onOpenChange, onSaved }: Props) {
             ) : (
               <div className="grid gap-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <Select value={sourceId} onValueChange={setSourceId}>
-                    <SelectTrigger className="h-8 w-56" aria-label="데이터 소스"><SelectValue /></SelectTrigger>
+                  <Select value={catalogId} onValueChange={setCatalogId}>
+                    <SelectTrigger className="h-8 w-56" aria-label="카탈로그"><SelectValue /></SelectTrigger>
                     <SelectContent>
-                      <SelectItem value={ANY_SOURCE}>모든 데이터 소스</SelectItem>
-                      {sources.map((ds) => <SelectItem key={ds.key} value={ds.key}>{ds.name}</SelectItem>)}
+                      <SelectItem value={ANY_CATALOG}>모든 카탈로그</SelectItem>
+                      {catalogs.map((c) => (
+                        <SelectItem key={c.id} value={String(c.id)}>{c.name} ({c.count.toLocaleString()})</SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
                   <SearchInput size="sm" className="min-w-48 flex-1" value={search} onValueChange={setSearch}
-                    placeholder={sourceId === ANY_SOURCE ? "데이터셋 이름 검색(2글자 이상)…" : "이 데이터 소스에서 이름 검색…"} />
+                    placeholder={catalogId === ANY_CATALOG ? "데이터셋 이름 검색(2글자 이상)…" : "이 카탈로그에서 이름 검색…"} />
                 </div>
-                {sourceId === ANY_SOURCE && search.trim().length < 2 ? (
+                {catalogId === ANY_CATALOG && search.trim().length < 2 ? (
                   <p className="text-xs">
-                    데이터 소스를 고르면 그 데이터셋 목록이 나옵니다. 이름을 2글자 이상 적어 바로 찾을 수도 있습니다.
+                    카탈로그를 고르면 그 안의 데이터셋 목록이 나옵니다. 이름을 2글자 이상 적어 바로 찾을 수도 있습니다.
                   </p>
                 ) : searchError ? (
                   <p className="text-xs text-destructive">데이터셋을 찾지 못했습니다: {searchError}</p>
@@ -373,7 +420,7 @@ export function QualityJobDialog({ open, job, onOpenChange, onSaved }: Props) {
                             className="flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left hover:bg-muted"
                             onClick={() => setDataset({ id: d.id, label: d.name })}>
                             <span className="break-all">{d.name}</span>
-                            <span className="shrink-0 text-xs">{d.datasource_name}</span>
+                            <span className="shrink-0 text-xs">{d.catalog_name ?? d.datasource_name}</span>
                           </button>
                         </li>
                       ))}
@@ -519,9 +566,9 @@ export function QualityJobDialog({ open, job, onOpenChange, onSaved }: Props) {
             <div className="grid gap-2">
               <Label>진단 범위</Label>
               <Select value={scope} onValueChange={(v) => v && setScope(v as "ALL" | "MAPPED")}>
-                <SelectTrigger className="h-8 w-72"><SelectValue /></SelectTrigger>
+                <SelectTrigger className="h-8 w-80" aria-label="진단 범위"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="ALL">데이터셋의 활성 규칙 전부</SelectItem>
+                  <SelectItem value="ALL">데이터셋의 활성 규칙 전부(직접 만든 규칙 포함)</SelectItem>
                   <SelectItem value="MAPPED">매핑한 품질 지표만</SelectItem>
                 </SelectContent>
               </Select>
@@ -543,7 +590,7 @@ export function QualityJobDialog({ open, job, onOpenChange, onSaved }: Props) {
             <Label>주기</Label>
             <div className="flex flex-wrap items-center gap-2">
               <Select value={scheduleType} onValueChange={(v) => setScheduleType(v as QualityScheduleType)}>
-                <SelectTrigger className="h-8 w-32"><SelectValue /></SelectTrigger>
+                <SelectTrigger className="h-8 w-32" aria-label="주기"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {SCHEDULE_TYPES.filter((s) => canSchedule || s.value === "NONE" || s.value === scheduleType)
                     .map((s) => <SelectItem key={s.value} value={s.value}>{s.label}</SelectItem>)}
@@ -551,7 +598,7 @@ export function QualityJobDialog({ open, job, onOpenChange, onSaved }: Props) {
               </Select>
               {scheduleType === "WEEKLY" && (
                 <Select value={weekday} onValueChange={setWeekday}>
-                  <SelectTrigger className="h-8 w-24"><SelectValue /></SelectTrigger>
+                  <SelectTrigger className="h-8 w-24" aria-label="요일"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {WEEKDAYS.map((d, i) => <SelectItem key={d} value={String(i)}>{d}요일</SelectItem>)}
                   </SelectContent>
@@ -573,6 +620,16 @@ export function QualityJobDialog({ open, job, onOpenChange, onSaved }: Props) {
                     onChange={(e) => setIntervalHours(e.target.value)} aria-label="간격(시간)" /> 시간마다
                 </span>
               )}
+              {scheduleType !== "NONE" && scheduleType !== "HOURLY" && (
+                <Select value={timezone} onValueChange={setTimezone}>
+                  <SelectTrigger className="h-8 w-48" aria-label="시간대"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {zones.map((z) => (
+                      <SelectItem key={z} value={z}>{z}{z === browserZone ? " (이 브라우저)" : ""}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
               <span className="ml-auto flex items-center gap-2 text-xs">
                 <Switch id="job-enabled" checked={enabled} onCheckedChange={setEnabled} />
                 <label htmlFor="job-enabled">주기 실행 사용</label>
@@ -587,9 +644,31 @@ export function QualityJobDialog({ open, job, onOpenChange, onSaved }: Props) {
             <p className="text-xs">
               {scheduleType === "NONE"
                 ? "\"지금 실행\" 으로만 돌립니다."
-                : `시각은 ${job?.timezone ?? "Asia/Seoul"} 기준입니다. 이전 실행이 끝나지 않았으면 그 차례는 건너뜁니다.`}
+                : scheduleType === "HOURLY"
+                  ? "저장한 때부터 간격마다 실행합니다. 이전 실행이 끝나지 않았으면 그 차례는 건너뜁니다."
+                  : `시각은 ${timezone} 기준입니다(서머타임이 있는 시간대는 그 규칙을 따릅니다). 이전 실행이 끝나지 않았으면 그 차례는 건너뜁니다.`}
               {scheduleType === "MONTHLY" && " 그 달에 없는 날짜는 말일에 실행합니다."}
             </p>
+            {scheduleType !== "NONE" && nextRuns && nextRuns.length > 0 && (
+              <p className="text-xs" aria-live="polite">
+                다음 실행(저장하면 이 시각부터, 이 브라우저 시각):{" "}
+                {nextRuns.map((iso) => {
+                  const inJob = timezone !== browserZone ? fmtInZone(iso, timezone) : null
+                  return inJob ? `${fmtTime(iso)} (${timezone} ${inJob})` : fmtTime(iso)
+                }).join(" · ")}
+                {!enabled && " — 주기 실행을 끄면 돌지 않습니다."}
+              </p>
+            )}
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <Label htmlFor="job-alert-rate" className="text-xs">오류율 알림 임계</Label>
+              <Input id="job-alert-rate" className="h-8 w-24" type="number" min={0} max={100} step="0.01"
+                value={alertRate} placeholder="없음" onChange={(e) => setAlertRate(e.target.value)} /> %
+              <span>
+                작업 실행의 오류율이 이 값을 넘거나 실행이 실패하면, 알림 규칙 &quot;품질 진단 작업 실패 · 오류율 초과&quot; 로
+                알립니다(알림 메뉴에서 규칙을 만들어야 받습니다). 비우면 실패만 알립니다.
+              </span>
+            </div>
+            {alertRateError && <p className="text-xs text-destructive" role="alert">{alertRateError}</p>}
             <div className="flex items-center gap-2 text-xs">
               <Switch id="job-include-profile" checked={includeProfile} onCheckedChange={setIncludeProfile} />
               <label htmlFor="job-include-profile">진단과 함께 프로파일도 수집</label>

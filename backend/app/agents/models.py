@@ -32,14 +32,17 @@ JSON 컬럼:
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     CheckConstraint,
     Column,
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -386,6 +389,76 @@ class AIAgentInvocationLog(Base):
     session_id = Column(String(200))
 
 
+class AIAgentInvocationDaily(Base):
+    """호출 미터링 일 단위 누적 — (에이전트, 일(UTC), 소비자, 칸)마다 한 행.
+
+    수집(``POST /invocations``)은 원장에 한 행을 넣고 이 행에 더하기만 한다. 미터링 조회와 에이전트 관측 캐시 컬럼은
+    원장 전체가 아니라 이 표에서 계산하므로 원장이 쌓여도 수집·조회 비용이 늘지 않는다. 소비자가 없으면 ``consumer`` 는 ''.
+    """
+
+    __tablename__ = "catalog_ai_agent_invocation_daily"
+
+    agent_id = Column(
+        Integer, ForeignKey("catalog_ai_agents.id", ondelete="CASCADE"), primary_key=True
+    )
+    day = Column(Date, primary_key=True)
+    consumer = Column(String(200), primary_key=True, default="")
+    # 같은 (에이전트, 일, 소비자)에 수집이 몰릴 때 한 행의 잠금을 기다리지 않도록 나눈 칸(0~15, 요청마다 무작위). 조회는 칸을 합한다.
+    shard = Column(SmallInteger, primary_key=True, default=0, autoincrement=False)
+    total_count = Column(BigInteger, nullable=False, default=0)
+    success_count = Column(BigInteger, nullable=False, default=0)
+    input_tokens = Column(BigInteger, nullable=False, default=0)
+    output_tokens = Column(BigInteger, nullable=False, default=0)
+    cost = Column(Numeric(18, 6), nullable=False, default=0)
+    # 지연 값이 있는 호출 수 · 지연 합(ms) — 평균 지연용
+    latency_count = Column(BigInteger, nullable=False, default=0)
+    latency_sum = Column(BigInteger, nullable=False, default=0)
+    last_invoked_at = Column(DateTime(timezone=True))
+    # 마지막으로 더한 시각 — 관측 캐시 갱신 작업이 바뀐 에이전트만 고르는 데 쓴다
+    updated_at = Column(DateTime(timezone=True), index=True)
+
+
+class AIAgentInvocationLatency(Base):
+    """호출 지연 히스토그램 일 단위 누적 — (에이전트, 일(UTC), 구간)마다 호출 수.
+
+    구간 경계는 ``app.agents.metering.LATENCY_BOUNDS``(약 10% 간격 기하 구간)이고 p50/p95 는 이 표로 근사한다.
+    """
+
+    __tablename__ = "catalog_ai_agent_invocation_latency"
+
+    agent_id = Column(
+        Integer, ForeignKey("catalog_ai_agents.id", ondelete="CASCADE"), primary_key=True
+    )
+    day = Column(Date, primary_key=True)
+    bucket = Column(SmallInteger, primary_key=True, autoincrement=False)
+    shard = Column(SmallInteger, primary_key=True, default=0, autoincrement=False)
+    count = Column(BigInteger, nullable=False, default=0)
+
+
+class AIAgentMeteringState(Base):
+    """미터링 작업 상태 값(이름 → 정수). 옛 원장 일괄 집계(backfill) 진행 위치와 관측 캐시 갱신 기준 시각을 둔다."""
+
+    __tablename__ = "catalog_ai_agent_metering_state"
+
+    name = Column(String(50), primary_key=True)
+    value = Column(BigInteger, nullable=False, default=0)
+    updated_at = Column(DateTime(timezone=True))
+
+
+class PolicyEpoch(Base):
+    """정책 번들 변경 세대 — 정책 번들에 영향을 주는 표가 바뀔 때마다 1 씩 오른다(``app.agents.policy_cache``).
+
+    정책 받기(``GET /ai-agents/{name}/policy``)는 이 값이 그대로면 미리 만든 번들을 그대로 돌려준다.
+    한 행(id=1)만 둔다. 여러 프로세스·인스턴스가 같은 값을 보므로 어느 쪽에서 바꿔도 모두 다시 만든다.
+    """
+
+    __tablename__ = "catalog_policy_epoch"
+
+    id = Column(Integer, primary_key=True, autoincrement=False)
+    epoch = Column(BigInteger, nullable=False, default=0)
+    updated_at = Column(DateTime(timezone=True))
+
+
 class AIAgentHookEvent(Base):
     """집행(Enforcement) 훅 이벤트 — 외부 Execution Plane이 push 하는 감사 기록.
 
@@ -398,6 +471,8 @@ class AIAgentHookEvent(Base):
     """
 
     __tablename__ = "catalog_ai_agent_hook_events"
+    # 에이전트별 최신순 조회(``list_hook_events``) · 보존 기간 정리
+    __table_args__ = (Index("idx_ai_agent_hook_agent_time", "agent_id", "occurred_at"),)
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     agent_id = Column(
@@ -448,7 +523,7 @@ class AIAgentDiscovery(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     name = Column(String(255), nullable=False, unique=True)
-    first_seen_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    first_seen_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False, index=True)
     last_seen_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False, index=True)
     seen_count = Column(Integer, nullable=False, default=1)
     invocation_count = Column(Integer, nullable=False, default=0)  # 호출 기록으로 발견된 횟수
@@ -482,4 +557,9 @@ class AIAgentView(Base):
 
 # catalog_ai_agent_mcp_servers.mcp_deployment_id 가 참조하는 MCP Server 카탈로그 테이블을
 # 같은 메타데이터에 등록한다(에이전트 모델만 import 하는 스크립트·테스트에서도 FK 해석 가능).
-from app.mcp_servers import models as _mcp_models  # noqa: E402,F401
+from app.mcp_servers import models as _mcp_models  # noqa: E402,F401, I001
+
+# 정책 번들 캐시의 변경 감지(정책에 영향을 주는 표를 바꾼 커밋마다 catalog_policy_epoch 를 올린다)
+from app.agents import policy_cache as _policy_cache  # noqa: E402, I001
+
+_policy_cache.install()

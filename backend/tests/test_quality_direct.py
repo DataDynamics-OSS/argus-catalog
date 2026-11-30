@@ -239,6 +239,14 @@ def test_path_is_trino_when_connected_otherwise_direct(tmp_path) -> None:
     assert _run(sm2, lambda s: runs.engine_status(s, ds2)).engine == "TRINO"
 
 
+def test_unavailable_engine_has_no_path_name(tmp_path) -> None:
+    """DEF-DQ-002 — 쓸 수 없는 경로는 engine 을 비운다(예전엔 기본값 TRINO 라 화면이 "Trino 로 평가" 라고 안내)."""
+    sm = _make_sessionmaker(str(tmp_path / "q.db"))
+    ds_id, _ = asyncio.run(_seed(sm, [], connect=False))   # Trino 연결도 원천 접속 설정도 없음
+    status = _run(sm, lambda s: runs.engine_status(s, ds_id))
+    assert not status.available and status.engine is None and status.reason
+
+
 def test_direct_run_needs_a_direct_evaluable_rule(tmp_path) -> None:
     sm = _make_sessionmaker(str(tmp_path / "q.db"))
     ds_id, _ = asyncio.run(_seed(sm, [{"check_type": "FUNCTION", "column": "cust_id", "expected": "f"}],
@@ -486,7 +494,7 @@ async def _parent(sm, *, same_source: bool = True) -> int:
             s.add(other)
             await s.flush()
             src_id = other.id
-        d = cm.Dataset(urn="pg-1.public.customers.dataset", name="customers", datasource_id=src_id,
+        d = cm.Dataset(urn="urn:argus:dataset:pg-1:public.customers", name="customers", datasource_id=src_id,
                        qualified_name="pg-1.public.customers")
         s.add(d)
         await s.commit()
@@ -760,3 +768,54 @@ def test_mysql_unique_sample_wraps_duplicate_keys_in_derived_table() -> None:
         f"GROUP BY {key} HAVING count(*) > 1) d) ORDER BY {key} LIMIT 5")
     pg = rule_direct.aggregate(RuleSpec(1, "UNIQUE", "n", None), {"n": "integer"}, "postgresql", ("s", "t"), 5)
     assert '"n" IN (SELECT k FROM (SELECT "n" AS k FROM "s"."t" WHERE "n" IS NOT NULL GROUP BY "n" HAVING' in pg.sample_sql
+
+
+def test_mssql_steps_use_count_big() -> None:
+    """DEF-DQ-006 — SQL Server 원천 직접은 COUNT_BIG · BIGINT 합(21억 행 넘는 테이블의 8115 산술 오버플로 방지)."""
+    from app.quality import execution, rule_direct
+
+    sql = rule_direct.mssql_big_counts(
+        "SELECT count(*), COALESCE(SUM(CASE WHEN [x] IS NULL THEN 1 ELSE 0 END), 0), count(DISTINCT [a]) FROM t")
+    assert sql == ("SELECT COUNT_BIG(*), COALESCE(SUM(CASE WHEN [x] IS NULL THEN CAST(1 AS BIGINT) ELSE 0 END), 0), "
+                   "COUNT_BIG(DISTINCT [a]) FROM t")
+    assert rule_direct.mssql_big_counts("SELECT [mycount(x)] FROM t") == "SELECT [mycount(x)] FROM t"
+    steps = [{"sql": "SELECT count(*) FROM t", "fallback": [{"sql": "SELECT count(x) FROM t"}], "top": []}]
+    assert rule_direct.big_count_steps("postgresql", steps) is steps          # 다른 원천은 그대로
+    out = rule_direct.big_count_steps("mssql", steps)
+    assert out[0]["sql"] == "SELECT COUNT_BIG(*) FROM t" and out[0]["fallback"][0]["sql"] == "SELECT COUNT_BIG(x) FROM t"
+    assert steps[0]["sql"] == "SELECT count(*) FROM t"                          # 원본은 건드리지 않는다
+    # 프로파일 단계(최빈값 쿼리 포함)도
+    snap = {"table": ["", "dbo", "t"], "engine": "DIRECT", "source_type": "mssql",
+            "columns": [["code", "STRING", "VARCHAR(10)"]]}
+    step = execution._profile_step(snap)
+    assert "count(" not in step["sql"] and "COUNT_BIG(*)" in step["sql"]
+    assert all("count(" not in t["sql"] for t in step["top"])
+
+
+def test_oracle_tstz_columns_are_read_as_utc_text() -> None:
+    """DEF-172 — Oracle TIMESTAMP WITH TIME ZONE 은 UTC 문자열로 읽는다(thin 드라이버의 DPY-3022 · 시간대 유실 회피)."""
+    from app.quality import profiling, rule_direct, rule_sql
+    from app.quality.rule_sql import TableRef
+
+    tz = "TIMESTAMP(6) WITH TIME ZONE"
+    assert rule_direct.is_oracle_tstz("oracle", tz)
+    assert not rule_direct.is_oracle_tstz("oracle", "TIMESTAMP(6) WITH LOCAL TIME ZONE")
+    assert not rule_direct.is_oracle_tstz("postgresql", "timestamp with time zone")
+    utc = rule_direct.oracle_utc_text('max("UPDATED_AT")')
+    assert utc == "(TO_CHAR(SYS_EXTRACT_UTC(max(\"UPDATED_AT\")), 'YYYY-MM-DD HH24:MI:SS.FF6') || '+00:00')"
+
+    # 최신성 집계 — 최댓값을 UTC 문자열로, 판정은 그 순간 그대로
+    spec = rule_sql.RuleSpec(id=1, check_type="FRESHNESS", column_name="UPDATED_AT", expected_value="24")
+    agg = rule_direct.aggregate(spec, {"UPDATED_AT": tz}, "oracle", ("S", "T"), 5)
+    assert agg is not None and agg.exprs[0].startswith("(TO_CHAR(SYS_EXTRACT_UTC(max(\"UPDATED_AT\"))")
+    assert rule_sql.parse_timestamp("2026-11-21 03:00:00.000000+00:00").isoformat() == "2026-11-21T03:00:00+00:00"
+    # 같은 타입이라도 다른 원천은 그대로
+    pg = rule_direct.aggregate(spec, {"UPDATED_AT": "timestamptz"}, "postgresql", ("s", "t"), 5)
+    assert pg is not None and pg.exprs[0] == 'max("UPDATED_AT")'
+
+    # 행 읽기 · 프로파일
+    sql = rule_direct.select_sql("oracle", "S", "T", ["ID", "UPDATED_AT"], {"ID": "NUMBER", "UPDATED_AT": tz})
+    assert sql.startswith('SELECT "ID", (TO_CHAR(SYS_EXTRACT_UTC("UPDATED_AT"),') and sql.endswith(' AS "UPDATED_AT" FROM "S"."T"')
+    step = profiling.profile_step(TableRef("", "S", "T"), [["UPDATED_AT", "DATE", tz]], direct=True, source_type="oracle")
+    assert "min((TO_CHAR(SYS_EXTRACT_UTC(\"UPDATED_AT\")," in step["sql"]
+    assert all("SYS_EXTRACT_UTC" in t["sql"] for t in step["top"])

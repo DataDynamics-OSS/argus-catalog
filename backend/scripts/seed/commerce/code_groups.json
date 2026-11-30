@@ -1,0 +1,485 @@
+[
+  {
+    "group_name": "주문상태코드",
+    "group_english": "Order Status Code",
+    "description": "주문 접수부터 구매확정 · 취소 · 반품까지의 상태.",
+    "values": [
+      {
+        "code_value": "ORDERED",
+        "code_name": "주문접수",
+        "code_english": "Ordered",
+        "description": "결제 전 주문 생성",
+        "sort_order": 1
+      },
+      {
+        "code_value": "PAID",
+        "code_name": "결제완료",
+        "code_english": "Paid",
+        "description": "",
+        "sort_order": 2
+      },
+      {
+        "code_value": "PREPARING",
+        "code_name": "상품준비중",
+        "code_english": "Preparing",
+        "description": "",
+        "sort_order": 3
+      },
+      {
+        "code_value": "SHIPPING",
+        "code_name": "배송중",
+        "code_english": "Shipping",
+        "description": "",
+        "sort_order": 4
+      },
+      {
+        "code_value": "DELIVERED",
+        "code_name": "배송완료",
+        "code_english": "Delivered",
+        "description": "",
+        "sort_order": 5
+      },
+      {
+        "code_value": "CONFIRMED",
+        "code_name": "구매확정",
+        "code_english": "Purchase Confirmed",
+        "description": "고객 확정 또는 배송완료 후 7일 자동 확정",
+        "sort_order": 6
+      },
+      {
+        "code_value": "CANCELLED",
+        "code_name": "주문취소",
+        "code_english": "Cancelled",
+        "description": "",
+        "sort_order": 7
+      },
+      {
+        "code_value": "RETURNED",
+        "code_name": "반품완료",
+        "code_english": "Returned",
+        "description": "",
+        "sort_order": 8
+      }
+    ]
+  },
+  {
+    "group_name": "결제수단코드",
+    "group_english": "Payment Method Code",
+    "description": "결제 수단.",
+    "values": [
+      {
+        "code_value": "CARD",
+        "code_name": "신용/체크카드",
+        "code_english": "Card",
+        "description": "",
+        "sort_order": 1
+      },
+      {
+        "code_value": "BANK_TRANSFER",
+        "code_name": "실시간 계좌이체",
+        "code_english": "Bank Transfer",
+        "description": "",
+        "sort_order": 2
+      },
+      {
+        "code_value": "VBANK",
+        "code_name": "가상계좌",
+        "code_english": "Virtual Account",
+        "description": "",
+        "sort_order": 3
+      },
+      {
+        "code_value": "MOBILE",
+        "code_name": "휴대폰 결제",
+        "code_english": "Mobile Carrier Billing",
+        "description": "",
+        "sort_order": 4
+      },
+      {
+        "code_value": "KAKAOPAY",
+        "code_name": "카카오페이",
+        "code_english": "KakaoPay",
+        "description": "",
+        "sort_order": 5
+      },
+      {
+        "code_value": "NAVERPAY",
+        "code_name": "네이버페이",
+        "code_english": "Naver Pay",
+        "description": "",
+        "sort_order": 6
+      },
+      {
+        "code_value": "TOSSPAY",
+        "code_name": "토스페이",
+        "code_english": "Toss Pay",
+        "description": "",
+        "sort_order": 7
+      },
+      {
+        "code_value": "POINT",
+        "code_name": "포인트 전액결제",
+        "code_english": "Point",
+        "description": "",
+        "sort_order": 8
+      }
+    ]
+  },
+  {
+    "group_name": "결제상태코드",
+    "group_english": "Payment Status Code",
+    "description": "PG 결제 상태.",
+    "values": [
+      {
+        "code_value": "READY",
+        "code_name": "결제대기",
+        "code_english": "Ready",
+        "description": "가상계좌 입금 대기 등",
+        "sort_order": 1
+      },
+      {
+        "code_value": "PAID",
+        "code_name": "결제완료",
+        "code_english": "Paid",
+        "description": "",
+        "sort_order": 2
+      },
+      {
+        "code_value": "PARTIAL_CANCELLED",
+        "code_name": "부분취소",
+        "code_english": "Partially Cancelled",
+        "description": "",
+        "sort_order": 3
+      },
+      {
+        "code_value": "CANCELLED",
+        "code_name": "결제취소",
+        "code_english": "Cancelled",
+        "description": "",
+        "sort_order": 4
+      },
+      {
+        "code_value": "FAILED",
+        "code_name": "결제실패",
+        "code_english": "Failed",
+        "description": "",
+        "sort_order": 5
+      }
+    ]
+  },
+  {
+    "group_name": "배송상태코드",
+    "group_english": "Delivery Status Code",
+    "description": "주문 상품의 배송 상태(택배사 추적 결과를 요약).",
+    "values": [
+      {
+        "code_value": "READY",
+        "code_name": "배송준비",
+        "code_english": "Ready",
+        "description": "",
+        "sort_order": 1
+      },
+      {
+        "code_value": "PICKED_UP",
+        "code_name": "집하완료",
+        "code_english": "Picked Up",
+        "description": "",
+        "sort_order": 2
+      },
+      {
+        "code_value": "IN_TRANSIT",
+        "code_name": "배송중",
+        "code_english": "In Transit",
+        "description": "",
+        "sort_order": 3
+      },
+      {
+        "code_value": "OUT_FOR_DELIVERY",
+        "code_name": "배송출발",
+        "code_english": "Out for Delivery",
+        "description": "",
+        "sort_order": 4
+      },
+      {
+        "code_value": "DELIVERED",
+        "code_name": "배송완료",
+        "code_english": "Delivered",
+        "description": "",
+        "sort_order": 5
+      },
+      {
+        "code_value": "FAILED",
+        "code_name": "배송실패",
+        "code_english": "Failed",
+        "description": "",
+        "sort_order": 6
+      }
+    ]
+  },
+  {
+    "group_name": "회원등급코드",
+    "group_english": "Member Grade Code",
+    "description": "최근 6개월 구매 실적 기준 회원 등급.",
+    "values": [
+      {
+        "code_value": "BRONZE",
+        "code_name": "브론즈",
+        "code_english": "Bronze",
+        "description": "신규 · 실적 없음",
+        "sort_order": 1
+      },
+      {
+        "code_value": "SILVER",
+        "code_name": "실버",
+        "code_english": "Silver",
+        "description": "30만 원 이상",
+        "sort_order": 2
+      },
+      {
+        "code_value": "GOLD",
+        "code_name": "골드",
+        "code_english": "Gold",
+        "description": "100만 원 이상",
+        "sort_order": 3
+      },
+      {
+        "code_value": "VIP",
+        "code_name": "VIP",
+        "code_english": "VIP",
+        "description": "300만 원 이상",
+        "sort_order": 4
+      }
+    ]
+  },
+  {
+    "group_name": "주문채널코드",
+    "group_english": "Order Channel Code",
+    "description": "주문이 들어온 경로.",
+    "values": [
+      {
+        "code_value": "WEB",
+        "code_name": "PC 웹",
+        "code_english": "PC Web",
+        "description": "",
+        "sort_order": 1
+      },
+      {
+        "code_value": "MWEB",
+        "code_name": "모바일 웹",
+        "code_english": "Mobile Web",
+        "description": "",
+        "sort_order": 2
+      },
+      {
+        "code_value": "APP_IOS",
+        "code_name": "iOS 앱",
+        "code_english": "iOS App",
+        "description": "",
+        "sort_order": 3
+      },
+      {
+        "code_value": "APP_AOS",
+        "code_name": "안드로이드 앱",
+        "code_english": "Android App",
+        "description": "",
+        "sort_order": 4
+      },
+      {
+        "code_value": "OPEN_MARKET",
+        "code_name": "오픈마켓 연동",
+        "code_english": "Open Market",
+        "description": "",
+        "sort_order": 5
+      },
+      {
+        "code_value": "CALL",
+        "code_name": "전화 주문",
+        "code_english": "Call Center",
+        "description": "",
+        "sort_order": 6
+      }
+    ]
+  },
+  {
+    "group_name": "반품사유코드",
+    "group_english": "Return Reason Code",
+    "description": "반품 · 교환 사유. 귀책에 따라 배송비 부담이 갈린다.",
+    "values": [
+      {
+        "code_value": "CHANGE_MIND",
+        "code_name": "단순변심",
+        "code_english": "Change of Mind",
+        "description": "고객 귀책",
+        "sort_order": 1
+      },
+      {
+        "code_value": "DEFECT",
+        "code_name": "상품불량",
+        "code_english": "Defective",
+        "description": "판매자 귀책",
+        "sort_order": 2
+      },
+      {
+        "code_value": "WRONG_ITEM",
+        "code_name": "오배송",
+        "code_english": "Wrong Item",
+        "description": "판매자 귀책",
+        "sort_order": 3
+      },
+      {
+        "code_value": "DAMAGED",
+        "code_name": "배송 중 파손",
+        "code_english": "Damaged in Transit",
+        "description": "",
+        "sort_order": 4
+      },
+      {
+        "code_value": "DELAY",
+        "code_name": "배송지연",
+        "code_english": "Delayed",
+        "description": "",
+        "sort_order": 5
+      },
+      {
+        "code_value": "ETC",
+        "code_name": "기타",
+        "code_english": "Other",
+        "description": "",
+        "sort_order": 6
+      }
+    ]
+  },
+  {
+    "group_name": "상품카테고리코드",
+    "group_english": "Product Category Code",
+    "description": "상품 대분류.",
+    "values": [
+      {
+        "code_value": "FASHION",
+        "code_name": "패션의류/잡화",
+        "code_english": "Fashion",
+        "description": "",
+        "sort_order": 1
+      },
+      {
+        "code_value": "BEAUTY",
+        "code_name": "뷰티",
+        "code_english": "Beauty",
+        "description": "",
+        "sort_order": 2
+      },
+      {
+        "code_value": "FOOD",
+        "code_name": "식품",
+        "code_english": "Food",
+        "description": "",
+        "sort_order": 3
+      },
+      {
+        "code_value": "DIGITAL",
+        "code_name": "디지털/가전",
+        "code_english": "Digital & Appliances",
+        "description": "",
+        "sort_order": 4
+      },
+      {
+        "code_value": "HOME",
+        "code_name": "홈/리빙",
+        "code_english": "Home & Living",
+        "description": "",
+        "sort_order": 5
+      },
+      {
+        "code_value": "SPORTS",
+        "code_name": "스포츠/레저",
+        "code_english": "Sports & Leisure",
+        "description": "",
+        "sort_order": 6
+      },
+      {
+        "code_value": "KIDS",
+        "code_name": "출산/유아동",
+        "code_english": "Baby & Kids",
+        "description": "",
+        "sort_order": 7
+      },
+      {
+        "code_value": "BOOK",
+        "code_name": "도서/음반",
+        "code_english": "Books & Music",
+        "description": "",
+        "sort_order": 8
+      }
+    ]
+  },
+  {
+    "group_name": "쿠폰유형코드",
+    "group_english": "Coupon Type Code",
+    "description": "쿠폰 할인 방식.",
+    "values": [
+      {
+        "code_value": "RATE",
+        "code_name": "정률할인",
+        "code_english": "Percentage",
+        "description": "",
+        "sort_order": 1
+      },
+      {
+        "code_value": "AMOUNT",
+        "code_name": "정액할인",
+        "code_english": "Fixed Amount",
+        "description": "",
+        "sort_order": 2
+      },
+      {
+        "code_value": "FREE_SHIP",
+        "code_name": "무료배송",
+        "code_english": "Free Shipping",
+        "description": "",
+        "sort_order": 3
+      }
+    ]
+  },
+  {
+    "group_name": "택배사코드",
+    "group_english": "Parcel Carrier Code",
+    "description": "택배사 구분 코드(배송 조회 서비스에서 널리 쓰는 2자리 택배사 코드).",
+    "values": [
+      {
+        "code_value": "01",
+        "code_name": "우체국택배",
+        "code_english": "Korea Post",
+        "description": "",
+        "sort_order": 1
+      },
+      {
+        "code_value": "04",
+        "code_name": "CJ대한통운",
+        "code_english": "CJ Logistics",
+        "description": "",
+        "sort_order": 2
+      },
+      {
+        "code_value": "05",
+        "code_name": "한진택배",
+        "code_english": "Hanjin",
+        "description": "",
+        "sort_order": 3
+      },
+      {
+        "code_value": "06",
+        "code_name": "로젠택배",
+        "code_english": "Logen",
+        "description": "",
+        "sort_order": 4
+      },
+      {
+        "code_value": "08",
+        "code_name": "롯데택배",
+        "code_english": "Lotte Global Logistics",
+        "description": "",
+        "sort_order": 5
+      }
+    ]
+  }
+]

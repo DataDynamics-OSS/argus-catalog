@@ -6,11 +6,12 @@ pgvector 기반 코사인 유사도 시맨틱 검색을 제공하며, 키워드�
 """
 
 import logging
+from dataclasses import dataclass
 
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.catalog.models import Dataset, DatasetSchema, DatasetTag, Datasource, Owner
+from app.catalog.models import Dataset, DatasetSchema, DatasetTag, Datasource, Owner, Tag
 from app.catalog.schemas import DatasetSummary
 from app.core.sql import LIKE_ESCAPE, like_contains
 from app.embedding.registry import get_provider
@@ -18,15 +19,105 @@ from app.embedding.registry import get_provider
 logger = logging.getLogger(__name__)
 
 
+# ---------------------------------------------------------------------------
+# 데이터셋 결과 좁히기 — 데이터 소스 · 환경 · 태그 (TODO-078)
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class DatasetFilter:
+    """검색 결과의 데이터셋을 좁히는 조건 — 비어 있으면 거르지 않는다.
+
+    ``datasources`` 는 데이터 소스의 외부 식별자(datasource_id), ``origins`` 는 환경 코드(PROD 등),
+    ``tag`` 는 태그 이름. 여러 값은 하나라도 맞으면 포함(데이터셋 목록 화면 필터와 같은 기준).
+    """
+    datasources: tuple[str, ...] = ()
+    origins: tuple[str, ...] = ()
+    tag: str | None = None
+
+    @property
+    def empty(self) -> bool:
+        return not (self.datasources or self.origins or self.tag)
+
+    @classmethod
+    def from_query(cls, datasource: str | None, origin: str | None, tag: str | None) -> "DatasetFilter":
+        """쉼표로 나열한 쿼리 값을 조건으로 바꾼다."""
+        def _csv(v: str | None) -> tuple[str, ...]:
+            return tuple(x.strip() for x in (v or "").split(",") if x.strip())
+        return cls(datasources=_csv(datasource), origins=_csv(origin), tag=(tag or "").strip() or None)
+
+
+def _dataset_filter_conditions(flt: DatasetFilter | None) -> list:
+    """키워드 경로(ORM select)용 조건 목록."""
+    if flt is None or flt.empty:
+        return []
+    conds = []
+    if flt.datasources:
+        conds.append(Dataset.datasource_id.in_(
+            select(Datasource.id).where(Datasource.datasource_id.in_(flt.datasources))
+        ))
+    if flt.origins:
+        conds.append(Dataset.origin.in_(flt.origins))
+    if flt.tag:
+        conds.append(Dataset.id.in_(
+            select(DatasetTag.dataset_id)
+            .join(Tag, Tag.id == DatasetTag.tag_id)
+            .where(Tag.name == flt.tag)
+        ))
+    return conds
+
+
+def _dataset_filter_sql(flt: DatasetFilter | None) -> tuple[str, dict]:
+    """시맨틱 경로(pgvector 원문 SQL, 별칭 d = catalog_datasets)에 붙일 조건과 바인드 값."""
+    if flt is None or flt.empty:
+        return "", {}
+    parts: list[str] = []
+    params: dict = {}
+    if flt.datasources:
+        parts.append("AND d.datasource_id IN (SELECT s.id FROM catalog_datasources s WHERE s.datasource_id = ANY(:f_ds))")
+        params["f_ds"] = list(flt.datasources)
+    if flt.origins:
+        parts.append("AND d.origin = ANY(:f_origins)")
+        params["f_origins"] = list(flt.origins)
+    if flt.tag:
+        parts.append(
+            "AND EXISTS (SELECT 1 FROM catalog_dataset_tags dt JOIN catalog_tags t ON t.id = dt.tag_id"
+            " WHERE dt.dataset_id = d.id AND t.name = :f_tag)"
+        )
+        params["f_tag"] = flt.tag
+    return "\n          " + "\n          ".join(parts), params
+
+
+# 검색 결과 정렬 — relevance(연관도, 기본) · name(이름 가나다) · updated(최근 수정 먼저)
+DATASET_SORTS = ("relevance", "name", "updated")
+
+
+def sort_dataset_results(items: list, sort: str) -> list:
+    """연관도로 고른 데이터셋 결과(SemanticSearchResult 목록)를 요청한 기준으로 다시 늘어놓는다.
+
+    정렬은 이미 고른 결과 안에서만 한다 — 이름순이라고 연관도가 낮은 데이터셋을 더 가져오지 않는다.
+    같은 값이면 연관도 순서를 지킨다(안정 정렬).
+    """
+    if sort == "name":
+        return sorted(items, key=lambda r: (r.dataset.name or "").lower())
+    if sort == "updated":
+        # 수정 시각이 없는 결과는 뒤로
+        with_ts = [r for r in items if r.dataset.updated_at is not None]
+        without = [r for r in items if r.dataset.updated_at is None]
+        return sorted(with_ts, key=lambda r: r.dataset.updated_at, reverse=True) + without
+    return list(items)
+
+
 async def semantic_search(
     session: AsyncSession,
     query: str,
     limit: int = 20,
     threshold: float = 0.3,
+    dataset_filter: DatasetFilter | None = None,
 ) -> list[tuple[int, float]]:
     """pgvector 코사인 유사도로 시맨틱 검색을 수행한다.
 
     연관도 순으로 정렬된 (dataset_id, similarity_score) 목록을 반환한다.
+    ``dataset_filter`` 가 있으면 그 조건에 맞는 데이터셋 안에서만 찾는다(TODO-078).
     임베딩 제공자가 초기화되지 않았으면 ``ValueError`` 를 발생시킨다.
     """
     provider = await get_provider()
@@ -38,22 +129,25 @@ async def semantic_search(
     query_vectors = await provider.embed([query])
     query_vec = query_vectors[0]
 
+    filter_sql, filter_params = _dataset_filter_sql(dataset_filter)
+
     # pgvector 코사인 거리 연산자: <=>
     # similarity = 1 - cosine_distance
     # 주의: ::vector 대신 CAST() 사용 — SQLAlchemy text() 의 :: 파라미터 충돌 방지
-    result = await session.execute(text("""
+    result = await session.execute(text(f"""
         SELECT e.dataset_id,
                1 - (e.embedding <=> CAST(:query_vec AS vector)) AS similarity
         FROM catalog_dataset_embeddings e
         JOIN catalog_datasets d ON d.id = e.dataset_id
         WHERE d.status != 'removed'
-          AND 1 - (e.embedding <=> CAST(:query_vec AS vector)) >= :threshold
+          AND 1 - (e.embedding <=> CAST(:query_vec AS vector)) >= :threshold{filter_sql}
         ORDER BY e.embedding <=> CAST(:query_vec AS vector)
         LIMIT :lim
     """), {
         "query_vec": str(query_vec),
         "threshold": threshold,
         "lim": limit,
+        **filter_params,
     })
 
     results = [(row[0], float(row[1])) for row in result.fetchall()]
@@ -65,11 +159,13 @@ async def keyword_search_ids(
     session: AsyncSession,
     query: str,
     limit: int = 50,
+    dataset_filter: DatasetFilter | None = None,
 ) -> set[int]:
     """키워드 ILIKE 검색에 매칭되는 데이터셋 ID 를 반환한다.
 
     대상: 이름·논리명(display_name, 예: 한글 '영화')·요약(summary)·설명·URN·qualified_name.
     removed 상태는 제외하며, LIKE 와일드카드(%, _)는 이스케이프되어 문자 그대로 매칭된다.
+    ``dataset_filter`` 가 있으면 데이터 소스 · 환경 · 태그 조건도 함께 건다(TODO-078).
     """
     pattern = like_contains(query)
     result = await session.execute(
@@ -84,6 +180,7 @@ async def keyword_search_ids(
                 Dataset.urn.ilike(pattern, escape=LIKE_ESCAPE),
                 Dataset.qualified_name.ilike(pattern, escape=LIKE_ESCAPE),
             ),
+            *_dataset_filter_conditions(dataset_filter),
         )
         .limit(limit)
     )
@@ -99,6 +196,7 @@ async def hybrid_search(
     threshold: float = 0.3,
     keyword_weight: float = 0.3,
     semantic_weight: float = 0.7,
+    dataset_filter: DatasetFilter | None = None,
 ) -> list[tuple[int, float, str]]:
     """키워드 검색과 시맨틱 검색을 가중 스코어링으로 결합한다.
 
@@ -107,6 +205,7 @@ async def hybrid_search(
 
     점수: ``semantic_weight * 유사도 + keyword_weight * (키워드 매칭이면 1, 아니면 0)``.
     match_type 은 두 결과에 모두 있으면 hybrid, 한쪽만 있으면 semantic/keyword.
+    ``dataset_filter`` 는 두 경로 모두에 걸어, 거른 뒤에도 ``limit`` 건을 채운다(TODO-078).
     """
     provider = await get_provider()
 
@@ -114,7 +213,9 @@ async def hybrid_search(
     semantic_map: dict[int, float] = {}
     if provider is not None:
         try:
-            semantic_results = await semantic_search(session, query, limit=limit * 2, threshold=threshold)
+            semantic_results = await semantic_search(
+                session, query, limit=limit * 2, threshold=threshold, dataset_filter=dataset_filter,
+            )
             semantic_map = {ds_id: score for ds_id, score in semantic_results}
         except Exception as e:
             logger.warning("시맨틱 검색 불가, 키워드로 폴백: %s", e)
@@ -122,7 +223,7 @@ async def hybrid_search(
         logger.info("임베딩 제공자 없음, 키워드 전용 검색 사용")
 
     # 키워드 결과
-    keyword_ids = await keyword_search_ids(session, query, limit=limit * 2)
+    keyword_ids = await keyword_search_ids(session, query, limit=limit * 2, dataset_filter=dataset_filter)
 
     # match_type 추적과 함께 점수 결합
     all_ids = set(semantic_map.keys()) | keyword_ids

@@ -209,7 +209,7 @@ async def test_create_sets_urn_storage_and_makes_directory(api, data_dir):
     assert r.status_code == 200, r.text
     body = r.json()
     root = data_dir / "model-artifacts"
-    assert body["urn"] == "argus.it.iris.PROD.model"
+    assert body["urn"] == "urn:argus:model:argus.it.iris"
     assert body["storage_location"] == f"file://{root / 'argus.it.iris'}"
     assert (root / "argus.it.iris").is_dir()
 
@@ -249,7 +249,7 @@ async def test_rename_regenerates_urn_and_rejects_taken_name(api):
     await _create(api, "argus.it.b")
     assert (await api.req("PATCH", "/models/argus.it.a", json={"name": "argus.it.b"})).status_code == 409
     r = await api.req("PATCH", "/models/argus.it.a", json={"name": "argus.it.c"})
-    assert r.status_code == 200 and r.json()["urn"] == "argus.it.c.PROD.model"
+    assert r.status_code == 200 and r.json()["urn"] == "urn:argus:model:argus.it.c"
     assert (await api.req("GET", "/models/argus.it.a")).status_code == 404
 
 
@@ -434,7 +434,7 @@ async def test_dataset_lineage_validation_duplicate_and_scoped_delete(api):
         src = cm.Datasource(datasource_id="d1", name="sakila", type="mysql", origin="PROD")
         db.add(src)
         await db.flush()
-        ds = cm.Dataset(urn="x.film.dataset", name="film", datasource_id=src.id, origin="PROD", status="active")
+        ds = cm.Dataset(urn="urn:argus:dataset:x:film", name="film", datasource_id=src.id, origin="PROD", status="active")
         db.add(ds)
         await db.commit()
         dsid = ds.id

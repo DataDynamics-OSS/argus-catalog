@@ -23,6 +23,10 @@ reportlab>=4.2
 httpx>=0.27.0
 nh3>=0.2.17  # 리치 텍스트 HTML 저장 전 정화(app/core/html_sanitize.py)
 
+# AI 어시스턴트 SQL 검증 — 쓰인 테이블 · 컬럼 추출(app/ai/sql_references.py, TODO-038).
+# 없으면 FROM · JOIN 의 테이블만 확인한다. extensions/argus-sql-parse 와 같은 파서.
+sqlglot>=30.11
+
 # Change Management — Temporal workflow engine
 temporalio>=1.7.0
 

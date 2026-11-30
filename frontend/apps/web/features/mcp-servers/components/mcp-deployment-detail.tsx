@@ -1013,7 +1013,7 @@ function AgentsPanel({ name, onChanged, canEdit, isAdmin }: {
               ) : agents.map((a) => (
                 <TableRow key={a.link_id}>
                   <TableCell>
-                    <a href={`/dashboard/ai-agents?agent=${encodeURIComponent(a.agent_name)}`} className="font-medium text-primary hover:underline">
+                    <a href={`/console/ai-agents?agent=${encodeURIComponent(a.agent_name)}`} className="font-medium text-primary hover:underline">
                       {a.agent_display_name || a.agent_name}
                     </a>
                     <div className="text-xs">{a.agent_name}</div>

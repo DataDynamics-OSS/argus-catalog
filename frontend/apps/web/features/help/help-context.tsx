@@ -94,6 +94,6 @@ export function useHelpTopic(id: string | null): void {
 /** 지금 화면에서 열 도움말 */
 export function useCurrentHelp(): ResolvedHelp {
   const ctx = useContext(HelpContext)
-  const pathname = usePathname() ?? "/dashboard"
+  const pathname = usePathname() ?? "/console"
   return useMemo(() => resolveHelp(pathname, ctx?.overrideId ?? null), [pathname, ctx?.overrideId])
 }

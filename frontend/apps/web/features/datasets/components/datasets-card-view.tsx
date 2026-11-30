@@ -52,7 +52,7 @@ function ColumnChips({ names, total }: { names: string[]; total: number }) {
 function DatasetCard({
   row, now, onDelete, canDelete, onRemove, removeLabel = "제거", canRemove,
 }: { row: DatasetSummary; now: number | null } & CardActions) {
-  const href = `/dashboard/datasets/${row.id}`
+  const href = `/console/datasets/${row.id}`
   // URN 경로에서 마지막(테이블)을 뗀 앞부분 — 데이터 소스 이름 뒤에 경로로 붙인다
   const path = pathFromUrn(row.urn)
   const lastDot = path.lastIndexOf(".")

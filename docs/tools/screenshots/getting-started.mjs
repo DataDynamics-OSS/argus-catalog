@@ -150,7 +150,7 @@ try {
     await shot(page, `${AREA}/sidebar-user`);
 
     // 권한 없는 화면(사용자 관리) 주소를 직접 연 경우
-    await goto(page, '/dashboard/users');
+    await goto(page, '/console/users');
     await page.getByText('이 화면에 접근할 권한이 없습니다').waitFor();
     await shot(page, `${AREA}/access-denied`);
     await ctx.close();

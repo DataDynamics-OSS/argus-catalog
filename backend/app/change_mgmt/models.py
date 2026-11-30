@@ -3,6 +3,7 @@
 
 주요 테이블:
 - argus_change_request          : 변경 요청(CR) — 결재 흐름의 마스터 엔티티
+- argus_change_request_seq      : 변경 요청 코드의 연도별 일련번호(재발급 방지)
 - argus_change_approval_step    : 결재 단계별 처리 이력
 - argus_change_consumer         : 데이터셋 소비자(시스템/조직) 등록부
 - argus_change_notification_log : 다운스트림 통지/ACK 기록
@@ -58,6 +59,20 @@ class ChangeRequest(Base):
     requested_by = Column(String(200), nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class ChangeRequestSeq(Base):
+    """변경 요청 코드의 연도별 일련번호 카운터(TODO-164).
+
+    코드는 ``CR-{cr_year}-{last_seq:04d}`` 로 발급하고 번호는 올리기만 한다 — 요청이 지워져도
+    (데이터셋 삭제 연쇄 등) 같은 코드를 다시 내지 않는다. 그 해 첫 발급 때 기존 코드의 최대 번호로
+    시작한다(``service._next_cr_code``).
+    """
+
+    __tablename__ = "argus_change_request_seq"
+
+    cr_year = Column(Integer, primary_key=True, autoincrement=False)  # 코드의 연도(UTC)
+    last_seq = Column(Integer, nullable=False)                        # 마지막으로 발급한 일련번호
 
 
 class ApprovalStep(Base):

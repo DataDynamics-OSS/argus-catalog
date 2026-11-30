@@ -19,6 +19,8 @@ import { Textarea } from "@workspace/ui/components/textarea"
 
 import { fetchAiReadyDefaults, fetchAiReadySuggestions, updateDataset, type AiReadyDefaults } from "../api"
 import { DatasetVersionHistoryButton } from "./dataset-version-history"
+import { VersionSuggestionNotice } from "./version-suggestion-notice"
+import { bumpFormValues } from "../version-suggestion"
 import { type DatasetDetail } from "../data/schema"
 import { TagInput } from "@/components/tag-input"
 import { joinCsv, splitCsv } from "@/lib/text-list"
@@ -682,6 +684,18 @@ export function DatasetMetadataTab({
 
   return (
     <div className="space-y-4">
+      {/* 스키마 주요 변경 뒤 버전 올림 제안(TODO-096) — 고칠 수 있는 사람에게만. 칸만 채우고 저장은 담당자가 */}
+      {canEdit && (
+        <VersionSuggestionNotice
+          datasetId={dataset.id}
+          refreshKey={`${dataset.data_version ?? ""}|${String(dataset.updated_at)}`}
+          onApply={(sug) => {
+            setForm((f) => ({ ...f, ...bumpFormValues(sug) }))
+            window.setTimeout(() => scrollToAndFlash("meta-field", "버전"), 50)
+            toast.info("버전 · 버전 노트를 채웠습니다. 확인한 뒤 저장하세요.")
+          }}
+        />
+      )}
       {/* 읽기 전용이면 메타데이터 칸만 fieldset disabled 로 비활성화한다. extraGroup(분류·소유)은 칸마다 자기 권한으로
           단추를 보이거나 숨기므로 감싸지 않는다 — 분류는 taxonomies.map 으로 붙이고 뗀다(DEF-077, TODO-138) */}
       <div className="overflow-hidden rounded-md border">

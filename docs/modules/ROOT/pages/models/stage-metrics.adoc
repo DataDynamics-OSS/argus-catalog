@@ -37,7 +37,7 @@ image::diagrams/models-stage-metrics-01.png[모델 Stage 전이,role="diagram"]
 
 === 메뉴 위치
 
-모두 **AI 카탈로그 → MLflow 모델** 에서 모델을 눌러 연 상세 화면(`/dashboard/models/<이름>`)의 탭에서 합니다.
+모두 **AI 카탈로그 → MLflow 모델** 에서 모델을 눌러 연 상세 화면(`/console/models/<이름>`)의 탭에서 합니다.
 
 [cols="1,3",options="header"]
 |===

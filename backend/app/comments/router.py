@@ -80,7 +80,7 @@ async def update_comment(current: CurrentUser,
     logger.info("PUT /comments/%d", comment_id)
     await _require_comment_author(current, session, comment_id)
     try:
-        result = await service.update_comment(session, comment_id, req)
+        result = await service.update_comment(session, comment_id, req, current.username)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     if not result:

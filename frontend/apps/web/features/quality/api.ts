@@ -1,4 +1,4 @@
-// 품질 진단 실행 API (관리 > 데이터 품질) — Trino 로 돌리는 진단의 대기열·진행·결과.
+// 품질 진단 실행 API (관리 > 데이터 품질) — 정밀 진단(Trino 또는 원천 직접)의 대기열·진행·결과.
 // 실행은 별도 서비스인 품질 워커(extensions/argus-catalog-quality-worker)가 한다.
 import { authFetch, throwOnError } from "@/features/auth/auth-fetch"
 
@@ -24,7 +24,7 @@ export type QualityRun = {
   job_run_id: number | null
   job_id: number | null
   job_name: string | null
-  /** 측정한 품질 지표 키 — 빈 목록이면 전체 */
+  /** 측정한 분류(관리지침 진단 기준) 키 — 빈 목록이면 가리지 않는다. 화면은 품질 지표(definition_ids)로 고른다 */
   indicators: string[]
   /** 고른 품질 지표(미리 정의한 지표)의 ID 와 이름 — 비어 있으면 가리지 않는다 */
   definition_ids: number[]
@@ -131,6 +131,8 @@ export type QualityIndicator = {
   domain?: string | null
   /** 이 분류로 품질 지표를 미리 정의해 컬럼에 할당할 수 있는가 */
   definable?: boolean
+  /** 품질 지표로 미리 정의할 수 있는 유형(check_types 가운데) — 테이블 간 중복처럼 테이블마다 다른 유형은 빠진다 */
+  definable_types?: string[]
   /** AI-Ready 품질 지표(가이드라인 §2.3) — 키(AI_VALIDITY 등)·이름·세부 지표. 건수처럼 해당 없으면 null */
   ai_ready?: string | null
   ai_ready_name?: string | null
@@ -158,6 +160,7 @@ export type QualityJobRun = {
   job_name: string | null
   trigger_type: string
   status: QualityJobRunStatus
+  /** 실행 시점의 분류(관리지침 진단 기준) 키 — 빈 목록이면 가리지 않는다 */
   indicators: string[]
   /** 고른 품질 지표(미리 정의한 지표)의 ID 와 이름 — 비어 있으면 가리지 않는다 */
   definition_ids: number[]
@@ -188,6 +191,7 @@ export type QualityJobRun = {
   profiles_total?: number
   profiles_succeeded?: number
   profiles_failed?: number
+  profiles_cancelled?: number
   /** 고른 지표의 규칙이 없어 진단하지 않은 데이터셋 수 */
   no_rules: number
   /** 진단을 시작하지 못한 데이터셋 수 */
@@ -218,7 +222,7 @@ export type QualityJob = QualityJobSchedule & {
   name: string
   description: string | null
   targets: QualityJobTarget[]
-  /** 빈 목록이면 전체 */
+  /** 고른 분류(관리지침 진단 기준) 키 — 빈 목록이면 가리지 않는다(예전 방식 작업에만 남음) */
   indicators: string[]
   /** 고른 품질 지표(미리 정의한 지표)의 ID 와 이름 — 비어 있으면 가리지 않는다 */
   definition_ids: number[]
@@ -228,6 +232,8 @@ export type QualityJob = QualityJobSchedule & {
   enabled: boolean
   /** 회차마다 대상 데이터셋의 프로파일(컬럼 통계)도 함께 수집한다 */
   include_profile?: boolean
+  /** 오류율 알림 임계(%) — null 이면 실패만 알림 */
+  alert_error_rate?: number | null
   next_run_at: string | null
   last_run: QualityJobRun | null
   created_by: string | null
@@ -242,16 +248,22 @@ export type QualityJobWrite = QualityJobSchedule & {
   targets: QualityJobTarget[]
   /** 측정할 분류 키 — 화면은 이제 품질 지표로 고르므로 비워 보낸다 */
   indicators: string[]
-  /** 측정할 품질 지표 ID — 비우면 전체(지표 없이 직접 만든 규칙 포함) */
+  /** 측정할 품질 지표 ID — 비우면 데이터셋의 활성 규칙 전부(지표 없이 직접 만든 규칙 포함) */
   definition_ids: number[]
   enabled: boolean
   /** 회차마다 프로파일(컬럼 통계)도 함께 수집 */
   include_profile: boolean
+  /** 작업 실행의 오류율(%)이 이 값을 넘으면 알림(알림 규칙 "품질 진단 작업 실패 · 오류율 초과") — null 이면 실패만 */
+  alert_error_rate?: number | null
+  /** 함께 반영할 컬럼별 품질 지표 매핑(할당 · 해제) — 작업 저장과 한 트랜잭션. 대상이 데이터셋 하나일 때만 */
+  mapping?: QualityJobMapping | null
 }
 
-export type QualityJobPreview = { datasets_total: number; datasets_with_rules: number }
-
-export type QualitySchemaOption = { schema_name: string; datasets: number }
+/** 작업 등록 화면에서 바꾼 매핑 — 지표마다 새로 할당할 컬럼, 해제할 규칙 */
+export type QualityJobMapping = {
+  assign: { definition_id: number; columns: string[] }[]
+  unassign: { definition_id: number; rule_ids: number[] }[]
+}
 
 const JSON_HEADERS = { "Content-Type": "application/json" }
 
@@ -294,6 +306,15 @@ export async function saveQualityJob(jobId: number | null, payload: QualityJobWr
   return res.json()
 }
 
+/** 주기 미리보기 — 스케줄러와 같은 계산으로 다음 실행 시각(UTC ISO) 몇 개. 주기가 없으면 빈 목록. */
+export async function previewQualityJobSchedule(schedule: QualityJobSchedule): Promise<string[]> {
+  const res = await authFetch(`${BASE}/jobs/schedule-preview`, {
+    method: "POST", headers: JSON_HEADERS, body: JSON.stringify(schedule),
+  })
+  if (!res.ok) await throwOnError(res, "다음 실행 시각을 계산하지 못했습니다.")
+  return ((await res.json()) as { next_runs: string[] }).next_runs
+}
+
 export async function deleteQualityJob(jobId: number): Promise<void> {
   const res = await authFetch(`${BASE}/jobs/${jobId}`, { method: "DELETE" })
   if (!res.ok) await throwOnError(res, "품질 진단 작업을 삭제하지 못했습니다.")
@@ -308,63 +329,6 @@ export async function runQualityJob(jobId: number): Promise<QualityJobRun> {
 export async function cancelQualityJobRun(jobRunId: number): Promise<QualityJobRun> {
   const res = await authFetch(`${BASE}/job-runs/${jobRunId}/cancel`, { method: "POST" })
   if (!res.ok) await throwOnError(res, "작업 실행을 취소하지 못했습니다.")
-  return res.json()
-}
-
-/** 대상 데이터셋에 있는 규칙 하나 — 지표가 실제로 무엇을 보는지(컬럼·기대값). */
-export type QualityJobRuleItem = {
-  rule_id: number
-  rule_name: string
-  dataset_id: number
-  dataset_name: string | null
-  check_type: string
-  column_name: string | null
-  /** 날짜 형식·허용 값·범위·정규식·조건 등 사용자가 정한 기준 */
-  expected_value: string | null
-  /** 할당된 품질 지표(없으면 직접 정한 규칙) */
-  definition_id?: number | null
-}
-
-export type QualityJobIndicatorRules = {
-  indicator: string
-  /** 품질 지표로 묶었을 때 그 지표 ID — 지표 없이 직접 만든 규칙의 묶음은 null */
-  definition_id: number | null
-  rules_total: number
-  /** 이 지표의 규칙이 있는 데이터셋 수 */
-  datasets: number
-  /** 앞에서부터 일부만 — truncated 면 rules_total 보다 적다 */
-  rules: QualityJobRuleItem[]
-  truncated: boolean
-}
-
-/** 이 대상의 데이터셋이 지표마다 가진 활성 규칙 — 규칙이 있는 지표만 온다. */
-export async function fetchQualityJobRules(
-  targets: QualityJobTarget[], groupBy: "indicator" | "definition" = "indicator",
-): Promise<QualityJobIndicatorRules[]> {
-  const res = await authFetch(`${BASE}/jobs/rules`, {
-    method: "POST",
-    headers: JSON_HEADERS,
-    body: JSON.stringify({ targets, group_by: groupBy }),
-  })
-  if (!res.ok) await throwOnError(res, "대상의 규칙을 불러오지 못했습니다.")
-  return res.json()
-}
-
-export async function previewQualityJob(
-  targets: QualityJobTarget[], definitionIds: number[],
-): Promise<QualityJobPreview> {
-  const res = await authFetch(`${BASE}/jobs/preview`, {
-    method: "POST",
-    headers: JSON_HEADERS,
-    body: JSON.stringify({ targets, definition_ids: definitionIds }),
-  })
-  if (!res.ok) await throwOnError(res, "대상을 확인하지 못했습니다.")
-  return res.json()
-}
-
-export async function fetchQualityJobSchemas(catalogId: number): Promise<QualitySchemaOption[]> {
-  const res = await authFetch(`${BASE}/jobs/schemas?catalog_id=${catalogId}`)
-  if (!res.ok) await throwOnError(res, "스키마 목록을 불러오지 못했습니다.")
   return res.json()
 }
 
@@ -388,9 +352,11 @@ export type QualityRuleResult = {
   checked_count: number | null
   error_count: number | null
   checked_at: string | null
-  /** 규칙 유형이 속한 품질 지표 키 */
+  /** 규칙 유형이 속한 분류(관리지침 진단 기준) 키 */
   indicator: string | null
   run_id: number | null
+  /** 규칙에 할당된 품질 지표 이름 — 직접 만든 규칙은 null(실행 상세의 규칙별 결과에만 온다) */
+  definition_name?: string | null
 }
 
 /** 진단 실행이 낸 쿼리 하나 — SQL 과, 순서로 짝지은 Trino 쿼리 ID(원천 직접 진단은 없음). */
@@ -418,10 +384,21 @@ export async function fetchQualityRunResults(runId: number): Promise<QualityRule
 }
 
 export async function fetchQualityJobRuns(
-  filters: { jobId?: number; cursor?: number; limit?: number } = {},
+  filters: {
+    jobId?: number; cursor?: number; limit?: number
+    /** 이 상태들 가운데 하나인 실행만 */
+    statuses?: QualityJobRunStatus[]
+    /** 시작 시각이 이 시각(ISO 8601) 이후인 실행만 */
+    startedFrom?: string
+    /** 시작 시각이 이 시각(ISO 8601) 전인 실행만 */
+    startedTo?: string
+  } = {},
 ): Promise<QualityJobRun[]> {
   const qs = new URLSearchParams()
   if (filters.jobId) qs.set("job_id", String(filters.jobId))
+  for (const s of filters.statuses ?? []) qs.append("status", s)
+  if (filters.startedFrom) qs.set("started_from", filters.startedFrom)
+  if (filters.startedTo) qs.set("started_to", filters.startedTo)
   if (filters.cursor) qs.set("cursor", String(filters.cursor))
   qs.set("limit", String(filters.limit ?? 30))
   const res = await authFetch(`${BASE}/job-runs?${qs}`)
@@ -523,6 +500,8 @@ export type QualityJobRunReport = {
   failed_rules: number
   /** 진단은 했지만 결과가 지금은 남아 있지 않은 규칙 수(진단 뒤 규칙을 지운 경우) — 요약과 표가 이만큼 다르다 */
   rules_missing: number
+  /** rules 가 실패 먼저 정렬한 전체 목록의 몇 번째부터인지 — rules_total 보다 적게 담겨 있으면 이어서 받는다 */
+  rules_offset?: number
   previous: QualityReportPrevious | null
 }
 
@@ -543,9 +522,21 @@ export type QualityJobTrendPoint = {
 
 export type QualityJobTrend = { job_id: number; job_name: string; points: QualityJobTrendPoint[] }
 
-export async function fetchQualityJobRunReport(jobRunId: number): Promise<QualityJobRunReport> {
-  const res = await authFetch(`${BASE}/job-runs/${jobRunId}/report`)
+/** 리포트 — 규칙별 결과는 실패 먼저 ``rulesLimit`` 개만 담긴다(큰 배치의 응답 크기). 나머지는 fetchQualityReportRules. */
+export async function fetchQualityJobRunReport(jobRunId: number, rulesLimit = 200): Promise<QualityJobRunReport> {
+  const res = await authFetch(`${BASE}/job-runs/${jobRunId}/report?rules_limit=${rulesLimit}`)
   if (!res.ok) await throwOnError(res, "리포트를 불러오지 못했습니다.")
+  return res.json()
+}
+
+export type QualityReportRulePage = { job_run_id: number; offset: number; total: number; items: QualityReportRule[] }
+
+/** 리포트의 규칙별 결과를 이어서 — 실패 먼저 정렬한 목록의 ``offset`` 부터 ``limit`` 개. */
+export async function fetchQualityReportRules(
+  jobRunId: number, offset: number, limit = 200,
+): Promise<QualityReportRulePage> {
+  const res = await authFetch(`${BASE}/job-runs/${jobRunId}/report/rules?offset=${offset}&limit=${limit}`)
+  if (!res.ok) await throwOnError(res, "규칙별 결과를 불러오지 못했습니다.")
   return res.json()
 }
 
@@ -555,25 +546,19 @@ export async function fetchQualityJobTrend(jobId: number, limit = 30): Promise<Q
   return res.json()
 }
 
-/** 리포트 파일에 시각을 적을 시간대 — 화면과 같은 브라우저 시간대(DEF-155). 알 수 없으면 빈 값(서버 기본 Asia/Seoul). */
-function browserTimeZone(): string {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || ""
-  } catch {
-    return ""
-  }
-}
-
-/** 작업 실행 리포트 엑셀(요약 / 지표별 / 데이터셋별 / 규칙별)을 받아 온다. */
+/**
+ * 작업 실행 리포트 엑셀(요약 / 진단 기준별 / AI-Ready 지표별 / 데이터셋별 / 규칙별)을 받아 온다.
+ * 시각은 서버 표시 시간대 설정(설정 › 데이터셋 등록 · 시간대, TODO-157)으로 적힌다 — 브라우저 시간대를 보내지 않는다.
+ */
 export async function fetchQualityJobRunReportXlsx(jobRunId: number): Promise<Blob> {
-  const res = await authFetch(`${BASE}/job-runs/${jobRunId}/report.xlsx?tz=${encodeURIComponent(browserTimeZone())}`)
+  const res = await authFetch(`${BASE}/job-runs/${jobRunId}/report.xlsx`)
   if (!res.ok) await throwOnError(res, "리포트를 내려받지 못했습니다.")
   return res.blob()
 }
 
 /** 작업 실행 리포트 PDF(핵심 숫자 · 실행 정보 · 영역별 · 진단 기준별 · 데이터셋별 · 규칙별)를 받아 온다. */
 export async function fetchQualityJobRunReportPdf(jobRunId: number): Promise<Blob> {
-  const res = await authFetch(`${BASE}/job-runs/${jobRunId}/report.pdf?tz=${encodeURIComponent(browserTimeZone())}`)
+  const res = await authFetch(`${BASE}/job-runs/${jobRunId}/report.pdf`)
   if (!res.ok) await throwOnError(res, "리포트를 내려받지 못했습니다.")
   return res.blob()
 }
@@ -650,6 +635,8 @@ export type QualitySqlPreviewRequest = {
   column_name?: string | null
   threshold?: number
   dataset_id?: number | null
+  /** 도메인 — 비운 여부 허용 값을 기관 공통 여부 값으로 채울지 정한다(없으면 컬럼 이름으로) */
+  domain?: string | null
 }
 
 export type QualitySqlPreview = {
@@ -687,7 +674,7 @@ export async function fetchQualityDatasetRules(datasetId: number): Promise<Quali
 
 /** 이 데이터셋을 정밀 진단할 수 있는지와, 안 되면 그 이유. engine 은 경로 — TRINO(Trino 연결) 또는 DIRECT(원천 직접) */
 export type QualityEngineStatus = {
-  available: boolean; reason: string | null; engine: string
+  available: boolean; reason: string | null; engine: string | null
   engine_datasource_name: string | null; engine_table: string | null
 }
 

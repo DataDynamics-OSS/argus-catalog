@@ -26,7 +26,7 @@ if (!emb.enabled) {
 }
 
 const { browser, page } = await open();
-const search = async q => { await goto(page, `/dashboard/search?q=${encodeURIComponent(q)}`); await settle(page, 800); };
+const search = async q => { await goto(page, `/console/search?q=${encodeURIComponent(q)}`); await settle(page, 800); };
 try {
   // 하이브리드 검색 — 혼합(ar.invoices) · 의미(gl.journal_entries) · 키워드(commerce.orders) 결과와 점수
   await search('세금계산서');
@@ -37,7 +37,7 @@ try {
   await shot(page, `${P}/korean-semantic`);
 
   // 임베딩 상태 — 커버리지 100%, 제공자 · 모델 표시 (설정 화면을 열기만 한다)
-  await goto(page, '/dashboard/settings?tab=embedding');
+  await goto(page, '/console/settings?tab=embedding');
   await page.getByText('커버리지').first().waitFor({ timeout: 15000 });
   await settle(page, 600);
   await shot(page, `${P}/backfill`);

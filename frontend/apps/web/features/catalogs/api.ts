@@ -85,6 +85,8 @@ export type CatalogPayload = {
   kind?: string | null
   /** 화면에서 직접 등록하면 ARGUS — 데이터셋을 직접 등록하는 카탈로그(TODO-CAT-001) */
   source_type?: "EXTERNAL" | "ARGUS"
+  /** 카탈로그 키(데이터셋 URN 범위) — 등록 때만. null 이면 서버가 이름에서 만든다 */
+  catalog_key?: string | null
   summary?: string | null
   description?: string | null
   owner?: string | null
@@ -218,4 +220,68 @@ export const SOURCE_MAP_STATUS_LABEL: Record<string, { label: string; tone: "ok"
   NOT_FOUND: { label: "원천에 없음", tone: "error" },
   UNREACHABLE: { label: "확인 불가", tone: "warn" },
   UNSUPPORTED: { label: "비교 미지원", tone: "muted" },
+}
+
+// ---------------------------------------------------------------------------
+// Excel 일괄 등록 (TODO-CAT-008, design/dataset-bulk-import-design.md)
+// ---------------------------------------------------------------------------
+
+export type BulkImportMode = "skip" | "fill_empty" | "overwrite"
+export type BulkImportAction = "created" | "updated" | "unchanged" | "skipped" | "failed"
+
+export interface BulkImportIssue {
+  sheet: string
+  row: number | null
+  column: string | null
+  message: string
+}
+
+export interface BulkImportResult {
+  path: string
+  action: BulkImportAction
+  dataset_id: number | null
+  name: string | null
+  columns: number
+  is_synced: boolean
+  changes: string[]
+  errors: BulkImportIssue[]
+  warnings: BulkImportIssue[]
+}
+
+export interface BulkImportResponse {
+  dry_run: boolean
+  catalog_id: number
+  mode: BulkImportMode
+  summary: Record<BulkImportAction | "warnings", number>
+  file_warnings: BulkImportIssue[]
+  results: BulkImportResult[]
+}
+
+/** 일괄 등록 빈 서식(.xlsx). */
+export async function fetchBulkTemplate(): Promise<Blob> {
+  const res = await authFetch(`${BASE}/bulk/datasets/template.xlsx`)
+  if (!res.ok) await throwOnError(res, "서식을 내려받지 못했습니다.")
+  return res.blob()
+}
+
+/** 카탈로그의 데이터셋을 일괄 등록 서식으로 내려받는다. */
+export async function exportCatalogDatasets(catalogId: number, opts: { manualOnly?: boolean } = {}): Promise<Blob> {
+  const qs = opts.manualOnly ? "?manual=true" : ""
+  const res = await authFetch(`${BASE}/catalogs/${catalogId}/datasets/export.xlsx${qs}`)
+  if (!res.ok) await throwOnError(res, "데이터셋을 내보내지 못했습니다.")
+  return res.blob()
+}
+
+/** Excel 로 일괄 등록 — dryRun 이면 저장하지 않고 검증 결과만. */
+export async function importCatalogDatasets(
+  catalogId: number,
+  file: File,
+  opts: { dryRun: boolean; mode: BulkImportMode },
+): Promise<BulkImportResponse> {
+  const form = new FormData()
+  form.append("file", file)
+  const qs = new URLSearchParams({ dry_run: String(opts.dryRun), mode: opts.mode })
+  const res = await authFetch(`${BASE}/catalogs/${catalogId}/datasets/import?${qs}`, { method: "POST", body: form })
+  if (!res.ok) await throwOnError(res, opts.dryRun ? "파일을 검증하지 못했습니다." : "일괄 등록하지 못했습니다.")
+  return res.json()
 }

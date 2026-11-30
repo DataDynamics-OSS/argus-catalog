@@ -32,7 +32,7 @@ const token = await apiToken();
     const context = await newContext(browser, { viewport: { width: 1440, height: 1400 } });
     const page = await context.newPage();
     await login(page);
-    await goto(page, '/dashboard/settings?tab=llm');
+    await goto(page, '/console/settings?tab=llm');
     await settle(page, 1000);
     await page.evaluate(() => document.activeElement?.blur());
     await shot(page, 'ai-metadata-generation/ai-setting', { clip: { x: 170, y: 0, width: 1270, height: 1400 } });
@@ -54,7 +54,7 @@ const token = await apiToken();
       const body = await res.json();
       await route.fulfill({ response: res, json: { ...body, enabled: true, provider: body.provider ?? 'ollama', model: body.model ?? 'qwen2.5:7b' } });
     });
-    await goto(page, `/dashboard/datasets/${film.id}`);
+    await goto(page, `/console/datasets/${film.id}`);
     await page.getByRole('button', { name: `${film.name} 메뉴` }).click();
     await page.waitForTimeout(300);
     await page.getByRole('menuitem', { name: /AI 자동 생성/ }).hover();
@@ -86,7 +86,7 @@ const token = await apiToken();
     };
     const { browser, page } = await open();
     try {
-      await goto(page, `/dashboard/datasets/${ds.id}`);
+      await goto(page, `/console/datasets/${ds.id}`);
       for (let attempt = 1; attempt <= 4; attempt++) {
         await page.getByRole('button', { name: `${ds.name} 메뉴` }).click();
         await page.waitForTimeout(300);

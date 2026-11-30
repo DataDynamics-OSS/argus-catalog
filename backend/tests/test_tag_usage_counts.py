@@ -30,10 +30,10 @@ async def _run() -> None:
                                                   OciModel, OciModelTag, AlertRule)])
         ds = await service.create_datasource(db, DatasourceCreate(name="m", type="mysql"))
         pii, tier = cm.Tag(name="pii"), cm.Tag(name="tier1")
-        d = cm.Dataset(urn=f"{ds.datasource_id}.db.film.dataset", name="db.film", datasource_id=ds.id,
+        d = cm.Dataset(urn=f"urn:argus:dataset:{ds.datasource_id}:db.film", name="db.film", datasource_id=ds.id,
                        origin="DEV", qualified_name=f"{ds.datasource_id}.db.film", status="active",
                        is_synced="true")
-        bare = cm.Dataset(urn=f"{ds.datasource_id}.db.e.dataset", name="db.e", datasource_id=ds.id,
+        bare = cm.Dataset(urn=f"urn:argus:dataset:{ds.datasource_id}:db.e", name="db.e", datasource_id=ds.id,
                           origin="DEV", qualified_name=f"{ds.datasource_id}.db.e", status="active")
         db.add_all([pii, tier, d, bare])
         await db.flush()

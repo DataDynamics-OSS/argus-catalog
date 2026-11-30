@@ -89,6 +89,9 @@ class OciModelVersion(Base):
     # importing(HF 백그라운드 가져오기 중) → ready | failed
     status = Column(String(20), nullable=False, default="ready")
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+    # 마지막 변경 시각 — 가져오는 동안은 진행 표시(heartbeat)로 주기적으로 갱신한다. 오래 멈춘 importing 만
+    # 끊긴 가져오기로 보고 정리한다(service.fail_stale_imports, DEF-MDL-004)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 
 class OciModelTag(Base):

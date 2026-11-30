@@ -57,9 +57,9 @@ describe("roleState / setRoleForKeys", () => {
 
 describe("previewRole", () => {
   const menus: MenuEntry[] = [
-    { key: "dashboard", label: "대시보드", group: "g", url: "/dashboard" },
-    { key: "datasets", label: "데이터셋", group: "g", url: "/dashboard/datasets" },
-    { key: "users", label: "사용자", group: "관리", url: "/dashboard/users", adminOnly: true },
+    { key: "dashboard", label: "대시보드", group: "g", url: "/console" },
+    { key: "datasets", label: "데이터셋", group: "g", url: "/console/datasets" },
+    { key: "users", label: "사용자", group: "관리", url: "/console/users", adminOnly: true },
   ]
   const features: FeatureEntry[] = [
     { key: "datasets.sample-view", label: "샘플", menuKey: "datasets", description: "" },
@@ -83,7 +83,7 @@ describe("previewRole", () => {
   it("기능 권한으로 여는 관리 메뉴(메타데이터 수집)는 그 기능을 허용받은 역할에게만 보인다", () => {
     const withSync: MenuEntry[] = [
       ...menus,
-      { key: "sync-runs", label: "메타데이터 수집", group: "관리", url: "/dashboard/sync-runs", adminOnly: true, grantedBy: ["datasources.sync"] },
+      { key: "sync-runs", label: "메타데이터 수집", group: "관리", url: "/console/sync-runs", adminOnly: true, grantedBy: ["datasources.sync"] },
     ]
     const featDraft = m({ "datasources.sync": [U] })
     expect(previewRole(U, m({}), featDraft, withSync, []).visibleMenus.map((x) => x.key)).toEqual(["sync-runs"])
@@ -91,8 +91,8 @@ describe("previewRole", () => {
   })
   it("보기 전용 메뉴의 편집 기능은 못 쓰고, 조회 기능(view)과 위임 키는 그대로", () => {
     const vMenus: MenuEntry[] = [
-      { key: "datasets", label: "데이터셋", group: "g", url: "/dashboard/datasets" },
-      { key: "quality-runs", label: "데이터 품질", group: "관리", url: "/dashboard/quality-runs", adminOnly: true, grantedBy: ["quality.manage"] },
+      { key: "datasets", label: "데이터셋", group: "g", url: "/console/datasets" },
+      { key: "quality-runs", label: "데이터 품질", group: "관리", url: "/console/quality-runs", adminOnly: true, grantedBy: ["quality.manage"] },
     ]
     const vFeatures: FeatureEntry[] = [
       { key: "datasets.sample-view", label: "샘플", menuKey: "datasets", description: "", view: true },

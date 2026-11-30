@@ -6,7 +6,7 @@
  * - `/` 로 시작하면 이 화면 안 경로
  * 그 밖의 값(`javascript:` 등)은 서버가 저장을 거부하지만, 혹시 들어와도 기본 주소로 간다.
  */
-export const DEFAULT_BRAND_HREF = "/dashboard/datasets?view=card"
+export const DEFAULT_BRAND_HREF = "/console/datasets?view=card"
 
 export function brandLink(linkUrl: string | null | undefined): { href: string; external: boolean } {
   const url = (linkUrl ?? "").trim()

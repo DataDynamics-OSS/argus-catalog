@@ -142,7 +142,7 @@ const TAG_FIELDS = new Set(["개인정보 항목", "규제 태그"])
 
 /** 용어집 화면에서 그 용어를 연다(GLO-03 딥링크). */
 function glossaryTermHref(termId: number): string {
-  return `/dashboard/glossary?term=${termId}`
+  return `/console/glossary?term=${termId}`
 }
 
 // 소유자 값 셀 — 이름 목록을 보여주고, hover 시 소유자별 소속/소속부서/Username/Email 툴팁 표시.
@@ -201,19 +201,34 @@ function OwnerValue({
   )
 }
 
+export type DatasetSummaryHrefs = {
+  glossary?: (termId: number) => string
+  tag?: ((tagId: number) => string) | null
+  category?: (c: DatasetCategoryRef) => string
+  /** 분류 칸을 직접 그린다(사용자 포털 — 경로의 단계마다 링크). 주면 category 링크는 쓰지 않는다. */
+  renderCategory?: (c: DatasetCategoryRef) => React.ReactNode
+}
+
 export function DatasetMetadataSummary({
   dataset: d,
   categories,
   ownerInfo,
+  hrefs,
   children,
 }: {
   dataset: DatasetDetail
+  /** 링크 바꾸기 — 사용자 포털은 포털 화면으로 보낸다. tag 가 null 이면 태그는 링크 없이 보인다. */
+  hrefs?: DatasetSummaryHrefs
   /** 매핑된 분류 — 경로(A > B > C)를 각 항목 1행으로, 누르면 그 분류의 데이터셋 목록. */
   categories?: DatasetCategoryRef[]
   /** username → 소속/부서/이메일 (소유자 tooltip 용) */
   ownerInfo?: Record<string, { email?: string; organization?: string; department?: string }>
   children?: React.ReactNode
 }) {
+  const glossaryHref = hrefs?.glossary ?? glossaryTermHref
+  const tagHref = hrefs?.tag === undefined ? (id: number) => datasetListHref({ tag: [String(id)] }) : hrefs.tag
+  const categoryHref = hrefs?.category
+    ?? ((c: DatasetCategoryRef) => datasetListHref({ category: String(c.category_id), taxonomy: String(c.taxonomy_id) }))
   // 라벨 / 값 쌍 — 첫 행은 데이터 소스 정보, 이후 메타데이터 탭과 동일한 항목.
   const items: { label: string; value: string; tags?: string[] }[] = [
     { label: "데이터 소스 유형", value: dsTypeLabel(d.datasource?.type) },
@@ -276,14 +291,14 @@ export function DatasetMetadataSummary({
             t.description ? (
               <Tooltip key={t.id}>
                 <TooltipTrigger asChild>
-                  <Link href={glossaryTermHref(t.id)}>
+                  <Link href={glossaryHref(t.id)}>
                     <Badge variant="secondary" className="hover:underline">{t.name}</Badge>
                   </Link>
                 </TooltipTrigger>
                 <TooltipContent side="top" className="max-w-xs whitespace-pre-wrap">{t.description}</TooltipContent>
               </Tooltip>
             ) : (
-              <Link key={t.id} href={glossaryTermHref(t.id)}>
+              <Link key={t.id} href={glossaryHref(t.id)}>
                 <Badge variant="secondary" className="hover:underline">{t.name}</Badge>
               </Link>
             ),
@@ -297,12 +312,14 @@ export function DatasetMetadataSummary({
       label: "태그",
       node: (
         <div className="flex flex-wrap gap-1">
-          {tags.map((t) => (
-            <Link key={t.id} href={datasetListHref({ tag: [String(t.id)] })} title="이 태그가 붙은 데이터셋 보기">
+          {tags.map((t) => tagHref ? (
+            <Link key={t.id} href={tagHref(t.id)} title="이 태그가 붙은 데이터셋 보기">
               <Badge className="hover:underline" style={{ backgroundColor: t.color, color: "white" }}>
                 {t.name}
               </Badge>
             </Link>
+          ) : (
+            <Badge key={t.id} style={{ backgroundColor: t.color, color: "white" }}>{t.name}</Badge>
           ))}
         </div>
       ),
@@ -334,13 +351,15 @@ export function DatasetMetadataSummary({
                 <tr key={`cat-${c.category_id}`}>
                   <th className="border bg-muted/60 px-3 py-2 text-left align-middle font-medium text-black"><KeyLabel label="분류 체계" /></th>
                   <td colSpan={5} className="border px-3 py-2 align-top">
-                    <Link
-                      href={datasetListHref({ category: String(c.category_id), taxonomy: String(c.taxonomy_id) })}
-                      className="block truncate font-medium text-primary hover:underline"
-                      title={`${c.path} — 이 분류의 데이터셋 보기`}
-                    >
-                      {c.path}
-                    </Link>
+                    {hrefs?.renderCategory ? hrefs.renderCategory(c) : (
+                      <Link
+                        href={categoryHref(c)}
+                        className="block truncate font-medium text-primary hover:underline"
+                        title={`${c.path} — 이 분류의 데이터셋 보기`}
+                      >
+                        {c.path}
+                      </Link>
+                    )}
                   </td>
                 </tr>
               ))}

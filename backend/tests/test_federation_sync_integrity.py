@@ -45,7 +45,7 @@ async def _make_session():
 
 def _ds(i: int, updated: datetime = _T0) -> s.FederatedExportDataset:
     return s.FederatedExportDataset(
-        urn=f"mysql-1.t{i}.dataset", name=f"t{i}", datasource_name="mysql-1",
+        urn=f"urn:argus:dataset:mysql-1:t{i}", name=f"t{i}", datasource_name="mysql-1",
         datasource_type="mysql", updated_at=updated, fields=[],
     )
 

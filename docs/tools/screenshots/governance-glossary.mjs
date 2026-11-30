@@ -49,7 +49,7 @@ const customer = await datasetId('sakila.customer');
 const { browser, page } = await open();
 try {
   // 분류 추가 창 — 전체 용어를 고른 상태에서 최상위에 새 분류
-  await goto(page, '/dashboard/glossary');
+  await goto(page, '/console/glossary');
   await page.getByRole('button', { name: '추가', exact: true }).click();
   const dlg = page.getByRole('dialog');
   await dlg.locator('input').first().fill(CAT);
@@ -78,7 +78,7 @@ try {
   const t2 = await api(token, 'POST', '/catalog/glossary', { name: TERM2, description: 'CLV', parent_id: cat.id, term_type: 'TERM' });
 
   // 분류 it-고객 을 고른 모습 — 오른쪽 표에 용어 2건
-  await goto(page, '/dashboard/glossary');
+  await goto(page, '/console/glossary');
   await selectCat(page, CAT);
   await page.mouse.move(700, 600);
   await shot(page, `${AREA}/terms-grid`);
@@ -86,7 +86,7 @@ try {
   // 일반 사용자 화면 — 편집 버튼과 체크박스가 없음
   {
     const u = await open('mjkim', 'mjkim');
-    await goto(u.page, '/dashboard/glossary');
+    await goto(u.page, '/console/glossary');
     await selectCat(u.page, CAT);
     await u.page.mouse.move(700, 600);
     await shot(u.page, `${AREA}/user-readonly`);
@@ -107,7 +107,7 @@ try {
   await toastGone(page);
 
   // 분류 it-고객-식별정보 를 최상위로 옮긴 결과
-  await goto(page, '/dashboard/glossary');
+  await goto(page, '/console/glossary');
   await treeRow(page, CAT).getByRole('button', { name: '펼치기' }).click();
   await treeRow(page, SUB).getByRole('checkbox').click();
   await page.getByRole('button', { name: '이동', exact: true }).click();
@@ -119,7 +119,7 @@ try {
   await toastGone(page);
 
   // 이동 대상 목록 — 옮기려는 분류(it-고객) 자신은 보이지 않음
-  await goto(page, '/dashboard/glossary');
+  await goto(page, '/console/glossary');
   await treeRow(page, CAT).getByRole('checkbox').click();
   await page.getByRole('button', { name: '이동', exact: true }).click();
   await settle(page, 400);
@@ -144,17 +144,17 @@ try {
   await toastGone(page);
 
   // ?term= 링크로 연 용어 — 경로와 1행
-  await goto(page, `/dashboard/glossary?term=${t1.id}`);
+  await goto(page, `/console/glossary?term=${t1.id}`);
   await shot(page, `${AREA}/deeplink`);
 
   // 전역 검색 결과의 용어
-  await goto(page, `/dashboard/search?q=${encodeURIComponent(TERM1)}`);
+  await goto(page, `/console/search?q=${encodeURIComponent(TERM1)}`);
   await settle(page, 1000);
   await shot(page, `${AREA}/global-search`);
 
   // 데이터셋 상세 메타데이터 탭 — 용어집 줄에 용어를 연결한 모습(그 줄만 잘라 냄)
   await api(token, 'POST', `/catalog/datasets/${customer}/glossary/${t2.id}`);
-  await goto(page, `/dashboard/datasets/${customer}`);
+  await goto(page, `/console/datasets/${customer}`);
   await page.getByRole('tab', { name: '메타데이터' }).click();
   await settle(page);
   const row = page.locator('tr').filter({ hasText: '연결된 비즈니스 용어' }).last();

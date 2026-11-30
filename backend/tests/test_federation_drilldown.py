@@ -30,6 +30,7 @@ _TABLES = [
     "catalog_datasources",
     "catalog_datasets",
     "catalog_dataset_schemas",
+    "catalog_dataset_distribution",  # export 목록 · 상세의 배포본(TODO-096)
     "federation_instances",
     "federation_datasets",  # 미러 샘플 조회(federated_dataset_sample)
 ]

@@ -166,11 +166,12 @@ async def _context(session: AsyncSession, dataset_id: int) -> dict | None:
         s = stats.get(f.field_path)
         if s is not None and s.total_count:
             col["null_pct"] = round(s.null_percent, 1)
-            col["distinct"] = s.unique_count
+            if s.unique_count is not None:
+                col["distinct"] = s.unique_count
             if s.min_value is not None and not f.pii_type:
                 col["range"] = [str(s.min_value)[:40], str(s.max_value)[:40]]
             # 범주 분포 — PII 가 아니고 고유값이 적은 컬럼만(값 자체가 개인을 가리키지 않게)
-            if not f.pii_type and s.top_values and 0 < s.unique_count <= _CATEGORY_MAX_DISTINCT:
+            if not f.pii_type and s.top_values and s.unique_count is not None and 0 < s.unique_count <= _CATEGORY_MAX_DISTINCT:
                 col["top_values"] = [
                     {"value": str(t.get("value"))[:40], "pct": round(int(t.get("count") or 0) / s.total_count * 100, 1)}
                     for t in s.top_values[:_TOP_VALUES]

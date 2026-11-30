@@ -82,6 +82,7 @@ function FederatedDatasetTable({
             <TableHead>이름</TableHead>
             <TableHead className="w-[120px] text-center">환경</TableHead>
             <TableHead className="w-[70px] text-center">필드</TableHead>
+            <TableHead className="w-[70px] text-center">배포본</TableHead>
             <TableHead className="w-[110px] text-center">등록일</TableHead>
             <TableHead className="w-[110px] text-center">동기화일</TableHead>
           </TableRow>
@@ -113,6 +114,10 @@ function FederatedDatasetTable({
               </TableCell>
               <TableCell className="text-center text-sm">
                 {d.field_count}
+              </TableCell>
+              {/* 배포본 — HARVEST 미러에 저장한 수(TODO-096). 목록은 상세의 '배포본' 탭 */}
+              <TableCell className="text-center text-sm">
+                {d.distribution_count ? d.distribution_count : "-"}
               </TableCell>
               <TableCell className="text-center text-sm">
                 {formatYmd(d.remote_created_at)}

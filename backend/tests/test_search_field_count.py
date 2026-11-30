@@ -27,10 +27,10 @@ async def _run() -> None:
         await conn.run_sync(lambda sc: [m.__table__.create(sc, checkfirst=True)
                                         for m in (cm.Tag, cm.DatasetTag, cm.Owner)])
         ds = await service.create_datasource(db, DatasourceCreate(name="m", type="mysql"))
-        d = cm.Dataset(urn=f"{ds.datasource_id}.db.film.dataset", name="db.film", datasource_id=ds.id,
+        d = cm.Dataset(urn=f"urn:argus:dataset:{ds.datasource_id}:db.film", name="db.film", datasource_id=ds.id,
                        origin="DEV", qualified_name=f"{ds.datasource_id}.db.film", status="active",
                        display_name="영화", summary="영화 목록")
-        empty = cm.Dataset(urn=f"{ds.datasource_id}.db.e.dataset", name="db.e", datasource_id=ds.id,
+        empty = cm.Dataset(urn=f"urn:argus:dataset:{ds.datasource_id}:db.e", name="db.e", datasource_id=ds.id,
                            origin="DEV", qualified_name=f"{ds.datasource_id}.db.e", status="active")
         db.add_all([d, empty])
         await db.flush()

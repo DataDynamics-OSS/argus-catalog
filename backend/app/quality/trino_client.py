@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Trino REST(``/v1/statement``) 클라이언트 — 품질 워커가 진단 쿼리를 실행할 때 쓴다.
+"""Trino REST(``/v1/statement``) 클라이언트 — 카탈로그 서버가 Trino 에 짧은 조회를 낼 때 쓴다(카탈로그 목록 등).
+
+진단 쿼리는 품질 워커가 자기 사본(``extensions/argus-catalog-quality-worker`` 의 ``quality_worker.trino_client``)으로
+낸다 — 워커는 카탈로그 서버 코드를 가져가지 않는 별도 배포라 두 벌이다. 폴링의 일시 오류 재시도는 두 벌이 같게 둔다.
 
 드라이버를 따로 두지 않고 Trino 의 문장 프로토콜을 직접 따른다: ``POST /v1/statement`` 로 쿼리를 내고
 응답의 ``nextUri`` 를 끝날 때까지 따라가며 ``data`` 를 모은다. 취소는 ``nextUri`` 에 ``DELETE``.
@@ -26,6 +29,10 @@ DEFAULT_PORT = 8443
 _TRUE = ("true", "1", "yes", "on")
 # 응답이 끝나지 않는 서버를 무한히 따라가지 않도록 — 폴링 간격 최대 1초 기준 넉넉한 상한
 _MAX_POLLS = 200_000
+# 폴링(``GET nextUri``)이 일시적으로 실패하면 이 간격(초)으로 다시 시도한다 — 화면이 기다리는 조회라 워커보다 짧게.
+# 쿼리를 내는 ``POST`` 는 다시 보내지 않는다(같은 쿼리가 두 번 돌 수 있다).
+POLL_RETRY_DELAYS: tuple[float, ...] = (1, 2)
+_RETRY_STATUS = (502, 503, 504)
 
 
 class TrinoQueryError(RuntimeError):
@@ -136,7 +143,7 @@ async def execute(
             if not body.get("data"):
                 await asyncio.sleep(delay)
                 delay = min(delay * 2, 1.0)
-            resp = await client.get(next_uri, headers=headers)
+            resp = await _poll(client, next_uri, headers, result.query_id)
         raise TrinoQueryError("Trino 응답이 끝나지 않았습니다.", query_id=result.query_id)
     except asyncio.CancelledError:
         if next_uri:
@@ -145,6 +152,24 @@ async def execute(
     finally:
         if own_client:
             await client.aclose()
+
+
+async def _poll(client: httpx.AsyncClient, next_uri: str, headers: dict[str, str], query_id: str | None) -> httpx.Response:
+    """``nextUri`` 를 읽는다. 접속 오류 · 502/503/504 는 ``POLL_RETRY_DELAYS`` 만큼 다시 시도하고, 끝내 안 되면 마지막
+    응답(상태 코드 오류는 호출자의 ``raise_for_status``)이나 접속 오류를 그대로 넘긴다(TODO-094)."""
+    for wait in (*POLL_RETRY_DELAYS, None):
+        try:
+            resp = await client.get(next_uri, headers=headers)
+            if resp.status_code not in _RETRY_STATUS or wait is None:
+                return resp
+            last = f"HTTP {resp.status_code}"
+        except httpx.TransportError as e:
+            if wait is None:
+                raise
+            last = type(e).__name__
+        logger.warning("Trino 폴링 실패(%s) — %s초 뒤 다시 시도: query_id=%s", last, wait, query_id)
+        await asyncio.sleep(wait)
+    raise AssertionError("unreachable")  # pragma: no cover
 
 
 async def _cancel(client: httpx.AsyncClient, next_uri: str, headers: dict[str, str]) -> None:

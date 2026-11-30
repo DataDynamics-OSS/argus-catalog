@@ -32,7 +32,7 @@ TIPTAP_KEEP = [
     '<p style="text-align:center;padding-left:2em" data-indent="1"><span style="color:#ff0000">red</span> '
     '<strong>b</strong><em>i</em><u>u</u><s>s</s><code>c</code></p><h2>H</h2>'
     '<blockquote><p>q</p></blockquote><hr><p>a<br>b</p><ol start="3"><li><p>n</p></li></ol>',
-    '<p><a href="/dashboard/datasets/1" rel="noopener noreferrer">상대 경로</a> '
+    '<p><a href="/console/datasets/1" rel="noopener noreferrer">상대 경로</a> '
     '<a href="mailto:a@b.c" rel="noopener noreferrer">메일</a></p>',
 ]
 
@@ -60,6 +60,9 @@ def test_idempotent(html):
     ('<p style="position:fixed;top:0;left:0">x</p>', "position"),
     ('<input type="text" value="phish">', "text"),
     ('<form action="https://evil"><button>x</button></form>', "form"),
+    # 입력 요소 자체를 지운다 — type 만 지우면 빈 입력 칸이 남는다(DEF-CMT-001)
+    ('<form><input placeholder="비밀번호"><button>보내기</button></form>', "<input"),
+    ('<input type="password" placeholder="비밀번호">', "비밀번호"),
 ])
 def test_dangerous_markup_is_removed(dirty, must_not_contain):
     assert must_not_contain.lower() not in clean(dirty).lower()
@@ -87,3 +90,10 @@ def test_comment_that_is_only_script_is_rejected():
         CommentCreate(entity_type="dataset", entity_id="1", content="<script>alert(1)</script>")
     # 이미지 하나만 있는 댓글은 허용
     assert CommentUpdate(content='<p><img src="https://x/a.png"></p>').content
+
+
+def test_only_checkbox_inputs_remain():
+    """DEF-CMT-001 — 편집기 체크리스트의 체크박스만 남고 다른 입력 요소는 요소째 지운다."""
+    out = clean('<ul data-type="taskList"><li data-checked="true"><label><input type="checkbox" checked></label>'
+                '<div><p>할 일</p></div></li></ul><input placeholder="비밀번호"><input type="text">')
+    assert out.count("<input") == 1 and 'type="checkbox"' in out and "비밀번호" not in out

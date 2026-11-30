@@ -711,6 +711,12 @@ class AIAgentInvocationIngest(BaseModel):
     session_id: str | None = None
 
 
+class AIAgentInvocationBatch(BaseModel):
+    """호출 텔레메트리 묶음 수집 — 런타임이 모아 두었다가 한 요청으로 보낸다(요청 수를 줄인다)."""
+
+    items: list[AIAgentInvocationIngest] = Field(..., min_length=1, max_length=1000)
+
+
 class DataPoint(BaseModel):
     date: str
     count: int

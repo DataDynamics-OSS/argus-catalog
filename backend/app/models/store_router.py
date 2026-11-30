@@ -221,12 +221,14 @@ async def upload_file(current: CurrentUser,
 ):
     """모델 버전에 단일 파일을 업로드 (multipart/form-data). 모델 소유자·생성자·관리자.
 
-    파일 내용을 메모리에 모두 읽어 올린다. 잘못된 파일 이름 400, 저장소 장애 503."""
+    받은 파일(서버 임시 파일)을 메모리에 통째로 올리지 않고 조각 단위로 해시·업로드한다(DEF-MDL-002).
+    권한 확인이 끝나면 DB 연결을 먼저 돌려준다 — 큰 파일을 올리는 동안 연결을 붙잡지 않게.
+    잘못된 파일 이름 400, 저장소 장애 503."""
     await _assert_store_writer(current, session, model_name)
+    await session.close()
     try:
-        data = await file.read()
         filename = file.filename or "uploaded_file"
-        result = await model_store.upload_file(model_name, version, filename, data)
+        result = await model_store.upload_fileobj(model_name, version, filename, file.file)
         return result
     except ValueError as e:
         logger.warning("업로드 거부(잘못된 파일 이름): %s v%d: %s", model_name, version, e)
@@ -264,16 +266,16 @@ async def get_download_url(_user: CurrentUser,
     model_name: str,
     version: int,
     filename: str = Query(..., description="File to download"),
-    request: Request = None,
     session: AsyncSession = Depends(get_session),
 ):
     """단일 파일에 대한 presigned download URL 발급 (로그인 필요).
 
-    파일이 실제로 있을 때만 URL 을 주고 다운로드 횟수를 센다 — 없는 파일 404, 잘못된 이름 400.
+    파일이 실제로 있을 때만 URL 을 준다 — 없는 파일 404, 잘못된 이름 400.
+    다운로드 횟수는 세지 않는다 — 모델 다운로드는 버전 pull(``download-urls``) 단위로 한 번 센다(DEF-MDL-003).
     모델이 속한 메뉴(OCI 허브 · MLflow 모델)가 막힌 역할은 403."""
     await _require_model_menu(_user, session, model_name, download=True)
     try:
-        result = await model_store.generate_download_url(model_name, version, filename)
+        return await model_store.generate_download_url(model_name, version, filename)
     except ValueError as e:
         logger.warning("다운로드 URL 거부(잘못된 파일 이름): %s v%d: %s", model_name, version, e)
         raise HTTPException(status_code=400, detail=str(e))
@@ -283,20 +285,21 @@ async def get_download_url(_user: CurrentUser,
     except Exception as e:
         logger.error("다운로드 URL 오류: %s", e)
         raise _s3_http_error(e) from e
-    try:
-        client_ip = request.client.host if request and request.client else None
-        user_agent = request.headers.get("user-agent") if request else None
 
-        from app.models.download_log import log_download
-        await log_download(session, model_name, version, "download", client_ip, user_agent)
 
-        # 해당되는 경우 OCI 다운로드 로그에도 기록
-        from app.oci_hub.download_log import log_oci_download
-        await log_oci_download(session, model_name, version, "download", client_ip, user_agent)
-        return result
-    except Exception as e:
-        logger.error("다운로드 URL 오류: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+async def _record_pull(session: AsyncSession, model_name: str, version: int, request: Request | None) -> None:
+    """버전 pull 한 번을 그 모델의 레지스트리(OCI 허브 또는 MLflow)에 다운로드 1회로 기록한다.
+
+    OCI 모델이면 OCI 로그 + 카운터, 아니면 MLflow 로그 + 카운터 — 예전처럼 두 로그에 모두 쓰지 않는다.
+    모델 확인용 SELECT 없이 OCI 카운터 UPDATE 의 영향 행 수로 가린다. 기록 실패는 응답을 막지 않는다."""
+    client_ip = request.client.host if request and request.client else None
+    user_agent = request.headers.get("user-agent") if request else None
+
+    from app.oci_hub.download_log import log_oci_download
+    if await log_oci_download(session, model_name, version, "pull", client_ip, user_agent):
+        return
+    from app.models.download_log import log_download
+    await log_download(session, model_name, version, "pull", client_ip, user_agent)
 
 
 @router.get("/{model_name}/versions/{version}/download-urls")
@@ -307,7 +310,7 @@ async def get_download_urls(_user: CurrentUser,
     session: AsyncSession = Depends(get_session),
 ):
     """버전 내 모든 파일에 대해 presigned download URL 을 일괄 발급 (로그인 필요). 파일이 없으면 404.
-    모델이 속한 메뉴가 막힌 역할은 403."""
+    모델이 속한 메뉴가 막힌 역할은 403. 버전 pull 한 번을 다운로드 1회로 센다(파일 수와 무관)."""
     await _require_model_menu(_user, session, model_name, download=True)
     try:
         urls = await model_store.generate_download_urls(model_name, version)
@@ -317,21 +320,9 @@ async def get_download_urls(_user: CurrentUser,
     if not urls:
         logger.warning("다운로드 URL 일괄 발급 실패(파일 없음): %s v%d", model_name, version)
         raise HTTPException(status_code=404, detail=f"{model_name} v{version} 의 파일이 저장소에 없습니다.")
-    try:
-        client_ip = request.client.host if request and request.client else None
-        user_agent = request.headers.get("user-agent") if request else None
-
-        from app.models.download_log import log_download
-        await log_download(session, model_name, version, "pull", client_ip, user_agent)
-
-        # 해당되는 경우 OCI 다운로드 로그 기록 + 카운터 증가
-        from app.oci_hub.download_log import log_oci_download
-        await log_oci_download(session, model_name, version, "pull", client_ip, user_agent)
-        logger.info("모델 pull URL 발급: %s v%d files=%d", model_name, version, len(urls))
-        return {"files": urls}
-    except Exception as e:
-        logger.error("다운로드 URL 일괄 오류: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+    await _record_pull(session, model_name, version, request)
+    logger.info("모델 pull URL 발급: %s v%d files=%d", model_name, version, len(urls))
+    return {"files": urls}
 
 
 # ---------------------------------------------------------------------------
@@ -657,6 +648,7 @@ async def import_huggingface(current: ModelImporter,
     HF 에 닿지 않으면 502 로 바로 알린다(모델·버전을 만들지 않음).
 
     요청 안에서 동기적으로 다운로드·업로드하므로 대용량 모델은 오래 걸린다(OCI 허브의 HF 임포트는 백그라운드).
+    내려받는 동안에는 DB 연결을 붙잡지 않고, 프로세스당 동시 가져오기 수를 제한한다(DEF-MDL-004).
     같은 이름의 모델이 있으면 그 모델에 새 버전을 추가하고, 모델을 S3 저장소 모델로 바꾼다.
     중간 실패 시 만든 버전은 FAILED_REGISTRATION 으로 남긴다.
     """
@@ -712,8 +704,11 @@ async def import_huggingface(current: ModelImporter,
             ModelVersionCreate(model_name=body.model_name),
         )
         version = version_resp.version
+        # 모델·버전(PENDING) 행은 위에서 커밋됐다. 수 분 걸리는 내려받기 · 업로드 동안 DB 연결 · 트랜잭션을
+        # 붙잡지 않도록 세션을 닫는다 — 아래 확정 기록은 같은 세션이 새 연결로 다시 연다(DEF-MDL-004).
+        await session.close()
 
-        # HuggingFace 에서 임포트
+        # HuggingFace 에서 임포트(프로세스당 동시 2개까지 — 나머지는 차례를 기다림)
         metadata = await model_store.import_from_huggingface(
             hf_model_id=body.hf_model_id,
             model_name=body.model_name,
@@ -831,6 +826,8 @@ async def import_local(current: ModelImporter,
             ModelVersionCreate(model_name=body.model_name),
         )
         version = version_resp.version
+        # 파일을 올리는 동안 DB 연결을 붙잡지 않는다(커밋된 모델·버전 행만 남기고 세션을 닫음)
+        await session.close()
 
         # 로컬에서 임포트
         metadata = await model_store.import_from_local_directory(

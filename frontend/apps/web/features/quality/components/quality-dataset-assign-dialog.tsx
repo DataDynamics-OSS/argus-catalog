@@ -120,7 +120,7 @@ export function QualityDatasetAssignDialog({ open, datasetId, columns, assigned,
           <DialogDescription>
             미리 정해 둔 품질 지표를 이 데이터셋의 컬럼에 할당합니다. 지표는{" "}
             {canOpenQualityAdmin
-              ? <Link href="/dashboard/quality-runs?tab=definitions" className="underline">데이터 품질 &gt; 품질 지표</Link>
+              ? <Link href="/console/quality-runs?tab=definitions" className="underline">데이터 품질 &gt; 품질 지표</Link>
               : <span>관리 › 데이터 품질 › 품질 지표</span>}
             {" "}에서 {canOpenQualityAdmin ? "만들고 고칩니다." : "관리자나 데이터 품질 관리를 위임받은 사람이 만들고 고칩니다."}
           </DialogDescription>
@@ -196,7 +196,7 @@ export function QualityDatasetAssignDialog({ open, datasetId, columns, assigned,
               <QualitySqlPreviewBox
                 request={{
                   check_type: definition.check_type, expected_value: definition.expected_value,
-                  threshold: definition.threshold, dataset_id: datasetId, column_name: shown,
+                  threshold: definition.threshold, dataset_id: datasetId, column_name: shown, domain: definition.category,
                 }}
               />
             </div>

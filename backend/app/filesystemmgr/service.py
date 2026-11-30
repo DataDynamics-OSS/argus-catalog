@@ -10,17 +10,24 @@ python-pptx 를 필요할 때만 import 해 사용한다. 모든 경로는
 ``root_sub`` 가 주어지면 ``data_dir/<root_sub>`` 가 가상 루트가 되어 브라우저가
 하위 디렉토리에 갇힌다 (예: ``model-artifacts`` / ``oci-artifacts``).
 
+파일시스템 작업(목록의 stat·소유자 조회, 삭제, 저장, 미리보기 변환)은 이벤트 루프를 막지 않도록
+``asyncio.to_thread`` 로 스레드에서 한다.
+
 로깅 정책: 잠재적 보안 위반(``..`` / 심볼릭 링크로 루트 탈출 시도, 허용되지 않은
 ``root_sub``) 은 WARNING 으로 기록한다. 변경 동작 자체의 INFO 는 호출 라우터에서 한 번만
 남기고(이중 기록 방지), 이 모듈은 실제 해석 경로 등 세부를 DEBUG 로 남긴다.
 """
 
+import asyncio
+import contextlib
+import functools
 import grp
 import logging
 import os
 import pwd
 import shutil
 import stat
+import tempfile
 from datetime import UTC, datetime
 from html import escape as html_escape
 from pathlib import Path
@@ -44,6 +51,10 @@ logger = logging.getLogger(__name__)
 
 class InvalidFilenameError(ValueError):
     """업로드 파일 이름이 비었거나 ``.``/``..`` 처럼 쓸 수 없는 값일 때(라우터가 400 으로 변환)."""
+
+
+class PreviewTooLargeError(Exception):
+    """파일 전체를 읽어야 하는 미리보기(xlsx·docx·pptx)의 크기 상한 초과(라우터가 413 으로 변환)."""
 
 
 # =========================================================================== #
@@ -93,20 +104,32 @@ def _permission_octal(mode: int) -> str:
     return format(stat.S_IMODE(mode), "04o")
 
 
+@functools.lru_cache(maxsize=1024)
+def _user_name(uid: int) -> str:
+    """uid → 사용자명(없으면 uid 문자열). 항목마다 passwd 를 다시 찾지 않도록 캐시."""
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return str(uid)
+
+
+@functools.lru_cache(maxsize=1024)
+def _group_name(gid: int) -> str:
+    """gid → 그룹명(없으면 gid 문자열). 캐시."""
+    try:
+        return grp.getgrgid(gid).gr_name
+    except KeyError:
+        return str(gid)
+
+
 def _get_owner(st: os.stat_result) -> str:
     """파일의 ``uid`` 를 사용자명으로 변환. 알 수 없으면 uid 그대로 반환."""
-    try:
-        return pwd.getpwuid(st.st_uid).pw_name
-    except KeyError:
-        return str(st.st_uid)
+    return _user_name(st.st_uid)
 
 
 def _get_group(st: os.stat_result) -> str:
     """파일의 ``gid`` 를 그룹명으로 변환. 알 수 없으면 gid 그대로 반환."""
-    try:
-        return grp.getgrgid(st.st_gid).gr_name
-    except KeyError:
-        return str(st.st_gid)
+    return _group_name(st.st_gid)
 
 
 def _resolve_path(path: str, root_sub: str | None = None) -> Path:
@@ -160,8 +183,12 @@ async def list_directory(path: str, root_sub: str | None = None) -> ListDirector
 
     없으면 ``FileNotFoundError``, 디렉터리가 아니면 ``NotADirectoryError``, 읽기 권한이 없으면
     ``PermissionError``. 심볼릭 링크는 따라가지 않고(``follow_symlinks=False``) 파일로 표시하며,
-    stat 에 실패한 항목은 건너뛴다.
+    stat 에 실패한 항목은 건너뛴다. 스레드에서 실행한다.
     """
+    return await asyncio.to_thread(_list_directory_sync, path, root_sub)
+
+
+def _list_directory_sync(path: str, root_sub: str | None) -> ListDirectoryResponse:
     resolved = _resolve_path(path, root_sub)
 
     if not resolved.exists():
@@ -224,7 +251,7 @@ async def list_directory(path: str, root_sub: str | None = None) -> ListDirector
 async def create_folder(path: str, root_sub: str | None = None) -> CreateFolderResponse:
     """새 디렉토리를 생성한다. 상위 디렉토리가 없으면 함께 만들고, 이미 있어도 오류가 아니다."""
     resolved = _resolve_path(path, root_sub)
-    resolved.mkdir(parents=True, exist_ok=True)
+    await asyncio.to_thread(resolved.mkdir, parents=True, exist_ok=True)
     logger.debug("폴더 생성: %s", resolved)
     return CreateFolderResponse(path=_to_user_path(resolved, root_sub))
 
@@ -250,10 +277,8 @@ async def delete_paths(paths: list[str], root_sub: str | None = None) -> DeleteR
                 errors.append({"path": p, "error": "Not found"})
                 continue
 
-            if resolved.is_dir():
-                shutil.rmtree(resolved)
-            else:
-                resolved.unlink()
+            # 큰 디렉터리의 재귀 삭제는 오래 걸리므로 스레드에서
+            await asyncio.to_thread(_remove_path, resolved)
 
             deleted.append(p)
             logger.debug("삭제됨: %s", resolved)
@@ -262,6 +287,14 @@ async def delete_paths(paths: list[str], root_sub: str | None = None) -> DeleteR
             logger.error("삭제 오류: %s - %s", p, e)
 
     return DeleteResponse(deleted=deleted, errors=errors)
+
+
+def _remove_path(resolved: Path) -> None:
+    """디렉터리는 재귀 삭제, 그 밖은 unlink(동기 — 스레드에서)."""
+    if resolved.is_dir():
+        shutil.rmtree(resolved)
+    else:
+        resolved.unlink()
 
 
 # =========================================================================== #
@@ -303,7 +336,7 @@ async def file_stat(path: str, root_sub: str | None = None) -> FileStatResponse:
     if not resolved.exists():
         raise FileNotFoundError(f"Not found: {resolved}")
 
-    st = resolved.stat(follow_symlinks=False)
+    st = await asyncio.to_thread(resolved.stat, follow_symlinks=False)
     symlink_target = str(resolved.readlink()) if resolved.is_symlink() else None
 
     return FileStatResponse(
@@ -361,6 +394,77 @@ async def save_uploaded_file(
     ``InvalidFilenameError``, 최종 경로가 루트를 벗어나면(심볼릭 링크 등) ``ValueError``.
     반환: 저장된 파일의 사용자 가상 경로.
     """
+    file_path = _upload_target(destination_dir, filename, root_sub)
+    await asyncio.to_thread(file_path.write_bytes, content)
+    logger.debug("업로드 저장: %s (%d bytes)", file_path, len(content))
+    return _to_user_path(file_path, root_sub)
+
+
+#: 업로드를 디스크에 옮겨 쓰는 조각 크기
+UPLOAD_CHUNK_BYTES = 1024 * 1024
+
+
+async def save_uploaded_stream(
+    destination_dir: str,
+    filename: str,
+    upload,
+    root_sub: str | None = None,
+) -> tuple[str, int]:
+    """업로드(``await upload.read(n)`` 을 지원하는 객체, 예: FastAPI ``UploadFile``)를 조각씩 디스크에 쓴다.
+
+    파일 전체를 메모리에 올리지 않는다. 같은 디렉터리의 임시 파일에 다 쓴 뒤 대상 이름으로 바꿔
+    (같은 이름이면 덮어씀) 중간에 실패해도 반쯤 쓴 파일이 남지 않는다. 검사·예외는 ``save_uploaded_file`` 과 같다.
+    반환: (저장된 파일의 사용자 가상 경로, 바이트 수).
+    """
+    file_path = _upload_target(destination_dir, filename, root_sub)
+    fd, tmp_name = await asyncio.to_thread(
+        tempfile.mkstemp, prefix=".upload-", suffix=".part", dir=str(file_path.parent),
+    )
+    size = 0
+    try:
+        with os.fdopen(fd, "wb") as f:
+            while True:
+                chunk = await upload.read(UPLOAD_CHUNK_BYTES)
+                if not chunk:
+                    break
+                await asyncio.to_thread(f.write, chunk)
+                size += len(chunk)
+        await asyncio.to_thread(_finish_upload, tmp_name, file_path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp_name)
+        raise
+    logger.debug("업로드 저장(스트리밍): %s (%d bytes)", file_path, size)
+    return _to_user_path(file_path, root_sub), size
+
+
+def _finish_upload(tmp_name: str, file_path: Path) -> None:
+    """임시 파일 권한을 맞추고 대상 이름으로 바꾼다(동기 — 스레드에서).
+
+    mkstemp 는 0600 으로 만든다 — 덮어쓰면 기존 파일 권한을, 새 파일이면 일반 파일 쓰기와 같은 권한(umask 적용)을 준다.
+    """
+    try:
+        mode = stat.S_IMODE(file_path.stat().st_mode)
+    except FileNotFoundError:
+        mode = 0o666 & ~_current_umask()
+    os.chmod(tmp_name, mode)
+    os.replace(tmp_name, file_path)
+
+
+def _current_umask() -> int:
+    """프로세스 umask — /proc 에서 읽는다(os.umask 로 바꿨다 되돌리면 다른 스레드의 파일 생성과 경합). 못 읽으면 022."""
+    try:
+        with open("/proc/self/status") as f:
+            for line in f:
+                if line.startswith("Umask:"):
+                    return int(line.split()[1], 8)
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0o022
+
+
+def _upload_target(destination_dir: str, filename: str, root_sub: str | None) -> Path:
+    """업로드 저장 경로 검사·해석 — ``save_uploaded_file`` 설명의 규칙."""
     dir_path = _resolve_path(destination_dir, root_sub)
     if not dir_path.is_dir():
         raise NotADirectoryError(f"Not a directory: {dir_path}")
@@ -379,10 +483,7 @@ async def save_uploaded_file(
     if not str(file_path).startswith(str(root) + "/"):
         logger.warning("업로드 경로 탈출 시도: filename=%r, resolved=%s, root=%s", filename, file_path, root)
         raise ValueError("Access denied: path escapes data directory")
-
-    file_path.write_bytes(content)
-    logger.debug("업로드 저장: %s (%d bytes)", file_path, len(content))
-    return _to_user_path(file_path, root_sub)
+    return file_path
 
 
 # =========================================================================== #
@@ -405,30 +506,49 @@ def _serialize_value(val):
     return str(val)
 
 
+#: 파일 전체를 읽어야 하는 문서 미리보기(docx·pptx)의 크기 상한
+MAX_DOCUMENT_PREVIEW_BYTES = 50 * 1024 * 1024
+
+
+def _check_preview_size(resolved: Path) -> None:
+    """미리보기 대상이 ``MAX_DOCUMENT_PREVIEW_BYTES`` 보다 크면 ``PreviewTooLargeError``. 없으면 ``FileNotFoundError``."""
+    limit = MAX_DOCUMENT_PREVIEW_BYTES
+    size = resolved.stat().st_size
+    if size > limit:
+        logger.warning("미리보기 거부(크기 상한 초과): %s size=%d limit=%d", resolved, size, limit)
+        raise PreviewTooLargeError(
+            f"파일이 너무 커서 미리볼 수 없습니다({size / 1048576:.1f}MiB, 최대 {limit / 1048576:.0f}MiB). "
+            "내려받아서 확인하세요."
+        )
+
+
 async def preview_parquet(path: str, max_rows: int = MAX_PREVIEW_ROWS, root_sub: str | None = None) -> TablePreviewResponse:
     """PyArrow 로 Parquet 파일을 읽어 테이블 형태로 미리보기(앞쪽 ``max_rows`` 행).
 
-    파일 전체를 메모리로 읽고 모든 row group 을 읽은 뒤 잘라낸다. ``total_rows`` 는 메타데이터의 전체 행 수.
+    파일을 경로로 열어 앞쪽 배치만 읽는다(파일 전체·모든 row group 을 읽지 않음). ``total_rows`` 는 메타데이터의
+    전체 행 수. 스레드에서 실행한다.
     """
-    import io
+    resolved = _resolve_path(path, root_sub)
+    return await asyncio.to_thread(_preview_parquet_sync, resolved, max_rows)
 
+
+def _preview_parquet_sync(resolved: Path, max_rows: int) -> TablePreviewResponse:
     import pyarrow.parquet as pq
 
-    resolved = _resolve_path(path, root_sub)
-    data = resolved.read_bytes()
-    pf = pq.ParquetFile(io.BytesIO(data))
-    total_rows = pf.metadata.num_rows
-    columns = pf.schema_arrow.names
-
-    table = pf.read_row_groups(list(range(pf.metadata.num_row_groups)))
-    if table.num_rows > max_rows:
-        table = table.slice(0, max_rows)
-
-    rows = []
-    for batch in table.to_batches():
-        cols = [batch.column(i).to_pylist() for i in range(batch.num_columns)]
-        for row_idx in range(batch.num_rows):
-            rows.append([_serialize_value(cols[ci][row_idx]) for ci in range(len(cols))])
+    if not resolved.is_file():
+        raise FileNotFoundError(f"파일이 없습니다: {resolved.name}")
+    rows: list[list] = []
+    with pq.ParquetFile(str(resolved)) as pf:
+        total_rows = pf.metadata.num_rows
+        columns = pf.schema_arrow.names
+        for batch in pf.iter_batches(batch_size=max(1, min(max_rows, 65536))):
+            cols = [batch.column(i).to_pylist() for i in range(batch.num_columns)]
+            for row_idx in range(batch.num_rows):
+                if len(rows) >= max_rows:
+                    break
+                rows.append([_serialize_value(cols[ci][row_idx]) for ci in range(len(cols))])
+            if len(rows) >= max_rows:
+                break
 
     logger.debug("Parquet 미리보기: %s rows=%d/%d", resolved, len(rows), total_rows)
     return TablePreviewResponse(
@@ -449,31 +569,36 @@ async def preview_xlsx(
 
     첫 행을 컬럼 이름으로 쓰고(비어 있으면 ``col_{j}``), 이후 최대 ``max_rows`` 행을 담는다.
     ``sheet`` 가 없거나 존재하지 않으면 첫 시트를 쓴다. ``total_rows`` 는 머리 행을 뺀 ``max_row - 1``.
+    파일을 경로로 열어 읽기 전용(스트리밍)으로 앞쪽 행만 읽는다. 스레드에서 실행한다.
     """
-    import io
+    resolved = _resolve_path(path, root_sub)
+    return await asyncio.to_thread(_preview_xlsx_sync, resolved, sheet, max_rows)
 
+
+def _preview_xlsx_sync(resolved: Path, sheet: str | None, max_rows: int) -> TablePreviewResponse:
     import openpyxl
 
-    resolved = _resolve_path(path, root_sub)
-    data = resolved.read_bytes()
-    wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    if not resolved.is_file():
+        raise FileNotFoundError(f"파일이 없습니다: {resolved.name}")
+    wb = openpyxl.load_workbook(str(resolved), read_only=True, data_only=True)
+    try:
+        sheet_names = wb.sheetnames
+        active_sheet = sheet if sheet and sheet in sheet_names else sheet_names[0]
+        ws = wb[active_sheet]
 
-    sheet_names = wb.sheetnames
-    active_sheet = sheet if sheet and sheet in sheet_names else sheet_names[0]
-    ws = wb[active_sheet]
+        rows: list[list] = []
+        columns: list[str] = []
+        for i, row in enumerate(ws.iter_rows(values_only=True)):
+            if i == 0:
+                columns = [str(c) if c is not None else f"col_{j}" for j, c in enumerate(row)]
+                continue
+            if i > max_rows:
+                break
+            rows.append([_serialize_value(c) for c in row])
 
-    rows: list[list] = []
-    columns: list[str] = []
-    for i, row in enumerate(ws.iter_rows(values_only=True)):
-        if i == 0:
-            columns = [str(c) if c is not None else f"col_{j}" for j, c in enumerate(row)]
-            continue
-        if i > max_rows:
-            break
-        rows.append([_serialize_value(c) for c in row])
-
-    total_rows = ws.max_row - 1 if ws.max_row else 0
-    wb.close()
+        total_rows = ws.max_row - 1 if ws.max_row else 0
+    finally:
+        wb.close()
 
     ext = resolved.suffix.lstrip(".").lower() or "xlsx"
     logger.debug("Xlsx 미리보기: %s sheet=%s rows=%d/%d", resolved, active_sheet, len(rows), total_rows)
@@ -491,15 +616,19 @@ async def preview_docx(path: str, root_sub: str | None = None) -> DocumentPrevie
     """mammoth 로 DOCX 파일을 HTML 로 변환해 문서 형태로 미리보기.
 
     프런트가 HTML 을 그대로 렌더링하므로(저장형 XSS 방지) mammoth 결과를 허용 목록
-    sanitizer(``html_sanitizer.sanitize_html``)로 정리해 돌려준다.
+    sanitizer(``html_sanitizer.sanitize_html``)로 정리해 돌려준다. 파일 전체를 변환하므로
+    ``MAX_DOCUMENT_PREVIEW_BYTES`` 를 넘으면 ``PreviewTooLargeError``. 스레드에서 실행한다.
     """
-    import io
+    resolved = _resolve_path(path, root_sub)
+    return await asyncio.to_thread(_preview_docx_sync, resolved)
 
+
+def _preview_docx_sync(resolved: Path) -> DocumentPreviewResponse:
     import mammoth
 
-    resolved = _resolve_path(path, root_sub)
-    data = resolved.read_bytes()
-    result = mammoth.convert_to_html(io.BytesIO(data))
+    _check_preview_size(resolved)
+    with resolved.open("rb") as f:
+        result = mammoth.convert_to_html(f)
     if result.messages:
         logger.warning("Docx 미리보기 경고: %s", result.messages)
 
@@ -512,15 +641,19 @@ async def preview_pptx(path: str, root_sub: str | None = None) -> DocumentPrevie
     """python-pptx 로 PPTX 의 슬라이드 텍스트·표·노트를 추출해 미리보기.
 
     ``slides`` 에 슬라이드별 텍스트·노트를, ``html`` 에 이를 이어 붙인 간단한 HTML 을 담는다
-    (텍스트는 HTML 이스케이프한다).
+    (텍스트는 HTML 이스케이프한다). 파일 전체를 읽으므로 ``MAX_DOCUMENT_PREVIEW_BYTES`` 를 넘으면
+    ``PreviewTooLargeError``. 스레드에서 실행한다.
     """
-    import io
+    resolved = _resolve_path(path, root_sub)
+    return await asyncio.to_thread(_preview_pptx_sync, resolved)
 
+
+def _preview_pptx_sync(resolved: Path) -> DocumentPreviewResponse:
     from pptx import Presentation
 
-    resolved = _resolve_path(path, root_sub)
-    data = resolved.read_bytes()
-    prs = Presentation(io.BytesIO(data))
+    _check_preview_size(resolved)
+    with resolved.open("rb") as f:
+        prs = Presentation(f)
 
     slides = []
     for i, slide in enumerate(prs.slides, 1):

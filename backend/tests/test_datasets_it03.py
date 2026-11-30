@@ -87,7 +87,7 @@ def test_erd_composite_pk_member_is_not_one_to_one() -> None:
             src = await cat_service.create_datasource(db, DatasourceCreate(name="my", type="mysql"))
 
             def ds(name, ddl=None):
-                return cm.Dataset(urn=f"{src.datasource_id}.{name}.dataset", name=name,
+                return cm.Dataset(urn=f"urn:argus:dataset:{src.datasource_id}:{name}", name=name,
                                   datasource_id=src.id, origin="DEV",
                                   qualified_name=f"{src.datasource_id}.{name}", ddl=ddl)
 
@@ -304,8 +304,8 @@ def test_external_avro_nullable_default_and_doc() -> None:
             src = cm.Datasource(datasource_id="pg-1", name="pg", type="postgresql", origin="DEV")
             db.add(src)
             await db.flush()
-            d = cm.Dataset(urn="pg-1.s.orders.dataset", name="s.orders", datasource_id=src.id,
-                           qualified_name="pg-1.s.orders", origin="DEV", description="<p>주문 <b>원장</b></p>")
+            d = cm.Dataset(urn="urn:argus:dataset:pg-1:s.orders", name="s.orders", datasource_id=src.id,
+                           qualified_name="s.orders", origin="DEV", description="<p>주문 <b>원장</b></p>")
             db.add(d)
             await db.flush()
             db.add_all([

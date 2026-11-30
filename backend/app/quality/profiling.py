@@ -164,6 +164,9 @@ def profile_step(table: TableRef, columns: list[list], *, direct: bool, source_t
         if cast:
             col = f"CAST({col} AS {cast})"
             family = rule_direct.type_family(cast)
+        if direct and rule_direct.is_oracle_tstz(q.source_type, native_type or field_type):
+            # 지역 이름 시간대 값은 thin 드라이버가 읽지 못한다 — UTC 문자열로 세고 꺼낸다(DEF-172)
+            col, family = rule_direct.oracle_utc_text(col), None
         text = _Text(q.source_type, col, family) if family in ("text", "enum") else None
         start = len(exprs)
         lob = direct and q.source_type == "oracle" and _base(native_type or field_type) in _DIRECT_NONNULL_ONLY["oracle"]
@@ -261,7 +264,7 @@ def read_profile(columns: list[list], results: dict[str, dict], source_type: str
             except (TypeError, ValueError):
                 pass
         top = (results.get(f"{PROFILE_KEY}:top:{name}") or {}).get("rows")
-        if top and 0 < cp.unique_count <= TOP_MAX_DISTINCT:
+        if top and cp.unique_count is not None and 0 < cp.unique_count <= TOP_MAX_DISTINCT:
             cp.top_values = [{"value": text_value(r[0]), "count": _int(r[1])} for r in top if r and len(r) >= 2]
         profiles.append(cp)
     if row_count is not None:

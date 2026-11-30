@@ -8,7 +8,7 @@ import { brandLink } from "@/features/branding/branding"
 import { useBranding } from "@/features/branding/use-branding"
 import { DEFAULT_BRANDING, fetchBrandingConfig } from "@/features/settings/api"
 
-/** 사이드바 위 브랜드 — 제품명 · 회사명 문구와 링크는 설정 > 사이드바 표시(TODO-145). */
+/** 사이드바 위 브랜드 — 제품명 · 회사명 문구와 링크는 설정 > 브랜드 · 화면 표시(TODO-145). */
 export function SidebarBrand() {
   const brand = useBranding(fetchBrandingConfig)
 

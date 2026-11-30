@@ -1,13 +1,13 @@
 // 데이터 소스·메타데이터 수집 화면으로 가는 링크와 메타데이터 수집 목록 조건 ↔ 주소(쿼리스트링) 변환(TODO-074).
 //
-// - 데이터 소스: `/dashboard/datasources?datasource=<이름|datasource_id|id>` — 그 데이터 소스를 선택해 연다(DEF-054).
-// - 메타데이터 수집: `/dashboard/sync-runs?status=&datasource=&period=` — 기본값(전체 상태·최근 24시간)은 주소에 넣지 않는다.
+// - 데이터 소스: `/console/datasources?datasource=<이름|datasource_id|id>` — 그 데이터 소스를 선택해 연다(DEF-054).
+// - 메타데이터 수집: `/console/sync-runs?status=&datasource=&period=` — 기본값(전체 상태·최근 24시간)은 주소에 넣지 않는다.
 // - 데이터셋: 데이터 소스의 외부 식별자(문자열 datasource_id)로 데이터셋 목록을 거른다.
 
 import { datasetListHref } from "@/features/datasets/links"
 
-export const DATASOURCES_PATH = "/dashboard/datasources"
-export const SYNC_RUNS_PATH = "/dashboard/sync-runs"
+export const DATASOURCES_PATH = "/console/datasources"
+export const SYNC_RUNS_PATH = "/console/sync-runs"
 
 /** 메타데이터 수집 목록의 "전체" 선택값(상태·데이터 소스). */
 export const SYNC_RUNS_ALL = "__all__"

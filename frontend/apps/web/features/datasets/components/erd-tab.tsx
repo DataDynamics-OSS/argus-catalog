@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { ReactFlow, Background, Controls, MarkerType, Position, Handle, useEdgesState, useNodesState, type Edge, type Node } from "@xyflow/react"
 import "@xyflow/react/dist/style.css"
@@ -10,29 +10,19 @@ import { errorMessage, notifyError, toast } from "@/lib/notify"
 import { Button } from "@workspace/ui/components/button"
 import { authFetch, throwOnError } from "@/features/auth/auth-fetch"
 import { copyText } from "@/lib/clipboard"
+import {
+  erdCanvasHeight,
+  FIT_PADDING,
+  layoutErd,
+  MAX_VISIBLE_COLUMNS,
+  MIN_ZOOM,
+  type ErdColumn,
+  type ErdData,
+  type ErdTable,
+  type Size,
+} from "@/features/datasets/erd-layout"
 
-// ---------------------------------------------------------------------------
-// Types — GET /catalog/datasets/{id}/erd 응답
-// ---------------------------------------------------------------------------
-
-type ErdColumn = {
-  name: string; type: string; nullable: boolean
-  is_pk: boolean; is_unique: boolean; fk_to: string | null
-}
-type ErdTable = {
-  dataset_id: number; name: string; full_name: string
-  quality_status: string | null; is_center: boolean; columns: ErdColumn[]
-}
-type ErdRelation = {
-  source_dataset_id: number; source_columns: string[]
-  target_dataset_id: number; target_columns: string[]
-  constraint_name: string | null; cardinality: string; origin: string
-}
-type ErdData = { tables: ErdTable[]; relations: ErdRelation[] }
-
-const MAX_VISIBLE_COLUMNS = 10
-// 화면 맞춤이 줄일 수 있는 최소 배율 — 테이블 수십 개짜리 데이터 소스도 한 화면에 들어오게
-const MIN_ZOOM = 0.1
+// 응답 형식(GET /catalog/datasets/{id}/erd)과 배치 함수는 erd-layout.ts (TODO-166)
 
 // ---------------------------------------------------------------------------
 // 테이블 노드 — PK 🔑 / FK 🔗 / nullable ? 표기, 컬럼 많으면 접기
@@ -57,7 +47,7 @@ function TableNode({ data }: { data: ErdTable & { expanded: boolean; onToggle: (
       {/* 헤더: 테이블명 + 품질 상태 */}
       <div className="flex items-center gap-2 rounded-t-md border-b bg-muted/60 px-3 py-2">
         <Table2 className="h-4 w-4 text-muted-foreground" />
-        <Link href={`/dashboard/datasets/${data.dataset_id}`} className="font-semibold hover:underline">
+        <Link href={`/console/datasets/${data.dataset_id}`} className="font-semibold hover:underline">
           {data.name}
         </Link>
         {data.is_center && (
@@ -103,97 +93,11 @@ function TableNode({ data }: { data: ErdTable & { expanded: boolean; onToggle: (
 const nodeTypes = { erdTable: TableNode }
 
 // ---------------------------------------------------------------------------
-// 레이아웃 — 자식(이 테이블을 참조) 왼쪽 / 중심 가운데 / 부모(참조 대상) 오른쪽
+// 관계 선 — DDL 제약은 실선, 리니지 추정은 점선
 // ---------------------------------------------------------------------------
 
-/** 부모 방향 레벨링 — level(t) = 1 + max(level(참조하는 부모들)), 사이클은 방문 중 차단. */
-function levelByParents(data: ErdData): Map<number, number> {
-  const parents = new Map<number, number[]>()
-  for (const r of data.relations) {
-    if (r.source_dataset_id === r.target_dataset_id) continue
-    const list = parents.get(r.source_dataset_id) ?? []
-    list.push(r.target_dataset_id)
-    parents.set(r.source_dataset_id, list)
-  }
-  const levels = new Map<number, number>()
-  const visiting = new Set<number>()
-  const visit = (id: number): number => {
-    const cached = levels.get(id)
-    if (cached != null) return cached
-    if (visiting.has(id)) return 0 // 사이클(staff↔store) 보호
-    visiting.add(id)
-    const ps = parents.get(id) ?? []
-    const lv = ps.length === 0 ? 0 : 1 + Math.max(...ps.map(visit))
-    visiting.delete(id)
-    levels.set(id, lv)
-    return lv
-  }
-  for (const t of data.tables) visit(t.dataset_id)
-  return levels
-}
-
-function layoutErd(data: ErdData, expandedIds: Set<number>): { nodes: Node[]; edges: Edge[] } {
-  const centerId = data.tables.find((t) => t.is_center)?.dataset_id
-  const inIds: number[] = []   // 중심을 참조하는 자식들 (FK 소유)
-  const outIds: number[] = []  // 중심이 참조하는 부모들
-  for (const r of data.relations) {
-    if (r.target_dataset_id === centerId && r.source_dataset_id !== centerId
-        && !inIds.includes(r.source_dataset_id)) inIds.push(r.source_dataset_id)
-    if (r.source_dataset_id === centerId && r.target_dataset_id !== centerId
-        && !outIds.includes(r.target_dataset_id)) outIds.push(r.target_dataset_id)
-  }
-  // 양방향(상호 참조)이면 왼쪽(자식) 우선 배치
-  const outOnly = outIds.filter((id) => !inIds.includes(id))
-
-  const nodeHeight = (t: ErdTable) =>
-    64 + Math.min(t.columns.length, expandedIds.has(t.dataset_id) ? t.columns.length : MAX_VISIBLE_COLUMNS) * 22
-
-  const colX: Record<string, number> = { left: 0, center: 380, right: 760 }
-  const yCursor: Record<string, number> = { left: 0, center: 0, right: 0 }
-  const nodes: Node[] = []
-
-  const place = (t: ErdTable, col: string) => {
-    nodes.push({
-      id: String(t.dataset_id),
-      type: "erdTable",
-      position: { x: colX[col]!, y: yCursor[col]! },
-      data: t as unknown as Record<string, unknown>,
-      draggable: true,
-    })
-    yCursor[col]! += nodeHeight(t) + 32
-  }
-
-  const byId = new Map(data.tables.map((t) => [t.dataset_id, t]))
-  if (centerId != null) {
-    // 데이터셋 중심 모드: 자식 왼쪽 / 중심 / 부모 오른쪽
-    for (const id of inIds) { const t = byId.get(id); if (t) place(t, "left") }
-    const center = byId.get(centerId)
-    if (center) place(center, "center")
-    for (const id of outOnly) { const t = byId.get(id); if (t) place(t, "right") }
-  } else {
-    // 데이터 소스 전체 모드: 부모 방향 레벨링 — 자식(깊은 레벨) 왼쪽, 루트 부모 오른쪽
-    const levels = levelByParents(data)
-    const maxLv = Math.max(0, ...levels.values())
-    const yByLv = new Map<number, number>()
-    // 레벨 안에서는 컬럼 수가 적은(코드성) 테이블이 위로 오도록 정렬해 균형 잡기
-    const sorted = [...data.tables].sort((a, b) => {
-      const lv = (levels.get(b.dataset_id) ?? 0) - (levels.get(a.dataset_id) ?? 0)
-      return lv !== 0 ? lv : a.columns.length - b.columns.length
-    })
-    for (const t of sorted) {
-      const lv = levels.get(t.dataset_id) ?? 0
-      const x = (maxLv - lv) * 340
-      const y = yByLv.get(lv) ?? 0
-      nodes.push({
-        id: String(t.dataset_id), type: "erdTable",
-        position: { x, y },
-        data: t as unknown as Record<string, unknown>, draggable: true,
-      })
-      yByLv.set(lv, y + nodeHeight(t) + 28)
-    }
-  }
-
-  const edges: Edge[] = data.relations.map((r, i) => ({
+function erdEdges(data: ErdData): Edge[] {
+  return data.relations.map((r, i) => ({
     id: `fk-${i}`,
     source: String(r.source_dataset_id),
     target: String(r.target_dataset_id),
@@ -206,8 +110,6 @@ function layoutErd(data: ErdData, expandedIds: Set<number>): { nodes: Node[]; ed
     labelBgBorderRadius: 4,
     labelBgStyle: { fill: "white", stroke: "#e0f2fe" },
   }))
-
-  return { nodes, edges }
 }
 
 // ---------------------------------------------------------------------------
@@ -241,6 +143,15 @@ function toMermaid(data: ErdData): string {
 // ---------------------------------------------------------------------------
 // ErdTab
 // ---------------------------------------------------------------------------
+
+/** 가장 가까운 세로 스크롤 영역 — 데이터 소스 화면의 상세 영역(main, overflow-auto) */
+function scrollParent(el: HTMLElement): HTMLElement | null {
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    const oy = getComputedStyle(p).overflowY
+    if (oy === "auto" || oy === "scroll") return p
+  }
+  return null
+}
 
 export function ErdTab({ datasetId, datasourceId }: { datasetId?: number; datasourceId?: number }) {
   const [data, setData] = useState<ErdData | null>(null)
@@ -279,8 +190,37 @@ export function ErdTab({ datasetId, datasourceId }: { datasetId?: number; dataso
     })
   }, [])
 
+  // 캔버스 크기 — 데이터 소스 화면은 상세 영역(스크롤 영역)의 남은 높이를 채운다(TODO-166, 예전 720 고정).
+  // 배치는 크기를 안 뒤에 한다: 참조 없는 테이블 격자의 열 수를 화면 비율에 맞춰 고르기 때문.
+  const canvasRef = useRef<HTMLDivElement>(null)
+  const [canvasSize, setCanvasSize] = useState<Size | null>(null)
+  // 배치에 쓰는 크기는 처음 잰 값 — 창 크기를 바꿀 때마다 다시 배치하지 않는다
+  const [viewport, setViewport] = useState<Size | null>(null)
+  const hasCanvas = !loading && !loadError && !!data && data.tables.length > 0
+  useLayoutEffect(() => {
+    const el = canvasRef.current
+    if (!hasCanvas || !el) return
+    const scroller = datasourceId != null ? scrollParent(el) : null
+    const measure = () => {
+      let height = 560
+      if (scroller) {
+        const offsetTop = el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop
+        const pad = parseFloat(getComputedStyle(scroller).paddingBottom) || 0
+        height = erdCanvasHeight(scroller.clientHeight, offsetTop, pad)
+      }
+      const size = { width: el.clientWidth, height }
+      setCanvasSize((prev) => (prev && prev.width === size.width && prev.height === size.height ? prev : size))
+      setViewport((prev) => prev ?? size)
+    }
+    measure()
+    // 상세 영역(창) 크기가 바뀌면 높이만 다시 맞춘다 — 배치(노드 위치)는 처음 것을 유지
+    const ro = typeof ResizeObserver !== "undefined" && scroller ? new ResizeObserver(measure) : null
+    if (ro && scroller) ro.observe(scroller)
+    return () => ro?.disconnect()
+  }, [hasCanvas, datasourceId])
+
   const layouted = useMemo(() => {
-    if (!data) return { nodes: [] as Node[], edges: [] as Edge[] }
+    if (!data || !viewport) return { nodes: [] as Node[], edges: [] as Edge[] }
     const enriched: ErdData = {
       ...data,
       tables: data.tables.map((t) => ({
@@ -289,8 +229,8 @@ export function ErdTab({ datasetId, datasourceId }: { datasetId?: number; dataso
         onToggle: () => toggleExpand(t.dataset_id),
       })) as ErdTable[],
     }
-    return layoutErd(enriched, expandedIds)
-  }, [data, expandedIds, toggleExpand])
+    return { nodes: layoutErd(enriched, expandedIds, viewport).nodes, edges: erdEdges(data) }
+  }, [data, expandedIds, toggleExpand, viewport])
 
   // 드래그를 지원하려면 노드가 state 여야 한다 (controlled 직접 전달 시 위치 변경이 무시됨).
   // 레이아웃 재계산 시(데이터 로드/컬럼 접기) 드래그로 옮긴 위치는 유지하고 data 만 갱신한다.
@@ -352,7 +292,7 @@ export function ErdTab({ datasetId, datasourceId }: { datasetId?: number; dataso
             <Copy className="h-3.5 w-3.5" /> Mermaid 복사
           </Button>
         </div>
-        <div style={{ height: datasourceId != null ? 720 : 560 }} className="rounded-md border">
+        <div ref={canvasRef} style={{ height: canvasSize?.height ?? 560 }} className="rounded-md border">
           <ReactFlow
             nodes={nodes}
             edges={edges}
@@ -363,7 +303,7 @@ export function ErdTab({ datasetId, datasourceId }: { datasetId?: number; dataso
             // 기본 최소 배율(0.5)로는 테이블이 많은 다이어그램이 화면에 다 들어오지 않는다 —
             // 전체가 보일 때까지 줄어들게 하고, 읽을 때는 사용자가 확대한다.
             minZoom={MIN_ZOOM}
-            fitViewOptions={{ padding: 0.15, minZoom: MIN_ZOOM, maxZoom: 1 }}
+            fitViewOptions={{ padding: FIT_PADDING, minZoom: MIN_ZOOM, maxZoom: 1 }}
             proOptions={{ hideAttribution: true }}
             nodesConnectable={false}
           >

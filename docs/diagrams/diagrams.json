@@ -5200,7 +5200,7 @@
         "type": "message",
         "from": "Menu",
         "to": "Host",
-        "label": "/dashboard/x/acme/billing 이동",
+        "label": "/console/x/acme/billing 이동",
         "response": false
       },
       {

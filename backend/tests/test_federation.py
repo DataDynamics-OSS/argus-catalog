@@ -106,7 +106,7 @@ async def _run() -> None:
 
         async def fake_summary(session, dataset_id):
             return SimpleNamespace(
-                urn="local-mysql.db.local_tbl.dataset", name="local_tbl",
+                urn="urn:argus:dataset:local-mysql:db.local_tbl", name="local_tbl",
                 datasource_name="local-mysql", datasource_type="mysql",
                 description="local", origin="PROD",
             )

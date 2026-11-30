@@ -13,7 +13,7 @@ const { browser, page } = await open();
 /** 설정 항목 하나를 열고, 내용이 다 보이도록 화면 높이를 늘린 뒤 본문 영역만 잘라 찍는다. */
 async function tabShot(tab, name, width = 920) {
   await page.setViewportSize(VIEWPORT);
-  await goto(page, `/dashboard/settings?tab=${tab}`);
+  await goto(page, `/console/settings?tab=${tab}`);
   await settle(page, 800);
   const height = await page.evaluate(() => document.documentElement.scrollHeight);
   const full = Math.max(VIEWPORT.height, height);
@@ -54,7 +54,7 @@ try {
 
   // 설정 변경 이력 — 오른쪽 위 "변경 이력" 을 눌러 연 모습
   await page.setViewportSize(VIEWPORT);
-  await goto(page, '/dashboard/settings?tab=cache');
+  await goto(page, '/console/settings?tab=cache');
   await page.getByRole('button', { name: '변경 이력' }).click();
   await page.getByRole('dialog').waitFor();
   await settle(page, 600);

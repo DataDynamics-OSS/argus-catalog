@@ -7,6 +7,7 @@ import { Button } from "@workspace/ui/components/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@workspace/ui/components/card"
 import { Input } from "@workspace/ui/components/input"
 import { Label } from "@workspace/ui/components/label"
+import { Switch } from "@workspace/ui/components/switch"
 
 import {
   BRANDING_CHANGED_EVENT,
@@ -17,7 +18,7 @@ import {
 } from "./api"
 import { notifyError, notifySuccess } from "@/lib/notify"
 
-/** 사이드바 표시 — 사이드바 위 제품명 · 회사명 문구와 눌렀을 때 갈 주소 (TODO-145). */
+/** 브랜드 · 화면 표시 — 사이드바 위 제품명 · 회사명 문구와 눌렀을 때 갈 주소 (TODO-145), 사용자 포털 이름 (TODO-UI-012) · 안내 띠 (TODO-UI-023). */
 export function BrandingSettings() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -28,9 +29,9 @@ export function BrandingSettings() {
     try {
       setLoading(true)
       setLoadError(null)
-      setCfg(await fetchBrandingConfig())
+      setCfg({ ...DEFAULT_BRANDING, ...(await fetchBrandingConfig()) })
     } catch {
-      setLoadError("사이드바 표시 설정을 불러오지 못했습니다.")
+      setLoadError("브랜드 · 화면 표시 설정을 불러오지 못했습니다.")
     } finally {
       setLoading(false)
     }
@@ -38,7 +39,7 @@ export function BrandingSettings() {
 
   useEffect(() => { loadConfig() }, [loadConfig])
 
-  const set = (k: keyof BrandingConfig, v: string) => setCfg((c) => ({ ...c, [k]: v }))
+  const set = <K extends keyof BrandingConfig>(k: K, v: BrandingConfig[K]) => setCfg((c) => ({ ...c, [k]: v }))
 
   const handleSave = async () => {
     setSaving(true)
@@ -49,9 +50,9 @@ export function BrandingSettings() {
       window.dispatchEvent(new CustomEvent(BRANDING_CHANGED_EVENT, { detail: saved }))
       // 탭 제목도 지금 바로(다른 화면 · 다른 사용자는 서버가 30초 안에 새 값을 읽는다 — TODO-147)
       document.title = saved.title || DEFAULT_BRANDING.title
-      notifySuccess("사이드바 표시 설정을 저장했습니다.")
+      notifySuccess("브랜드 · 화면 표시 설정을 저장했습니다.")
     } catch (e) {
-      notifyError(e, "사이드바 표시 설정을 저장하지 못했습니다.")
+      notifyError(e, "브랜드 · 화면 표시 설정을 저장하지 못했습니다.")
     } finally {
       setSaving(false)
     }
@@ -72,10 +73,10 @@ export function BrandingSettings() {
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">사이드바 제품명 · 회사명</CardTitle>
+          <CardTitle className="text-base">제품명 · 회사명 · 사용자 포털</CardTitle>
           <CardDescription>
-            왼쪽 사이드바 맨 위에 보이는 두 줄 문구와, 그 문구를 눌렀을 때 갈 주소를 정합니다.
-            저장하면 모든 사용자의 사이드바에 반영됩니다.
+            관리 콘솔 사이드바 맨 위에 보이는 두 줄 문구와 그 문구를 눌렀을 때 갈 주소, 사용자 포털의 이름과 맨 위 안내 띠를 정합니다.
+            저장하면 모든 사용자의 화면에 반영됩니다.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -110,11 +111,48 @@ export function BrandingSettings() {
               value={cfg.link_url}
               maxLength={1000}
               onChange={(e) => set("link_url", e.target.value)}
-              placeholder="https://www.example.com 또는 /dashboard/datasets"
+              placeholder="https://www.example.com 또는 /console/datasets"
             />
             <p className="text-xs">
               https:// 로 시작하는 주소는 새 탭으로, / 로 시작하는 경로는 이 화면 안에서 엽니다.
               비우면 데이터셋 목록을 카드 보기로 엽니다.
+            </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="branding-portal-title">사용자 포털 이름</Label>
+            <Input
+              id="branding-portal-title"
+              value={cfg.portal_title ?? ""}
+              maxLength={60}
+              onChange={(e) => set("portal_title", e.target.value)}
+              placeholder={DEFAULT_BRANDING.portal_title}
+            />
+            <p className="text-xs">
+              사용자 포털(/portal) 헤더와 브라우저 탭에 보이는 이름입니다. 비우면 {DEFAULT_BRANDING.portal_title} 로 표시합니다.
+            </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-4">
+              <Label htmlFor="branding-portal-notice-enabled">사용자 포털 안내 띠</Label>
+              <Switch
+                id="branding-portal-notice-enabled"
+                checked={cfg.portal_notice_enabled !== false}
+                onCheckedChange={(v) => set("portal_notice_enabled", v)}
+              />
+            </div>
+            <Input
+              id="branding-portal-notice"
+              aria-label="사용자 포털 안내 띠 문구"
+              value={cfg.portal_notice ?? ""}
+              maxLength={200}
+              disabled={cfg.portal_notice_enabled === false}
+              onChange={(e) => set("portal_notice", e.target.value)}
+              placeholder={DEFAULT_BRANDING.portal_notice}
+            />
+            <p className="text-xs">
+              사용자 포털(/portal) 헤더 맨 위 회색 띠에 보이는 한 줄 문구입니다. 끄면 띠를 숨기고, 문구를 비우면 기본 문구로 표시합니다.
             </p>
           </div>
 

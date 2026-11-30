@@ -1,20 +1,26 @@
 import { describe, expect, it } from "vitest"
 
+import type { QualityJob } from "@/features/quality/api"
+
 import {
   describeChange,
   describeIndicators,
   describeMeasured,
   describeSchedule,
+  fmtInZone,
+  timezoneChoices,
   describeTargets,
   engineLabel,
+  filterJobs,
   errorRateOf,
   failedFirst,
   fmtErrorRate,
   qualityElapsedSeconds,
   qualityPercent,
   rateBarPercent,
-  targetKey,
   scheduleProblem,
+  triggerText,
+  ALL_RULES_LABEL,
 } from "@/features/quality/format"
 import { qualityJobRunsHref, qualityReportHref, qualityRunsHref } from "@/features/quality/links"
 
@@ -47,8 +53,8 @@ describe("데이터 품질 화면 표시 값", () => {
   })
 
   it("데이터 품질 화면 링크 — 기본 조건은 주소에 넣지 않는다", () => {
-    expect(qualityRunsHref()).toBe("/dashboard/quality-runs")
-    expect(qualityRunsHref({ datasource: "7", status: "PROBLEM" })).toBe("/dashboard/quality-runs?status=PROBLEM&datasource=7")
+    expect(qualityRunsHref()).toBe("/console/quality-runs")
+    expect(qualityRunsHref({ datasource: "7", status: "PROBLEM" })).toBe("/console/quality-runs?status=PROBLEM&datasource=7")
   })
 })
 
@@ -63,6 +69,20 @@ describe("품질 진단 작업 표시 값", () => {
     expect(describeSchedule({ ...base, schedule_type: "HOURLY", schedule_time: null, schedule_interval_hours: 6 })).toBe("6시간마다")
     expect(describeSchedule({ ...base, schedule_type: "HOURLY", schedule_time: null, schedule_interval_hours: 1 })).toBe("매시간")
     expect(describeSchedule({ ...base, schedule_type: "NONE", schedule_time: null })).toBe("수동 실행")
+  })
+
+  it("기본이 아닌 시간대는 주기에 덧붙이고, 다음 실행을 그 시간대 시각으로(TODO-089)", () => {
+    expect(describeSchedule({ ...base, schedule_type: "DAILY", timezone: "UTC" })).toBe("매일 06:00 (UTC)")
+    expect(describeSchedule({ ...base, schedule_type: "HOURLY", schedule_time: null, schedule_interval_hours: 2, timezone: "UTC" }))
+      .toBe("2시간마다")
+    expect(fmtInZone("2026-11-21T17:30:00Z", "Asia/Seoul")).toBe("2026-11-22 02:30")
+    expect(fmtInZone("2026-11-21T17:30:00Z", "UTC")).toBe("2026-11-21 17:30")
+    expect(fmtInZone("2026-11-21T17:30:00Z", "Mars/Olympus")).toBeNull()
+    expect(fmtInZone(null, "UTC")).toBeNull()
+    const zones = timezoneChoices("Europe/Berlin", "Asia/Seoul")
+    expect(zones[0]).toBe("Europe/Berlin")
+    expect(zones.filter((z) => z === "Asia/Seoul")).toHaveLength(1)
+    expect(timezoneChoices(null, null)[0]).toBe("Asia/Seoul")
   })
 
   it("대상 — 앞의 두 개와 나머지 개수", () => {
@@ -82,16 +102,18 @@ describe("품질 진단 작업 표시 값", () => {
     ]
     expect(describeIndicators([], indicators)).toBe("전체")
     expect(describeIndicators(["REQUIRED", "GONE"], indicators)).toBe("필수값, GONE")
-    // 품질 지표를 골랐으면 그 이름, 예전처럼 분류로 골랐으면 "분류: …", 아무것도 안 골랐으면 전체
+    // 품질 지표를 골랐으면 그 이름, 예전처럼 분류로 골랐으면 "진단 기준: …", 아무것도 안 골랐으면 활성 규칙 전부
     expect(describeMeasured({ definitions: ["여부 Y/N", "우편번호"], indicators: [] }, indicators)).toBe("여부 Y/N, 우편번호")
     expect(describeMeasured({ definitions: [], indicators: ["REQUIRED"] }, indicators)).toBe("진단 기준: 필수값")
-    expect(describeMeasured({ indicators: [] }, indicators)).toBe("전체")
+    expect(describeMeasured({ indicators: [] }, indicators)).toBe(ALL_RULES_LABEL)
+    expect(ALL_RULES_LABEL).toContain("직접 만든 규칙")
   })
 
-  it("대상 키 — 종류마다 다른 키", () => {
-    expect(targetKey({ type: "catalog", catalog_id: 1 })).toBe("catalog:1")
-    expect(targetKey({ type: "schema", catalog_id: 1, schema_name: "public" })).toBe("schema:1:public")
-    expect(targetKey({ type: "dataset", dataset_id: 1 })).toBe("dataset:1")
+  it("실행 방식 — 수동은 요청자와 함께, 예약은 예약", () => {
+    expect(triggerText("MANUAL", "alice")).toBe("수동 · alice")
+    expect(triggerText("MANUAL", null)).toBe("수동")
+    expect(triggerText("SCHEDULE", "system")).toBe("예약")
+    expect(triggerText("API")).toBe("API")
   })
 })
 
@@ -105,8 +127,8 @@ describe("작업 이력", () => {
   })
 
   it("작업 이력 주소", () => {
-    expect(qualityJobRunsHref()).toBe("/dashboard/quality-runs?tab=history")
-    expect(qualityJobRunsHref(7)).toBe("/dashboard/quality-runs?tab=history&job=7")
+    expect(qualityJobRunsHref()).toBe("/console/quality-runs?tab=history")
+    expect(qualityJobRunsHref(7)).toBe("/console/quality-runs?tab=history&job=7")
   })
 })
 
@@ -121,10 +143,10 @@ describe("리포트", () => {
   })
 
   it("리포트 주소", () => {
-    expect(qualityReportHref()).toBe("/dashboard/quality-runs?tab=report")
-    expect(qualityReportHref(3)).toBe("/dashboard/quality-runs?tab=report&job=3")
-    expect(qualityReportHref(3, 9)).toBe("/dashboard/quality-runs?tab=report&job=3&run=9")
-    expect(qualityReportHref(null, 9)).toBe("/dashboard/quality-runs?tab=report")
+    expect(qualityReportHref()).toBe("/console/quality-runs?tab=report")
+    expect(qualityReportHref(3)).toBe("/console/quality-runs?tab=report&job=3")
+    expect(qualityReportHref(3, 9)).toBe("/console/quality-runs?tab=report&job=3&run=9")
+    expect(qualityReportHref(null, 9)).toBe("/console/quality-runs?tab=report")
   })
 })
 
@@ -167,5 +189,23 @@ describe("scheduleProblem", () => {
     expect(scheduleProblem({ ...base, type: "MONTHLY", monthDay: "" })).toContain("날짜")
     expect(scheduleProblem({ ...base, type: "HOURLY", intervalHours: "1.5" })).toContain("간격")
     expect(scheduleProblem({ ...base, type: "HOURLY", intervalHours: "200" })).toContain("간격")
+  })
+})
+
+describe("품질 진단 작업 목록 거르기", () => {
+  const job = (id: number, name: string, enabled: boolean, status: string | null, label = "orders") =>
+    ({ id, name, description: null, enabled, targets: [{ type: "dataset", dataset_id: id, label }],
+      last_run: status ? { status } : null }) as unknown as QualityJob
+
+  const jobs = [job(1, "매일 주문", true, "SUCCEEDED"), job(2, "고객 점검", false, "FAILED", "customers"),
+    job(3, "야간", true, "RUNNING"), job(4, "부분", true, "PARTIAL")]
+
+  it("이름 · 대상으로 찾고 상태로 거른다", () => {
+    expect(filterJobs(jobs, "주문", "all").map((j) => j.id)).toEqual([1])
+    expect(filterJobs(jobs, "customers", "all").map((j) => j.id)).toEqual([2])
+    expect(filterJobs(jobs, "", "disabled").map((j) => j.id)).toEqual([2])
+    expect(filterJobs(jobs, "", "enabled").map((j) => j.id)).toEqual([1, 3, 4])
+    expect(filterJobs(jobs, "", "problem").map((j) => j.id)).toEqual([2, 4])
+    expect(filterJobs(jobs, "", "running").map((j) => j.id)).toEqual([3])
   })
 })

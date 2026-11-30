@@ -24,8 +24,9 @@ import logging
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from app.catalog.models import (
     CatalogConnection,
@@ -55,7 +56,6 @@ from app.quality.schemas import (
 logger = logging.getLogger(__name__)
 
 ACTIVE_STATUSES = ("QUEUED", "RUNNING")
-FINAL_STATUSES = ("SUCCEEDED", "PARTIAL", "FAILED", "CANCELLED")
 UNRESPONSIVE_SECONDS = 120
 STALE_SECONDS = 300
 # 살아 있는 워커가 하나도 없을 때, 대기 중인 실행을 이 시간이 지나면 실패로 끝낸다
@@ -120,6 +120,11 @@ class EngineTarget:
         return (*TRINO_PATH_TYPES, "CUSTOM_PYTHON") if self.python_source_type else TRINO_PATH_TYPES
 
 
+# 목록 · 집계 · 워커 폴링은 실행 계획(plan_json — 규칙 · 컬럼 타입 등, 큰 JSON)을 읽지 않는다(TODO-094).
+# 계획은 쿼리 보기와 결과 판정(execution)이 실행 하나를 따로 읽을 때만 쓴다
+WITHOUT_PLAN = defer(QualityRun.plan_json)
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -167,7 +172,7 @@ async def resolve_engine_target(
 async def source_view(session: AsyncSession, dataset: Dataset):
     """수동 데이터셋(TODO-CAT-001)이면 원천 매핑을 데이터셋처럼 보이게 한 대리 객체, 아니면 데이터셋 그대로.
 
-    대리 객체는 매핑된 데이터 소스 · ``{datasource_id}.{원천 경로}`` · 그 데이터 소스의 SYNC 카탈로그를 가진다 —
+    대리 객체는 매핑된 데이터 소스 · 원천 경로(``qualified_name``) · 그 데이터 소스의 SYNC 카탈로그를 가진다 —
     수집 데이터셋과 같은 규칙(Trino 연결 · 원천 직접)으로 대상을 정할 수 있다. 매핑이 없으면 ``EngineUnavailableError``.
     """
     from types import SimpleNamespace
@@ -181,10 +186,9 @@ async def source_view(session: AsyncSession, dataset: Dataset):
     if m is None:
         raise EngineUnavailableError(
             "원천 매핑이 없는 수동 데이터셋입니다. 데이터셋 상세에서 실제 데이터 소스와 원천 경로를 매핑하면 진단할 수 있습니다.")
-    source = await session.get(Datasource, m.datasource_id)
     return SimpleNamespace(
         id=dataset.id, datasource_id=m.datasource_id,
-        qualified_name=f"{source.datasource_id}.{m.remote_path}",
+        qualified_name=m.remote_path,
         catalog_id=await sync_catalog_id(session, m.datasource_id),
     )
 
@@ -370,6 +374,19 @@ async def settle_stale(session: AsyncSession, runs: list[QualityRun]) -> None:
 # 요청·조회·취소 (API 서버)
 # ---------------------------------------------------------------------------
 
+async def _lock_dataset(session: AsyncSession, dataset_id: int) -> None:
+    """같은 데이터셋에 실행을 넣는 요청을 줄 세운다 — 커밋할 때까지 데이터셋 행을 잠근다(TODO-094).
+
+    잠금 없이 "활성 실행이 있나" 를 보고 넣으면, 두 요청이 동시에 서로의 (아직 커밋하지 않은) 행을 보지 못하고 둘 다
+    대기열에 넣는다. 값을 바꾸지 않는 UPDATE 로 잠근다 — PostgreSQL · MariaDB 는 그 행을, SQLite 는 쓰기 잠금을 잡는다
+    (SELECT … FOR UPDATE 는 SQLite 가 무시한다). 뒤 요청은 앞 요청이 커밋할 때까지 기다렸다가 그 행을 본다. 수정 시각은
+    그대로 둔다(``onupdate`` 가 돌지 않게 같은 값으로).
+    """
+    await session.execute(
+        update(Dataset).where(Dataset.id == dataset_id).values(updated_at=Dataset.updated_at)
+        .execution_options(synchronize_session=False))
+
+
 async def create_run(
     session: AsyncSession, dataset_id: int, requested_by: str | None, trigger_type: str = "MANUAL",
     *, indicators: list[str] | None = None, definition_ids: list[int] | None = None,
@@ -389,8 +406,11 @@ async def create_run(
         raise RunNotFoundError("데이터셋을 찾을 수 없습니다.")
     target = await resolve_engine_target(session, dataset)
 
+    await _lock_dataset(session, dataset_id)
     active = list((await session.execute(
-        select(QualityRun).where(QualityRun.dataset_id == dataset_id, QualityRun.status.in_(ACTIVE_STATUSES))
+        select(QualityRun).options(WITHOUT_PLAN)
+        .where(QualityRun.dataset_id == dataset_id, QualityRun.status.in_(ACTIVE_STATUSES))
+        .with_for_update()
     )).scalars().all())
     await settle_stale(session, active)
     # 같은 종류(진단 · 프로파일)는 데이터셋마다 하나만 — 진단과 프로파일은 함께 대기할 수 있다(품질 진단 작업이 둘 다 넣는다).
@@ -505,7 +525,8 @@ async def list_runs(
     ``datasource_id`` 는 진단 대상 데이터셋의 원본 데이터 소스, ``since`` 는 요청 시각 하한, ``cursor`` 는 건너뛸 개수,
     ``job_run_id`` 는 작업 실행(그 작업 실행이 넣은 데이터셋 실행만).
     """
-    stmt = select(QualityRun).order_by(QualityRun.id.desc()).offset(max(cursor, 0)).limit(limit)
+    stmt = (select(QualityRun).options(WITHOUT_PLAN)
+            .order_by(QualityRun.id.desc()).offset(max(cursor, 0)).limit(limit))
     if dataset_id is not None:
         stmt = stmt.where(QualityRun.dataset_id == dataset_id)
     if status:
@@ -614,7 +635,7 @@ async def claim_next(session: AsyncSession, worker_id: str) -> int | None:
     실행이 이미 돌고 있으면 그 데이터 소스의 대기 실행은 건너뛴다.
     """
     rows = (await session.execute(
-        select(QualityRun, Dataset.datasource_id)
+        select(QualityRun, Dataset.datasource_id).options(WITHOUT_PLAN)
         .join(Dataset, Dataset.id == QualityRun.dataset_id)
         .where(QualityRun.status.in_(ACTIVE_STATUSES))
         .order_by(QualityRun.queued_at, QualityRun.id)

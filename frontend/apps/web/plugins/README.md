@@ -7,7 +7,7 @@
 
 | 코어 측 (한 번만 존재) | 역할 |
 |---|---|
-| `app/dashboard/x/[...slug]/page.tsx` | 모든 플러그인 화면을 받는 단일 호스트 라우트 |
+| `app/console/x/[...slug]/page.tsx` | 모든 플러그인 화면을 받는 단일 호스트 라우트 |
 | `lib/menu.ts` · `lib/icon-map.ts` | `plugins/registry` 의 메뉴·아이콘을 베이스에 병합 |
 
 ## 새 고객사 플러그인 추가하기
@@ -24,7 +24,7 @@
      icons: { Receipt },                                  // 코어 icon-map 에 없는 아이콘만
      menu: [{ id: "acme", label: "ACME", items: [
        { id: "acme-billing", title: "정산",
-         url: "/dashboard/x/acme/billing", icon: "Receipt" },
+         url: "/console/x/acme/billing", icon: "Receipt" },
      ]}],
      screens: [{ slug: "acme/billing", component: BillingScreen }],
    }
@@ -33,7 +33,7 @@
    코어의 `DashboardHeader`, `@workspace/ui`, `authFetch` 를 그대로 재사용하세요.
 4. **레지스트리에 등록** — `plugins/registry.ts` 의 `plugins` 배열에 한 줄 추가.
 
-여기서 한 가지만 기억하면 됩니다. 메뉴의 `url`(`/dashboard/x/<slug>`)과 화면의 `slug` 는
+여기서 한 가지만 기억하면 됩니다. 메뉴의 `url`(`/console/x/<slug>`)과 화면의 `slug` 는
 정확히 짝이 맞아야 합니다. 둘이 어긋나면 메뉴를 눌러도 화면이 뜨지 않습니다.
 
 ## 백엔드 API가 필요하면

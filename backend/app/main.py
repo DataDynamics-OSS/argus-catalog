@@ -10,9 +10,11 @@
 import argparse
 import asyncio
 import logging
+import os
 import sys
 import time
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import uvicorn
 from fastapi import FastAPI, Request
@@ -23,6 +25,7 @@ from sqlalchemy.exc import DataError, IntegrityError, OperationalError, Programm
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import __version__
+from app.access.router import router as access_router
 from app.agents.router import router as agents_router
 from app.ai.router import router as ai_router
 from app.alert.router import router as alert_router
@@ -31,6 +34,7 @@ from app.apis.router import router as apis_router
 from app.audit.router import router as audit_router
 from app.audit.service import ClientIpMiddleware
 from app.auth.router import router as auth_router  # SSO 인증용 추가
+from app.board.router import router as board_router
 from app.catalog.catalogs_router import router as catalogs_router
 from app.catalog.impala_profile_router import router as impala_profile_router
 from app.catalog.router import router as catalog_router
@@ -55,17 +59,21 @@ from app.external.router import router as external_router
 from app.federation.export_router import router as federation_export_router
 from app.federation.router import router as federation_router
 from app.filesystemmgr.router import router as filesystem_router
+from app.hub.router import router as hub_router
 from app.mcp_servers.router import deployments_router as mcp_deployments_router
 from app.mcp_servers.router import servers_router as mcp_servers_router
 from app.models.router import router as models_router
 from app.models.store_router import router as model_store_router
 from app.models.uc_compat import router as uc_compat_router
+from app.notifications.router import router as notifications_router
 from app.oci_hub.router import router as oci_hub_router
 from app.quality.router import router as quality_router
+from app.ratings.router import router as ratings_router
 from app.schema_registry.router import router as schema_registry_router
 from app.search.router import router as search_router
 from app.settings.router import router as settings_router
 from app.standard.router import router as standard_router
+from app.support.router import router as support_router
 from app.usermgr.router import router as usermgr_router
 
 logger = logging.getLogger(__name__)
@@ -133,19 +141,25 @@ async def lifespan(app: FastAPI):
 
     await init_database()
 
+    import app.access.models  # noqa: F401
     import app.agents.models  # noqa: F401
     import app.ai.models  # noqa: F401
+    import app.board.models  # noqa: F401
     import app.catalog.models  # noqa: F401
     import app.change_mgmt.models  # noqa: F401
     import app.comments.models  # noqa: F401
     import app.embedding.models  # noqa: F401
     import app.federation.models  # noqa: F401
+    import app.hub.models  # noqa: F401
     import app.mcp_servers.models  # noqa: F401
     import app.models.models  # noqa: F401
+    import app.notifications.models  # noqa: F401
     import app.oci_hub.models  # noqa: F401
     import app.permissions.models  # noqa: F401
+    import app.ratings.models  # noqa: F401
     import app.schema_registry.models  # noqa: F401
     import app.settings.models  # noqa: F401
+    import app.support.models  # noqa: F401
     import app.usermgr.models  # noqa: F401
 
     # 스키마 생성·변경은 SQL DDL(packaging/config/argus-catalog-*.sql)이 전담한다.
@@ -163,6 +177,7 @@ async def lifespan(app: FastAPI):
     # 기본 데이터 시드(seed)
     from app.catalog.service import seed_datasource_metadata
     from app.core.database import async_session
+    from app.core.job_lock import job_lock
     from app.settings.service import (
         load_auth_settings,
         load_cors_settings,
@@ -174,12 +189,14 @@ async def lifespan(app: FastAPI):
     )
     from app.usermgr.service import seed_admin_user, seed_roles
 
-    async with async_session() as session:
+    # 프로세스 여럿(다중 워커·인스턴스)이 동시에 기동하면 시드가 같은 행을 함께 넣으려 하므로 하나씩 차례로 한다
+    async with job_lock("startup_seed", wait=True), async_session() as session:
         await seed_datasource_metadata(session)
         await seed_roles(session)
         await seed_configuration(session)
         await load_os_settings(session)
-        # 서버 재시작으로 끊긴 OCI HuggingFace 가져오기(importing) 정리 — 실패 실행은 무시하고 기동은 계속
+        # 끊긴 OCI HuggingFace 가져오기(importing) 정리 — 진행 표시(heartbeat)가 오래 멈춘 것만 실패로 바꾼다.
+        # 다른 프로세스가 진행 중인 가져오기는 heartbeat 가 살아 있어 건드리지 않는다(DEF-MDL-004). 실패해도 기동은 계속
         try:
             from app.oci_hub.service import fail_stale_imports
             await fail_stale_imports(session)
@@ -223,17 +240,41 @@ async def lifespan(app: FastAPI):
     else:
         logger.info("Temporal 비활성화됨 (temporal.enabled=false) — 변경관리 submit 사용 불가")
 
-    # 품질 진단 작업 스케줄러 — 주기가 된 작업의 Trino 진단을 대기열에 넣고 끝난 작업 실행을 마감 (TODO-089)
-    from app.quality.jobs import job_scheduler_loop
-    quality_job_task = asyncio.create_task(job_scheduler_loop())
+    # 백그라운드 작업은 역할(server.role)이 all·worker 인 프로세스만 돌린다. 프로세스가 여럿이어도 각 작업은 회차마다
+    # DB 잠금(app.core.job_lock 등)을 잡은 하나만 실행한다.
+    run_jobs = settings.role in ("all", "worker")
+    logger.info("프로세스 역할: %s (백그라운드 작업 %s)", settings.role, "실행" if run_jobs else "안 함")
+    tasks: list[asyncio.Task] = []
 
-    # 데이터 소스 수집 실행 점검 (응답 없음 판정·SYNC_STALE 알림·이력 정리)
-    from app.catalog.sync_runs_service import sync_monitor_loop
-    sync_monitor_task = asyncio.create_task(sync_monitor_loop())
+    # 데이터 표준(공통표준용어) → 품질 규칙 도메인 표 — 표준이 있으면 컬럼 이름의 도메인을 그것으로 정한다 (TODO-091)
+    # 프로세스 안 조회 표를 채우는 일이라 역할과 관계없이 모든 프로세스에서 돈다.
+    from app.quality.standard_domains import standard_domain_loop
+    tasks.append(asyncio.create_task(standard_domain_loop()))
 
-    # AI-Ready 알림 점검 — 1시간마다 최소 요건 미충족·신고 처리 기한 (규칙이 있을 때만 판정)
-    from app.catalog.ai_ready_alerts import alert_loop as ai_ready_alert_loop
-    ai_ready_alert_task = asyncio.create_task(ai_ready_alert_loop())
+    if run_jobs:
+        # 품질 진단 작업 스케줄러 — 주기가 된 작업의 Trino 진단을 대기열에 넣고 끝난 작업 실행을 마감 (TODO-089)
+        from app.quality.jobs import job_scheduler_loop
+        tasks.append(asyncio.create_task(job_scheduler_loop()))
+
+        # 데이터 소스 수집 실행 점검 (응답 없음 판정·SYNC_STALE 알림·이력 정리)
+        from app.catalog.sync_runs_service import sync_monitor_loop
+        tasks.append(asyncio.create_task(sync_monitor_loop()))
+
+        # AI-Ready 알림 점검 — 1시간마다 최소 요건 미충족·신고 처리 기한 (규칙이 있을 때만 판정)
+        from app.catalog.ai_ready_alerts import alert_loop as ai_ready_alert_loop
+        tasks.append(asyncio.create_task(ai_ready_alert_loop()))
+
+        # 데이터셋 이용 권한 만료 점검 — 1시간마다 만료 처리 · 만료 예정 알림 (TODO-083 1-b)
+        from app.access.expiry import expiry_loop as access_expiry_loop
+        tasks.append(asyncio.create_task(access_expiry_loop()))
+
+        # 에이전트 미터링 — 관측 캐시 컬럼 갱신 · 옛 호출 기록 일괄 집계 · 보존 기간 정리
+        from app.agents.metering import metering_loop
+        tasks.append(asyncio.create_task(metering_loop()))
+
+        # API Try-it 호출 기록 보관 기간 정리 — 1시간마다 묶음 삭제 (DEF-API-002)
+        from app.apis.service import invocation_purge_loop
+        tasks.append(asyncio.create_task(invocation_purge_loop()))
 
     # 페더레이션 export 토큰 미설정 경고 — 인증 없이 메타데이터가 노출된다(샘플은 기본 차단).
     if not settings.federation_export_token:
@@ -245,19 +286,21 @@ async def lifespan(app: FastAPI):
         )
 
     # 페더레이션 HARVEST 주기 스케줄러 (HARVEST/HYBRID peer 메타데이터 pull)
-    harvest_task = None
-    if settings.federation_harvest_enabled:
+    if not run_jobs:
+        pass
+    elif settings.federation_harvest_enabled:
         from app.federation.scheduler import federation_harvest_loop
-        harvest_task = asyncio.create_task(federation_harvest_loop())
+        tasks.append(asyncio.create_task(federation_harvest_loop()))
         logger.info("페더레이션 HARVEST 스케줄러 시작")
     else:
         logger.info("페더레이션 HARVEST 스케줄러 비활성화됨 (federation.harvest_enabled=false)")
 
     # MCP 배포 주기 수집·헬스 체크·감사 보존 정리 (ARGUS_MCP_SCHEDULER=off 로 끔)
     from app.mcp_servers import scheduler as mcp_scheduler
-    mcp_task = None
-    if mcp_scheduler.enabled():
-        mcp_task = asyncio.create_task(mcp_scheduler.mcp_scheduler_loop())
+    if not run_jobs:
+        pass
+    elif mcp_scheduler.enabled():
+        tasks.append(asyncio.create_task(mcp_scheduler.mcp_scheduler_loop()))
         logger.info("MCP 스케줄러 시작")
     else:
         logger.info("MCP 스케줄러 비활성화됨 (ARGUS_MCP_SCHEDULER=off)")
@@ -266,17 +309,14 @@ async def lifespan(app: FastAPI):
     yield
     # --- 종료 정리: 스케줄러 취소 → 임베딩/LLM 제공자 해제 → DB 연결 종료 ---
     logger.info("백그라운드 스케줄러 중지 중")
-    quality_job_task.cancel()
-    sync_monitor_task.cancel()
-    ai_ready_alert_task.cancel()
-    if harvest_task is not None:
-        harvest_task.cancel()
-    if mcp_task is not None:
-        mcp_task.cancel()
+    for task in tasks:
+        task.cancel()
     from app.ai.registry import shutdown_provider as shutdown_llm
     from app.embedding.registry import shutdown_provider as shutdown_embedding
     await shutdown_embedding()
     await shutdown_llm()
+    from app.core.s3 import close_s3_clients
+    await close_s3_clients()
     await close_database()
     logger.info("카탈로그 서버 종료 중")
 
@@ -441,6 +481,8 @@ app.include_router(catalogs_router, prefix="/api/v1")
 app.include_router(sync_runs_router, prefix="/api/v1")
 app.include_router(taxonomy_router, prefix="/api/v1")
 app.include_router(comments_router, prefix="/api/v1")
+app.include_router(ratings_router, prefix="/api/v1")  # 이용자 평가(TODO-096) — /catalog/datasets/{id}/ratings
+app.include_router(notifications_router, prefix="/api/v1")  # 내 알림 — 본인 것만, 메뉴 권한 없음
 app.include_router(filesystem_router, prefix="/api/v1")
 app.include_router(models_router, prefix="/api/v1", dependencies=_menu_guard("models"))
 app.include_router(model_store_router, prefix="/api/v1")
@@ -448,6 +490,9 @@ app.include_router(oci_hub_router, prefix="/api/v1", dependencies=_menu_guard("o
 # /api/2.1/unity-catalog (추가 prefix 없음) — MLflow 클라이언트용 모델 API 도 MLflow 모델 메뉴 권한으로 막는다(DEF-119)
 app.include_router(uc_compat_router, dependencies=_menu_guard("models"))
 app.include_router(search_router, prefix="/api/v1")
+app.include_router(hub_router, prefix="/api/v1")  # 사용자 포털 데이터 목록 · 조회수(TODO-UI-003)
+app.include_router(board_router, prefix="/api/v1")  # 정보공유 — 공지사항 · 활용 사례 · FAQ(TODO-UI-004)
+app.include_router(support_router, prefix="/api/v1")  # 데이터 요청 지원센터 — 제공 요청 · 오류 신고(TODO-UI-007)
 app.include_router(quality_router, prefix="/api/v1")
 app.include_router(settings_router, prefix="/api/v1")
 app.include_router(standard_router, prefix="/api/v1")
@@ -461,6 +506,7 @@ app.include_router(federation_router, prefix="/api/v1", dependencies=_menu_guard
 app.include_router(federation_export_router, prefix="/api/v1")
 app.include_router(impala_profile_router, prefix="/api/v1")
 app.include_router(change_mgmt_router, prefix="/api/v1")
+app.include_router(access_router, prefix="/api/v1")  # 데이터셋 이용 신청(TODO-083)
 
 
 
@@ -488,14 +534,26 @@ def run() -> None:
     )
     parser.add_argument("--config-yaml", metavar="PATH", help="Path to YAML config file")
     parser.add_argument("--config-properties", metavar="PATH", help="Path to properties file")
+    parser.add_argument("--role", choices=("all", "api", "worker"),
+                        help="all: API + background jobs (default), api: API only, worker: background jobs only")
+    parser.add_argument("--workers", type=int, metavar="N", help="Number of API worker processes")
     args = parser.parse_args()
 
+    if args.role:
+        os.environ["ARGUS_CATALOG_ROLE"] = args.role
     if args.config_yaml or args.config_properties:
         from app.core.config import init_settings
+        # 다중 워커의 자식 프로세스도 같은 설정 파일을 읽도록 환경변수로 넘긴다
+        if args.config_yaml:
+            os.environ["ARGUS_CATALOG_SERVER_CONFIG_YAML"] = str(Path(args.config_yaml).resolve())
+        if args.config_properties:
+            os.environ["ARGUS_CATALOG_SERVER_CONFIG_PROPERTIES"] = str(Path(args.config_properties).resolve())
         init_settings(
             yaml_path=args.config_yaml,
             properties_path=args.config_properties,
         )
+    elif args.role:
+        settings.__init__()
     else:
         yaml_exists = settings.config_yaml_path.is_file()
         props_exists = settings.config_properties_path.is_file()
@@ -509,12 +567,47 @@ def run() -> None:
             )
             sys.exit(1)
 
+    if settings.role not in ("all", "api", "worker"):
+        print(f"Error: server.role 은 all · api · worker 중 하나여야 합니다: {settings.role!r}")
+        sys.exit(1)
+    if settings.role == "worker":
+        # HTTP 없이 기동 시퀀스와 백그라운드 작업만 — SIGTERM·SIGINT 로 끝낸다
+        asyncio.run(_run_worker())
+        return
+
+    workers = args.workers or settings.workers
+    if workers > 1:
+        # 다중 워커는 자식 프로세스가 앱을 새로 import 해야 하므로 import 문자열로 넘긴다
+        uvicorn.run(
+            "app.main:app",
+            host=settings.host,
+            port=settings.port,
+            workers=workers,
+            log_level=settings.log_level.lower(),
+        )
+        return
     uvicorn.run(
         app,
         host=settings.host,
         port=settings.port,
         log_level=settings.log_level.lower(),
     )
+
+
+async def _run_worker() -> None:
+    """worker 역할: lifespan(기동 시퀀스 + 백그라운드 작업)만 돌리고 종료 신호를 기다린다."""
+    import signal
+
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            loop.add_signal_handler(sig, stop.set)
+        except NotImplementedError:  # pragma: no cover — Windows
+            pass
+    async with lifespan(app):
+        logger.info("worker 역할로 실행 중 — HTTP 는 열지 않습니다")
+        await stop.wait()
 
 
 if __name__ == "__main__":

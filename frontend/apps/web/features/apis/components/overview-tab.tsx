@@ -24,7 +24,7 @@ import { decodeList, encodeList } from "@/lib/text-list"
 
 
 // 개요 표 key 별 설명 — 점선 밑줄 + hover 툴팁으로 노출.
-const KEY_DESC: Record<string, string> = {
+export const API_FIELD_HELP: Record<string, string> = {
   "이름": "API 의 고유 식별 이름(시스템 내 유일, URN 의 기반)",
   "표시명": "사람이 읽기 좋은 API 표시 이름",
   "버전": "API 버전(예: 1.2.0). 스펙 등록 API 는 스펙에서 자동 추출, 수동 등록 API 는 직접 입력",
@@ -47,7 +47,7 @@ const KEY_DESC: Record<string, string> = {
 
 // key 라벨 — 설명이 있으면 점선 밑줄 + hover 툴팁.
 function KeyLabel({ label }: { label: string }) {
-  const desc = KEY_DESC[label]
+  const desc = API_FIELD_HELP[label]
   if (!desc) return <>{label}</>
   return (
     <InfoTip tip={desc} side="right">{label}</InfoTip>

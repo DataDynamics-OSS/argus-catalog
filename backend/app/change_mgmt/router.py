@@ -95,6 +95,16 @@ async def _require_temporal() -> None:
 # CR CRUD
 # ---------------------------------------------------------------------------
 
+async def _require_approve_permission(session: AsyncSession, approvers: list[str]) -> None:
+    """결재선에 결재 권한이 없는 사람이 있으면 422 — 그 사람 차례에서 결재 API 가 403 이라 요청이 멈춘다(TODO-153)."""
+    denied = await service.approvers_without_permission(session, approvers)
+    if denied:
+        raise HTTPException(
+            status_code=422,
+            detail=f"결재 권한(기능 권한 변경 요청 결재)이 없는 결재자입니다: {', '.join(denied)}. 권한 관리에서 허용하거나 다른 결재자를 지정하세요.",
+        )
+
+
 @router.post("", response_model=schemas.ChangeRequestResponse, status_code=201)
 async def create_change_request(
     data: schemas.ChangeRequestCreate,
@@ -107,6 +117,7 @@ async def create_change_request(
     if missing:
         logger.warning("CR 생성 거부(알 수 없는 결재자): by=%s missing=%s", user.username, missing)
         raise HTTPException(status_code=422, detail=f"등록되지 않았거나 비활성인 결재자입니다: {', '.join(missing)}")
+    await _require_approve_permission(session, [s.approver for s in data.approval_chain])
     await _require_independent_approver(session, user, data.dataset_id, [s.approver for s in data.approval_chain])
     # 요청자는 인증 사용자에서 도출한다 (클라이언트가 위조할 수 없도록)
     cr = await service.create_cr(session, data, user.username)
@@ -223,6 +234,7 @@ async def update_change_request(
     missing = await service.unknown_approvers(session, [s.approver for s in data.approval_chain])
     if missing:
         raise HTTPException(status_code=422, detail=f"등록되지 않았거나 비활성인 결재자입니다: {', '.join(missing)}")
+    await _require_approve_permission(session, [s.approver for s in data.approval_chain])
     await _require_independent_approver(session, user, data.dataset_id, [s.approver for s in data.approval_chain])
     await service.replace_draft_cr(session, cr, data)
     await session.commit()
@@ -391,6 +403,8 @@ async def submit_decision(
         missing = await service.unknown_approvers(session, [req.delegated_to])
         if missing:
             raise HTTPException(status_code=422, detail=f"등록되지 않았거나 비활성인 대결자입니다: {', '.join(missing)}")
+        if await service.approvers_without_permission(session, [req.delegated_to]):
+            raise HTTPException(status_code=422, detail=f"결재 권한(기능 권한 변경 요청 결재)이 없는 대결자입니다: {req.delegated_to}")
         extra["delegated_to"] = req.delegated_to
     try:
         await service.submit_decision_signal(

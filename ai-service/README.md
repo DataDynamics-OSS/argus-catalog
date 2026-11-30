@@ -105,7 +105,7 @@ python3 -m venv .venv
 
 # 단일 데이터셋 설명 생성
 .venv/bin/argus-catalog-ai enrich describe \
-    --urn sakila-mysql.sakila.film.dataset \
+    --urn urn:argus:dataset:sakila-mysql:sakila.film \
     --api-url http://localhost:4600 --username admin --password '...' \
     --llm-url http://localhost:11434/v1 --model qwen2.5:7b
 
@@ -137,7 +137,7 @@ cd ai-service
 cp .env.example .env         # ARGUS_CATALOG_API_KEY 등 수정
 
 docker compose up -d ollama          # qwen2.5:7b 자동 pull (최초 1회 수 분)
-docker compose run --rm enrich enrich describe --urn sakila-mysql.sakila.film.dataset
+docker compose run --rm enrich enrich describe --urn urn:argus:dataset:sakila-mysql:sakila.film
 docker compose run --rm enrich enrich all --datasource-id sakila-mysql
 docker compose up -d worker          # 폴링 데몬 상시 실행
 ```
@@ -211,10 +211,13 @@ LLM 백엔드는 ollama 에 묶여 있지 않습니다. OpenAI 호환 엔드포�
 | `get_erd` | `/catalog/datasets/{id}/erd` | FK 조인 경로 — 멀티 테이블 SQL 의 조인 근거 |
 | `get_quality` | `/quality/datasets/{id}/score`·`results` | 점수·실패 규칙·위반 샘플 — "품질이 왜 WARN?" |
 | `get_quality_rule_recommendations` | `/quality/datasets/{id}/rules/recommendations` | 프로파일 기반 규칙 후보 — "어떤 품질 규칙 걸까?" |
-| `get_lineage` | `/catalog/datasets/{id}/lineage` | 원천/영향 범위 + 업스트림 품질 경고 — "이 데이터 어디서 와?" |
-| `get_glossary_term` | `/catalog/glossary` | 비즈니스 용어 정의 — "이 용어 무슨 뜻이야?" |
+| `get_lineage` | `/catalog/datasets/{id}/lineage` (단계마다 반복) | 원천/영향 범위 + 품질 경고, `depth` 1~3 · `direction` — "이 데이터 어디서 와?" |
+| `get_glossary_term` | `/catalog/search/unified` (실패 시 `/catalog/glossary`) | 비즈니스 용어 정의 — "이 용어 무슨 뜻이야?" |
+| `get_dataset_owners` | `/catalog/datasets/{id}` | 소유자·스튜어드·연락처 — "이 테이블 담당자 누구야?" |
+| `get_change_requests` | `/changes` | 열린 변경 요청 — "진행 중인 변경 있어?" |
+| `get_recent_alerts` | `/alerts` | 최근 알림 — "요즘 무슨 알림 떴어?" |
 | `get_standard_compliance` | `/standards/mappings/dataset`·`/compliance` | 표준 용어 준수율·비준수 컬럼 — "명명 규칙 잘 지켜?" |
-| `validate_sql` | (로컬 검증 — API 호출 없음) | 생성한 SQL 의 SELECT-only 자가 검증 (문자열 값·인용 식별자 속 키워드는 무시) |
+| `validate_sql` | `POST /ai/sql/references` | 생성한 SQL 의 SELECT-only 자가 검증 (문자열 값·인용 식별자 속 키워드는 무시) + 쓴 테이블·컬럼 카탈로그 대조 |
 
 동작은 이렇게 흘러갑니다. LLM 이 질문을 보고 어떤 도구가 필요할지 스스로 골라
 호출하고(최대 6라운드), 그렇게 모은 결과를 근거로 답을 만듭니다. 이 과정 하나하나가
@@ -280,6 +283,11 @@ docker compose up -d assistant
   대화 이력의 주인으로 씁니다. 카탈로그가 거부한 토큰은 401, 카탈로그 API 에 닿지 못하면 502 입니다.
   그래서 8930 포트에 직접 닿더라도 토큰을 꾸며 다른 사람의 대화 이력을 볼 수 없습니다.
   그래도 이 서버는 백엔드만 부르는 내부 서비스이니 외부에는 열지 않는 것을 권장합니다.
+  확인 결과는 `ARGUS_AI_AUTH_CACHE_SECONDS`(기본 60초, `0` 이면 끔) 동안 토큰 해시로 기억해 채팅마다 카탈로그를 다시 부르지 않습니다.
+  그 대신 로그아웃 · 폐기한 토큰이 그 시간 동안은 통할 수 있습니다. 바로 끊겨야 하는 환경이면 `0` 으로 둡니다.
+  `docker compose` 로 띄울 때는 `ARGUS_AI_ASSISTANT_BIND`(기본 `0.0.0.0`)로 8930 의 바인드 주소를 정합니다 —
+  백엔드가 같은 호스트에서만 부르면 `127.0.0.1` 로 두고, 다른 호스트 · `host.docker.internal` 로 부르는 배치면 기본값을 두고
+  방화벽으로 백엔드 호스트만 허용합니다.
 - SQL 은 작성·검증만 (실행 기능 없음), SELECT 단일 문장 가드
 
 ## 셀프-텔레메트리 (assistant)

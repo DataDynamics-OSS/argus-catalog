@@ -14,11 +14,11 @@ import io
 import json
 from dataclasses import dataclass
 from datetime import datetime, tzinfo
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.catalog.models import Dataset
 from app.quality import indicators as quality_indicators
 from app.quality import jobs, runs
 from app.quality.models import (
@@ -37,7 +37,10 @@ from app.quality.schemas import (
     QualityReportGroup,
     QualityReportPrevious,
     QualityReportRule,
+    QualityReportRulePage,
 )
+from app.settings.display_tz import DEFAULT_DISPLAY_TIMEZONE as DISPLAY_TZ_DEFAULT
+from app.settings.display_tz import resolve_display_zone
 
 # 추이에 넣지 않는 상태 — 건너뛴 차례와 아직 도는 실행
 _NO_TREND = ("SKIPPED", "RUNNING")
@@ -120,11 +123,12 @@ async def _snapshots(session: AsyncSession, job_run_ids: list[int]) -> dict[tupl
     return out
 
 
-async def job_run_report(session: AsyncSession, job_run_id: int) -> QualityJobRunReport:
-    """작업 실행 한 번의 요약. 없으면 ``JobNotFoundError``."""
-    summary = await jobs.get_job_run(session, job_run_id)
-    # 함께 넣은 프로파일 실행은 리포트에 넣지 않는다 — 규칙 결과가 없다
-    children = await runs.list_runs(session, job_run_id=job_run_id, limit=10_000, kind=runs.CHECK_KIND)
+async def _report_rules(
+    session: AsyncSession, job_run_id: int, names: dict[int, str | None] | None = None,
+) -> list[QualityReportRule]:
+    """작업 실행이 평가한 규칙별 결과 — 진단 당시의 규칙 모습으로. 데이터셋 · 규칙 순.
+
+    ``names`` 는 데이터셋 이름(없으면 여기서 읽는다)."""
     rows = (await session.execute(
         select(QualityResult, QualityRule, QualityDefinition.name)
         .join(QualityRule, QualityRule.id == QualityResult.rule_id)
@@ -133,10 +137,10 @@ async def job_run_report(session: AsyncSession, job_run_id: int) -> QualityJobRu
         .where(QualityRun.job_run_id == job_run_id)
         .order_by(QualityResult.dataset_id, QualityRule.created_at, QualityRule.id)
     )).all()
-
-    by_indicator: dict[str, _Sum] = {}
-    by_dataset: dict[int, _Sum] = {}
-    names = {r.dataset_id: r.dataset_name for r in children}
+    if names is None:
+        ids = {result.dataset_id for result, _, _ in rows}
+        names = dict((await session.execute(
+            select(Dataset.id, Dataset.name).where(Dataset.id.in_(ids)))).all()) if ids else {}
     snapshots = await _snapshots(session, [job_run_id])
     rules: list[QualityReportRule] = []
     for result, current, current_definition in rows:
@@ -151,9 +155,6 @@ async def job_run_report(session: AsyncSession, job_run_id: int) -> QualityJobRu
         )
         definition_name = snap["definition_name"] if "definition_name" in snap else current_definition
         indicator = quality_indicators.indicator_of(rule.check_type, rule.domain, rule.column_name)
-        key = indicator.key if indicator else "OTHER"
-        by_indicator.setdefault(key, _Sum()).add(result.passed, result.checked_count, result.error_count)
-        by_dataset.setdefault(result.dataset_id, _Sum()).add(result.passed, result.checked_count, result.error_count)
         rules.append(QualityReportRule(
             dataset_id=result.dataset_id, dataset_name=names.get(result.dataset_id), run_id=result.run_id,
             rule_id=rule.id, rule_name=rule.rule_name, check_type=rule.check_type, column_name=rule.column_name,
@@ -163,6 +164,53 @@ async def job_run_report(session: AsyncSession, job_run_id: int) -> QualityJobRu
             error_rate=_rate(result.checked_count, result.error_count) if result.checked_count is not None else None,
             detail=result.detail,
         ))
+    return rules
+
+
+def failed_first(rules: list[QualityReportRule]) -> list[QualityReportRule]:
+    """실패한 규칙 먼저 — 같은 결과끼리는 받은 순서 그대로(화면 ``format.failedFirst`` 와 같다)."""
+    return [r for r in rules if not r.passed] + [r for r in rules if r.passed]
+
+
+def page_rules(report: QualityJobRunReport, offset: int = 0, limit: int | None = None) -> QualityJobRunReport:
+    """화면용 — 규칙별 결과를 실패 먼저 정렬해 ``offset`` 부터 ``limit`` 개만 남긴다(큰 배치의 응답 크기, TODO-089).
+
+    ``rules_total`` · ``failed_rules`` 는 전체 그대로라 화면이 나머지를 이어서 받을 수 있다."""
+    if limit is None and offset <= 0:
+        return report
+    ordered = failed_first(report.rules)
+    end = None if limit is None else offset + limit
+    report.rules = ordered[offset:end]
+    report.rules_offset = offset
+    return report
+
+
+async def rule_page(
+    session: AsyncSession, job_run_id: int, offset: int = 0, limit: int = 200, failed_only: bool = False,
+) -> QualityReportRulePage:
+    """리포트의 규칙별 결과 한 쪽 — 실패 먼저. 작업 실행이 없으면 ``JobNotFoundError``."""
+    if await session.get(QualityJobRun, job_run_id) is None:
+        raise jobs.JobNotFoundError("작업 실행을 찾을 수 없습니다.")
+    rules = failed_first(await _report_rules(session, job_run_id))
+    if failed_only:
+        rules = [r for r in rules if not r.passed]
+    return QualityReportRulePage(
+        job_run_id=job_run_id, offset=offset, total=len(rules), items=rules[offset:offset + limit])
+
+
+async def job_run_report(session: AsyncSession, job_run_id: int) -> QualityJobRunReport:
+    """작업 실행 한 번의 요약(규칙별 결과는 전부). 없으면 ``JobNotFoundError``."""
+    summary = await jobs.get_job_run(session, job_run_id)
+    # 함께 넣은 프로파일 실행은 리포트에 넣지 않는다 — 규칙 결과가 없다
+    children = await runs.list_runs(session, job_run_id=job_run_id, limit=10_000, kind=runs.CHECK_KIND)
+    names = {r.dataset_id: r.dataset_name for r in children}
+    rules = await _report_rules(session, job_run_id, names)
+    by_indicator: dict[str, _Sum] = {}
+    by_dataset: dict[int, _Sum] = {}
+    for r in rules:
+        passed = "true" if r.passed else "false"
+        by_indicator.setdefault(r.indicator or "OTHER", _Sum()).add(passed, r.checked_count, r.error_count)
+        by_dataset.setdefault(r.dataset_id, _Sum()).add(passed, r.checked_count, r.error_count)
 
     # 지표는 정해진 순서로, 영역은 그 지표들의 합. AI-Ready 지표(가이드라인 §2.3)도 같은 지표 합계를 다시 묶는다
     indicator_groups: list[QualityReportGroup] = []
@@ -289,18 +337,20 @@ _STATUS = {"RUNNING": "실행 중", "QUEUED": "대기 중", "SUCCEEDED": "완료
 
 
 # 화면과 같은 이름(DEF-155) — 심각도는 frontend lib/severity.ts 의 SEVERITY_LABEL,
-# 규칙 유형은 features/quality/check-types.ts 의 CHECK_TYPE_LABEL 과 같게 둔다
+# 규칙 유형은 features/quality/check-types.ts 의 CHECK_TYPE_LABEL 과 같게 둔다 — tests/test_quality_labels_match_ui.py 가 비교(TODO-158)
 SEVERITY_LABEL = {"BREAKING": "치명", "WARNING": "경고", "INFO": "정보"}
 CHECK_TYPE_LABEL = {
     "NOT_NULL": "NULL 없음", "UNIQUE": "고유값", "BROKEN_TEXT": "글자 깨짐", "WHITESPACE": "공백·특수문자",
     "DATE_FORMAT": "날짜 형식", "REGEX": "정규식 패턴", "FUNCTION": "Trino 함수 (UDF)", "ACCEPTED_VALUES": "허용 값 목록",
     "MIN_VALUE": "하한 (이상)", "MAX_VALUE": "상한 (이하)", "COLUMN_COMPARE": "컬럼 간 비교", "LOGICAL": "논리관계",
     "FORMULA": "계산식", "REFERENTIAL": "참조관계", "DUMMY_VALUE": "더미 값", "CONTINUITY": "데이터 연속성",
-    "DIVERSITY": "값 분포 다양성", "COMPOSITE_UNIQUE": "여러 컬럼 키 고유값",
+    "DIVERSITY": "값 분포 다양성", "COMPOSITE_UNIQUE": "여러 컬럼 키 고유값", "DATE_RANGE": "날짜 범위", "NUMERIC": "숫자 값",
+    "CROSS_DUPLICATE": "테이블 간 중복",
     "ROW_COUNT": "행 수 하한", "FRESHNESS": "최신성", "CUSTOM_SQL": "커스텀 SQL", "CUSTOM_PYTHON": "커스텀 Python",
 }
-# 시간대를 받지 못했거나 알 수 없는 이름일 때 — 서버 OS 시간대(컨테이너는 보통 UTC)가 아니라 화면 기본(KST)
-DEFAULT_DISPLAY_TIMEZONE = "Asia/Seoul"
+# 시간대를 받지 못했거나 알 수 없는 이름일 때 — 서버 OS 시간대(컨테이너는 보통 UTC)가 아니라 표시 시간대 기본(KST).
+# 라우터는 요청에 시간대가 없으면 서버 표시 시간대 설정(app/settings/display_tz.py, TODO-157)을 넘긴다
+DEFAULT_DISPLAY_TIMEZONE = DISPLAY_TZ_DEFAULT
 
 
 def severity_label(severity: str | None) -> str:
@@ -312,11 +362,9 @@ def check_type_label(check_type: str | None) -> str:
 
 
 def display_zone(tz: str | None = None) -> tzinfo:
-    """리포트 시각을 적을 시간대 — 브라우저가 보낸 IANA 이름(``tz``), 없거나 모르면 ``DEFAULT_DISPLAY_TIMEZONE``(DEF-155)."""
-    try:
-        return ZoneInfo(tz) if tz else ZoneInfo(DEFAULT_DISPLAY_TIMEZONE)
-    except (ZoneInfoNotFoundError, ValueError):
-        return ZoneInfo(DEFAULT_DISPLAY_TIMEZONE)
+    """리포트 시각을 적을 시간대 — 요청에 적은 시간대 또는 서버 표시 시간대 설정(``tz``, IANA 이름 · +09:00),
+    없거나 모르면 ``DEFAULT_DISPLAY_TIMEZONE``(DEF-155 · TODO-157)."""
+    return resolve_display_zone(tz)
 
 
 def _local(dt: datetime | None, zone: tzinfo | None = None) -> str:
@@ -337,7 +385,7 @@ def _pct(rate: float | None) -> float | str:
 def report_xlsx(report: QualityJobRunReport, tz: str | None = None) -> bytes:
     """리포트를 엑셀 파일로 — 시트: 요약 / 진단 기준별 / AI-Ready 지표별 / 데이터셋별 / 규칙별.
 
-    ``tz`` 는 시각을 적을 IANA 시간대(화면의 브라우저 시간대). 용어 · 라벨은 화면과 같게 쓴다(DEF-155).
+    ``tz`` 는 시각을 적을 시간대(요청에 적은 것 또는 서버 표시 시간대 설정). 용어 · 라벨은 화면과 같게 쓴다(DEF-155).
     """
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill

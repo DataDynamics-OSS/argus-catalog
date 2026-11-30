@@ -21,7 +21,7 @@ describe("AI_READY_TARGETS (TODO-151)", () => {
     const t = AI_READY_TARGETS.C23!
     expect(t.kind).toBe("tab")
     if (t.kind === "tab") {
-      expect(datasetHref(3, t.tab, { field: t.field })).toBe(`/dashboard/datasets/3?tab=metadata&field=${encodeURIComponent("라이선스")}`)
+      expect(datasetHref(3, t.tab, { field: t.field })).toBe(`/console/datasets/3?tab=metadata&field=${encodeURIComponent("라이선스")}`)
     }
     expect(AI_READY_TARGETS.C27).toEqual({ kind: "card", card: "distributions", label: "배포본" })
   })

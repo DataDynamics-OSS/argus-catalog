@@ -1,0 +1,76 @@
+# ldap-user-sync 설정 예시.
+# 시크릿(비밀번호)은 ${ENV} 로 환경변수에서 주입하는 것을 권장한다.
+# 복사 후 환경에 맞게 수정: cp config.example.yml config.yml
+
+ldap:
+  # openldap | active_directory — 속성 기본 매핑 프리셋을 결정한다.
+  directory_type: openldap
+  server_url: ldap://localhost:389
+  use_ssl: false
+  start_tls: false                            # true 면 bind 전에 StartTLS 로 채널을 암호화
+  ca_certs_file: ""                           # 사내 CA 로 발급된 서버 인증서면 CA 번들(PEM) 경로
+  bind_dn: cn=admin,dc=example,dc=com
+  bind_password: ${LDAP_BIND_PASSWORD}        # 환경변수에서 주입
+  base_dn: ou=people,dc=example,dc=com
+  # OpenLDAP 예시. AD: "(&(objectClass=user)(objectCategory=person))"
+  user_filter: "(objectClass=inetOrgPerson)"
+  page_size: 500
+  # 생략 시 directory_type 프리셋 사용. 필요한 필드만 오버라이드 가능.
+  # OpenLDAP 프리셋: uid/mail/givenName/sn/departmentNumber/o/telephoneNumber/schacDateOfBirth
+  # AD 프리셋:       sAMAccountName/mail/givenName/sn/department/company/telephoneNumber/(birth_date 미지정)
+  attributes:
+    username: uid
+    email: mail
+    first_name: givenName
+    last_name: sn
+    department: departmentNumber
+    organization: o
+    phone: telephoneNumber
+    # 생년월일 — 신규 사용자의 '초기 비밀번호(YYYYMMDD)'로 쓰인다. catalog 는 이 계정에
+    # must_change_password 를 세워 최초 로그인 시 비밀번호 변경을 강제한다.
+    #   · OpenLDAP: SCHAC 보조 스키마의 schacDateOfBirth (사실상 표준, YYYYMMDD)
+    #   · AD: 네이티브 속성 없음 → extensionAttribute1 등 환경값으로 지정
+    #   · 값이 없거나 YYYYMMDD 로 해석 불가한 사용자는 추가에서 '건너뜀'(skip)
+    #   · 서버 스키마에 없는 속성(SCHAC 미설치 등)은 WARNING 후 요청에서 제외 — 동기화는 계속
+    # 참고: catalog 최대 길이(이름·부서·조직 100자, 전화 30자)를 넘는 값은 잘라서 반영(WARNING)
+    birth_date: schacDateOfBirth
+
+  # 부서명 해소 — 조직마다 부서를 저장하는 위치가 다르므로 '소스 우선순위 체인'으로 시도한다.
+  #   위에서부터 시도해 처음으로 값이 나오는 소스를 부서로 사용한다.
+  #   (department 섹션을 생략하면 위 attributes.department 단일 속성만 사용 — 하위호환)
+  department:
+    sources:
+      # 1) 사용자 속성에 부서가 있으면 그대로 사용 (AD: department / OpenLDAP: departmentNumber|ou)
+      - attribute: departmentNumber
+      # 2) 없으면 사용자 DN 의 ou 컴포넌트에서 (예: uid=alice,ou=Eng,ou=people,... → "Eng")
+      #    index 0 = 가장 안쪽(사용자에 가까운) ou
+      - dn_ou: 0
+      # 3) 그래도 없으면 그룹 멤버십에서 (그룹명 = 부서명)
+      - group:
+          base_dn: "ou=groups,dc=example,dc=com"
+          filter: "(objectClass=groupOfNames)"   # posixGroup 이면 (objectClass=posixGroup)
+          member_attr: member                     # posixGroup 이면 memberUid
+          name_attr: cn                           # 그룹명 → 부서명
+          match: dn                               # member=사용자 DN → dn / memberUid=username → uid
+
+catalog:
+  base_url: http://localhost:4600/api/v1       # /auth, /usermgr 의 공통 prefix
+  # API 키(권장) — 카탈로그 설정 > API 키에서 역할 관리자·범위 catalog:write 로 발급
+  api_key: ${ARGUS_CATALOG_API_KEY:-}
+  # (이전 방식) 관리자(argus-admin) 계정 — api_key 가 비어 있을 때만 쓴다
+  username: ${CATALOG_ADMIN_USERNAME:-admin}
+  password: ${CATALOG_ADMIN_PASSWORD:-admin}
+  timeout: 30
+
+sync:
+  default_role: argus-user                     # 신규 사용자 기본 역할
+  protected_usernames:                         # 절대 추가/비활성화 대상에서 제외
+    - admin
+  state_file: ./ldap-user-sync-state.json      # LDAP-관리 username 집합(비활성화 안전장치)
+  reactivate_returning: true                   # LDAP 재등장 시 비활성 계정 재활성화
+  update_existing: true                        # 부서/조직 변경분 반영
+  dry_run: false                               # true 면 계획만 출력
+  # 대량 비활성화 가드 — 1회 허용치 = max(deactivate_always_allow, 관리 사용자 수 × max_deactivate_ratio).
+  # 초과(또는 LDAP 0명 조회)면 비활성화만 전부 보류하고 종료코드 1. 의도된 경우 CLI --allow-mass-deactivation.
+  max_deactivate_ratio: 0.1
+  deactivate_always_allow: 5

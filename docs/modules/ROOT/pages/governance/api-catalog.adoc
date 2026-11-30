@@ -63,8 +63,8 @@ toc::[]
 |===
 | 메뉴 | 주소 | 용도
 
-| API | `/dashboard/apis` | 목록·검색, 등록, 상세(개요·엔드포인트·인증·리니지·관측·린팅·원본·이력)
-| 즐겨찾기 | `/dashboard/apis/favorites` | 별표(★)한 엔드포인트만 모아 보고 바로 호출
+| API | `/console/apis` | 목록·검색, 등록, 상세(개요·엔드포인트·인증·리니지·관측·린팅·원본·이력)
+| 즐겨찾기 | `/console/apis/favorites` | 별표(★)한 엔드포인트만 모아 보고 바로 호출
 |===
 
 === 누가 무엇을 할 수 있나요
@@ -134,10 +134,10 @@ image::governance-api-catalog/list-row-menu.png[행 메뉴, 800]
 
 [source]
 ----
-/dashboard/apis?q=order&status=published&protocol=REST&cert=certified&sort=name&size=50&view=card
-/dashboard/apis?owner=unowned        # 소유자 미지정
-/dashboard/apis?alert=1              # 미확인 Breaking 변경
-/dashboard/apis?api=it-pet-api&tab=endpoints   # 특정 API 의 특정 탭
+/console/apis?q=order&status=published&protocol=REST&cert=certified&sort=name&size=50&view=card
+/console/apis?owner=unowned        # 소유자 미지정
+/console/apis?alert=1              # 미확인 Breaking 변경
+/console/apis?api=it-pet-api&tab=endpoints   # 특정 API 의 특정 탭
 ----
 
 이름순 정렬은 영문(대소문자 구분 없음) 다음에 한글 순서로 나옵니다.

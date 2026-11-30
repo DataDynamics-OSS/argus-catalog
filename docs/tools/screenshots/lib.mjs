@@ -35,10 +35,23 @@ export async function launch() {
 
 /** 새 브라우저 컨텍스트(사용자 한 명의 세션). 화면 크기는 1440×900, 한국어 · 서울 시간대. */
 export async function newContext(browser, { viewport = VIEWPORT } = {}) {
-  return browser.newContext({ viewport, deviceScaleFactor: 1, locale: 'ko-KR', timezoneId: 'Asia/Seoul' });
+  const context = await browser.newContext({ viewport, deviceScaleFactor: 1, locale: 'ko-KR', timezoneId: 'Asia/Seoul' });
+  // 처음 로그인하면 뜨는 환영 투어(features/tour)가 화면을 가리지 않게 — 누구로 로그인하든 이미 본 것으로
+  await context.addInitScript(() => {
+    const get = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (key) {
+      const v = get.call(this, key);
+      if (typeof key === 'string' && key.startsWith('argus-tour-seen-v1:')) {
+        const seen = v ? JSON.parse(v) : [];
+        return JSON.stringify(seen.includes('welcome') ? seen : [...seen, 'welcome']);
+      }
+      return v;
+    };
+  });
+  return context;
 }
 
-/** 로그인 화면에서 계정으로 로그인하고 대시보드가 뜰 때까지 기다린다. */
+/** 로그인 화면에서 계정으로 로그인하고 첫 화면(관리자 /console, 그 밖 /portal — TODO-UI-025)이 뜰 때까지 기다린다. */
 const DEFAULT_USER = process.env.ARGUS_USER || 'admin';
 const DEFAULT_PASSWORD = process.env.ARGUS_PASSWORD || 'admin';
 
@@ -47,7 +60,7 @@ export async function login(page, username = DEFAULT_USER, password = DEFAULT_PA
   await page.fill('#username', username);
   await page.fill('#password', password);
   await page.click('button[type=submit]');
-  await page.waitForURL(/\/dashboard/, { timeout: 30000 });
+  await page.waitForURL(/\/(console|portal)/, { timeout: 30000 });
   await settle(page);
 }
 

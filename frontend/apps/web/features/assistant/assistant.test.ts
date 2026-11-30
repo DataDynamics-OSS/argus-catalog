@@ -71,3 +71,16 @@ describe("dropsServerAnswer", () => {
     expect(dropsServerAnswer(undefined)).toBe(false)
   })
 })
+
+describe("datasetRefs — 새 도구(TODO-038 · TODO-039)", () => {
+  it("소유자 · SQL 검증 · 변경 요청 · 알림 결과의 데이터셋도 답변 링크 후보로", () => {
+    const refs = (name: string, result: unknown) => datasetRefs({ id: name, name, args: {}, result })
+    expect(refs("get_dataset_owners", { id: 11, name: "sales.orders", owners: [] })).toEqual([{ id: 11, name: "sales.orders" }])
+    expect(refs("validate_sql", { valid: true, tables: [{ name: "sales.orders", dataset_id: 11 }, { name: "x", dataset_id: null }] }))
+      .toEqual([{ id: 11, name: "sales.orders" }])
+    expect(refs("get_change_requests", { change_requests: [{ dataset_id: 12, dataset_name: "sales.customers" }] }))
+      .toEqual([{ id: 12, name: "sales.customers" }])
+    expect(refs("get_recent_alerts", { alerts: [{ dataset_id: 13, dataset_name: "mart.daily" }] }))
+      .toEqual([{ id: 13, name: "mart.daily" }])
+  })
+})

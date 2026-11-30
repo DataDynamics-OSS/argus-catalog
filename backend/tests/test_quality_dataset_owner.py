@@ -88,7 +88,7 @@ def test_assigning_across_datasets_needs_every_dataset(tmp_path) -> None:
 
     async def other(s):
         src = (await s.execute(select(cm.Datasource.id).where(cm.Datasource.datasource_id == "pg-1"))).scalar_one()
-        d = cm.Dataset(urn="pg-1.public.items.dataset", name="items", datasource_id=src,
+        d = cm.Dataset(urn="urn:argus:dataset:pg-1:public.items", name="items", datasource_id=src,
                        qualified_name="pg-1.public.items", created_by="carol")
         s.add(d)
         await s.flush()

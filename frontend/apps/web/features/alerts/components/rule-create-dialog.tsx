@@ -301,7 +301,7 @@ export function RuleCreateDialog({ open, onOpenChange, onCreated, presetScope, e
       triggerConfig.change_types = changeTypes
     } else if (triggerType === "QUALITY_FAILED") {
       triggerConfig.min_severity = qualityMinSeverity
-    } else if (triggerType === "SYNC_FAILED") {
+    } else if (triggerType === "SYNC_FAILED" || triggerType === "QUALITY_JOB_FAILED") {
       triggerConfig.include_partial = syncIncludePartial
     } else if (triggerType === "SYNC_STALE") {
       if (!staleAuto) triggerConfig.stale_hours = staleHours
@@ -475,6 +475,7 @@ export function RuleCreateDialog({ open, onOpenChange, onCreated, presetScope, e
                 <SelectItem value="COLUMN_WATCH">컬럼 감시 (특정 컬럼)</SelectItem>
                 <SelectItem value="MAPPING_BROKEN">매핑 깨짐 (매핑 컬럼 변경)</SelectItem>
                 <SelectItem value="QUALITY_FAILED">품질 진단 실패</SelectItem>
+                <SelectItem value="QUALITY_JOB_FAILED">품질 진단 작업 실패 · 오류율 초과</SelectItem>
                 <SelectItem value="MCP_POLICY_DRIFT">MCP 배포 정책 위반·드리프트</SelectItem>
                 <SelectItem value="MCP_SECURITY_WARNING">MCP 배포 보안 경고</SelectItem>
                 <SelectItem value="SYNC_FAILED">수집 실패 (데이터 소스 수집)</SelectItem>
@@ -547,6 +548,20 @@ export function RuleCreateDialog({ open, onOpenChange, onCreated, presetScope, e
                 <label className="flex items-center gap-2 text-sm">
                   <Checkbox checked={syncIncludePartial} onCheckedChange={(v) => setSyncIncludePartial(v === true)} />
                   일부 테이블만 실패한 수집도 알림
+                </label>
+              </div>
+            )}
+
+            {triggerType === "QUALITY_JOB_FAILED" && (
+              <div className="space-y-2 rounded-md border p-3">
+                <p className="text-xs">
+                  관리 › 데이터 품질의 품질 진단 작업이 한 번 돈 결과가 실패로 끝나거나, 오류율이 그 작업에 정한 &quot;오류율 알림
+                  임계&quot; 를 넘으면 발행됩니다(작업 실행마다 한 번). 범위는 작업의 대상 데이터셋으로 맞춰 봅니다 — 데이터셋이 여럿인
+                  예전 방식 작업은 &quot;전체&quot; 범위 규칙만. 작업을 만든 사람과 데이터셋 소유자는 &quot;소유자 알림&quot; 이 켜져 있으면 함께 받습니다.
+                </p>
+                <label className="flex items-center gap-2 text-sm">
+                  <Checkbox checked={syncIncludePartial} onCheckedChange={(v) => setSyncIncludePartial(v === true)} />
+                  일부 실패로 끝난 실행도 알림
                 </label>
               </div>
             )}

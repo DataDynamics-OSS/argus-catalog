@@ -14,7 +14,9 @@ WORKDIR /app
 
 COPY extensions/argus-catalog-quality-worker /src/argus-catalog-quality-worker
 # [direct] — 원천 직접 진단 드라이버(asyncpg·aiomysql)와 커스텀 Python 의 pandas
-RUN pip install "/src/argus-catalog-quality-worker[direct]"
+# [oracle] · [mssql] — Oracle(oracledb thin) · SQL Server(pymssql, FreeTDS 내장 휠). 백엔드가 이 원천을 직접 진단
+# 가능으로 알리므로 이미지에도 함께 넣는다(DEF-DQ-004)
+RUN pip install "/src/argus-catalog-quality-worker[direct,oracle,mssql]"
 # 커스텀 Python 플러그인 — 기본 direct.checks_dir(custom_checks, WORKDIR 기준). 운영에서는 이 디렉터리를 마운트해 바꾼다
 COPY extensions/argus-catalog-quality-worker/custom_checks /app/custom_checks
 

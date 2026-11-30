@@ -1,0 +1,18 @@
+[
+  {"domain_name": "번호", "domain_group": "문자형", "data_type": "VARCHAR", "data_length": 30, "description": "업무 번호 · 식별 번호"},
+  {"domain_name": "코드", "domain_group": "문자형", "data_type": "VARCHAR", "data_length": 20, "description": "코드 그룹의 코드 값"},
+  {"domain_name": "명칭", "domain_group": "문자형", "data_type": "VARCHAR", "data_length": 200, "description": "일반 이름"},
+  {"domain_name": "내용", "domain_group": "문자형", "data_type": "VARCHAR", "data_length": 4000, "description": "서술형 내용"},
+  {"domain_name": "주소", "domain_group": "문자형", "data_type": "VARCHAR", "data_length": 500, "description": "도로명 · 지번 주소"},
+  {"domain_name": "전화번호", "domain_group": "문자형", "data_type": "VARCHAR", "data_length": 20, "description": "하이픈 포함 전화번호 (예: 010-1234-5678)"},
+  {"domain_name": "여부", "domain_group": "문자형", "data_type": "CHAR", "data_length": 1, "description": "Y 또는 N"},
+  {"domain_name": "일자", "domain_group": "날짜형", "data_type": "DATE", "description": "연월일 (YYYY-MM-DD)"},
+  {"domain_name": "일시", "domain_group": "날짜형", "data_type": "TIMESTAMP", "description": "연월일 시분초 (KST)"},
+  {"domain_name": "수량", "domain_group": "숫자형", "data_type": "INTEGER", "description": "정수 개수"},
+  {"domain_name": "순번", "domain_group": "숫자형", "data_type": "INTEGER", "description": "1부터 시작하는 순서"},
+  {"domain_name": "주문번호", "domain_group": "문자형", "data_type": "VARCHAR", "data_length": 20, "description": "주문 번호 (예: 20260115-0000123)"},
+  {"domain_name": "상품코드", "domain_group": "문자형", "data_type": "VARCHAR", "data_length": 20, "description": "상품 코드 (예: P000012345)"},
+  {"domain_name": "금액", "domain_group": "숫자형", "data_type": "DECIMAL", "data_precision": 15, "data_scale": 0, "description": "원화 금액(원 단위)"},
+  {"domain_name": "비율", "domain_group": "숫자형", "data_type": "DECIMAL", "data_precision": 5, "data_scale": 2, "description": "백분율 (예: 12.50)"},
+  {"domain_name": "평점", "domain_group": "숫자형", "data_type": "DECIMAL", "data_precision": 2, "data_scale": 1, "description": "1.0 ~ 5.0"}
+]

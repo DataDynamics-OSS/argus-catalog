@@ -171,7 +171,7 @@ def test_upstream_badge_uses_recorded_score(tmp_path) -> None:
             "CREATE TABLE argus_dataset_lineage (id INTEGER PRIMARY KEY, source_dataset_id INTEGER, "
             "target_dataset_id INTEGER, relation_type VARCHAR(50))"))
         import app.catalog.models as cm
-        target = cm.Dataset(urn="pg-1.public.view.dataset", name="view", datasource_id=1, catalog_id=1,
+        target = cm.Dataset(urn="urn:argus:dataset:pg-1:public.view", name="view", datasource_id=1, catalog_id=1,
                             qualified_name="pg-1.public.view")
         s.add(target)
         await s.flush()
@@ -179,7 +179,7 @@ def test_upstream_badge_uses_recorded_score(tmp_path) -> None:
             "INSERT INTO argus_dataset_lineage (source_dataset_id, target_dataset_id, relation_type) "
             "VALUES (:s, :t, 'READ')"), {"s": ds_id, "t": target.id})
         source = await s.get(cm.Dataset, ds_id)
-        source.quality_status, source.quality_score = "BAD", 33   # 데이터셋 행은 정수로 반올림해 둔다
+        source.quality_status, source.quality_score = "BAD", 33   # TODO-156 이전 설치처럼 데이터셋 행에 정수가 남은 경우
         s.add(QualityScore(dataset_id=ds_id, score=33.3, total_rules=3, passed_rules=1, warning_rules=0,
                            failed_rules=2))
         return target.id
@@ -217,7 +217,9 @@ def test_definition_lists_jobs_using_it_and_job_flags_deleted(tmp_path) -> None:
     by_name = {j.name: j for j in _run(sm, jobs.list_jobs)}
     assert by_name["A 만"].deleted_definition_ids == [only_id]
     assert by_name["A 만"].definitions == [f"삭제된 지표 #{only_id}"]
-    assert by_name["A 와 B"].deleted_definition_ids == [only_id]
+    # 다른 지표가 남는 작업은 지운 지표가 진단 범위에서 빠진다(TODO-092) — 하나만 고른 작업은 비우면 "전부" 로 넓어져 남긴다
+    assert by_name["A 와 B"].deleted_definition_ids == []
+    assert by_name["A 와 B"].definition_ids == [other_id]
     assert by_name["전부"].deleted_definition_ids == []
 
 

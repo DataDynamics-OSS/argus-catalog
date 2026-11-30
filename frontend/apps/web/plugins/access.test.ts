@@ -8,9 +8,9 @@ const menus: MenuGroup[] = [
     id: "acme",
     label: "ACME",
     items: [
-      { id: "acme-billing", title: "정산", url: "/dashboard/x/acme/billing", icon: "Receipt" },
-      { id: "acme-audit", title: "감사", url: "/dashboard/x/acme/audit", icon: "Shield", adminOnly: true },
-      { id: "acme-ops", title: "운영", url: "/dashboard/x/acme/ops", icon: "Shield", adminOnly: true, grantedBy: ["acme.ops"] },
+      { id: "acme-billing", title: "정산", url: "/console/x/acme/billing", icon: "Receipt" },
+      { id: "acme-audit", title: "감사", url: "/console/x/acme/audit", icon: "Shield", adminOnly: true },
+      { id: "acme-ops", title: "운영", url: "/console/x/acme/ops", icon: "Shield", adminOnly: true, grantedBy: ["acme.ops"] },
     ],
   },
 ]
@@ -29,20 +29,20 @@ const deny = (...keys: string[]) => (key: string | null) => !key || !keys.includ
 describe("권한 레지스트리 — 플러그인 메뉴", () => {
   it("플러그인 메뉴 아이템마다 plugin.<id> 행을 추가한다", () => {
     expect(MENU_REGISTRY.filter((m) => m.key.startsWith("plugin."))).toEqual([
-      { key: "plugin.acme-billing", label: "정산", group: "ACME", url: "/dashboard/x/acme/billing" },
+      { key: "plugin.acme-billing", label: "정산", group: "ACME", url: "/console/x/acme/billing" },
       // 관리자 전용 메뉴는 권한 표에서도 관리자 전용(고정) — 백엔드 플러그인 menus 의 admin_only 와 맞춘다(TODO-123)
-      { key: "plugin.acme-audit", label: "감사", group: "ACME", url: "/dashboard/x/acme/audit", adminOnly: true },
-      { key: "plugin.acme-ops", label: "운영", group: "ACME", url: "/dashboard/x/acme/ops", adminOnly: true, grantedBy: ["acme.ops"] },
+      { key: "plugin.acme-audit", label: "감사", group: "ACME", url: "/console/x/acme/audit", adminOnly: true },
+      { key: "plugin.acme-ops", label: "운영", group: "ACME", url: "/console/x/acme/ops", adminOnly: true, grantedBy: ["acme.ops"] },
     ])
   })
 
   it("플러그인 URL 을 'dashboard' 가 아니라 자기 키로 매핑한다", () => {
-    expect(urlToMenuKey("/dashboard/x/acme/billing")).toBe("plugin.acme-billing")
-    expect(urlToMenuKey("/dashboard/datasets")).toBe("datasets")
+    expect(urlToMenuKey("/console/x/acme/billing")).toBe("plugin.acme-billing")
+    expect(urlToMenuKey("/console/datasets")).toBe("datasets")
   })
 
   it("메뉴에 없는 플러그인 URL 은 기존처럼 가장 긴 prefix(dashboard)로 매핑한다", () => {
-    expect(urlToMenuKey("/dashboard/x/acme/hidden")).toBe("dashboard")
+    expect(urlToMenuKey("/console/x/acme/hidden")).toBe("dashboard")
   })
 
   it("권한 화면 그룹 순서에서 플러그인 그룹을 '관리' 앞에 둔다", () => {
@@ -54,8 +54,8 @@ describe("canAccessPluginScreen", () => {
   const billing = pluginScreenUrl("acme/billing")
   const audit = pluginScreenUrl("acme/audit")
 
-  it("slug 경로를 /dashboard/x/<slug> 로 만든다", () => {
-    expect(billing).toBe("/dashboard/x/acme/billing")
+  it("slug 경로를 /console/x/<slug> 로 만든다", () => {
+    expect(billing).toBe("/console/x/acme/billing")
   })
 
   it("제한이 없으면 일반 사용자도 접근할 수 있다", () => {

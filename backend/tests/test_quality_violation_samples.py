@@ -238,7 +238,7 @@ def test_direct_referential_samples_follow_up(tmp_path, monkeypatch) -> None:
     async def parent(s):
         from app.catalog import models as cm
         child = await s.get(cm.Dataset, ds_id)
-        p = cm.Dataset(urn="pg-1.public.customers.dataset", name="customers", datasource_id=child.datasource_id,
+        p = cm.Dataset(urn="urn:argus:dataset:pg-1:public.customers", name="customers", datasource_id=child.datasource_id,
                        catalog_id=child.catalog_id, qualified_name="pg-1.public.customers")
         s.add(p)
         await s.flush()

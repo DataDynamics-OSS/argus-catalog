@@ -33,7 +33,8 @@ class CatalogClient:
         self.token = api_key or self._login(username, password)
 
     # ------------------------------------------------------------------ 공통
-    def _request(self, method: str, path: str, payload: dict | None = None, *, _retry: bool = True):
+    def _request(self, method: str, path: str, payload: dict | None = None, *, _retry: bool = True,
+                 headers: dict | None = None):
         """JSON 요청/응답. HTTP 오류는 본문을 붙여 RuntimeError 로 승격.
 
         로그인 뒤 요청이 401 이면 토큰이 만료된 것으로 보고 한 번 다시 로그인해 재시도한다
@@ -45,6 +46,7 @@ class CatalogClient:
             headers={
                 "Content-Type": "application/json",
                 **({"Authorization": f"Bearer {self.token}"} if self.token else {}),
+                **(headers or {}),
             },
             method=method,
         )
@@ -57,7 +59,7 @@ class CatalogClient:
                 logger.info("카탈로그 토큰 만료로 보임(401) — 다시 로그인 후 재시도: %s %s", method, path)
                 self.token = None
                 self.token = self._login(self._username, self._password)
-                return self._request(method, path, payload, _retry=False)
+                return self._request(method, path, payload, _retry=False, headers=headers)
             detail = e.read().decode(errors="replace")[:400]
             raise RuntimeError(f"API 오류 {e.code} {method} {path}: {detail}") from e
         except (urllib.error.URLError, OSError) as e:
@@ -105,7 +107,10 @@ class CatalogClient:
     def get_sample_rows(self, dataset_id: int, limit: int = 5) -> dict | None:
         """샘플 데이터 (없으면 None) — 프롬프트 컨텍스트 보강용."""
         try:
-            return self._request("GET", f"/catalog/datasets/{dataset_id}/sample?limit={limit}")
+            # 어시스턴트임을 밝힌다 — 카탈로그가 이용 권한 통제를 켰으면 누구나 열람할 수 있는 데이터셋만
+            # 샘플을 준다(TODO-083 1-c, 서비스 계정 권한으로 남의 실데이터를 보지 않게). 권한을 좁히기만 하는 헤더다.
+            return self._request("GET", f"/catalog/datasets/{dataset_id}/sample?limit={limit}",
+                                 headers={"X-Argus-Client": "assistant"})
         except RuntimeError as e:
             # 샘플 미등록은 정상 — 컨텍스트에서 생략
             logger.debug("샘플 데이터 없음 — 컨텍스트에서 생략: dataset_id=%s reason=%s", dataset_id, e)

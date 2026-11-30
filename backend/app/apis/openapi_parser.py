@@ -18,9 +18,40 @@ logger = logging.getLogger(__name__)
 
 HTTP_METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
 
+# libyaml 이 있으면 C 로더(순수 Python SafeLoader 보다 수십 배 빠름), 없으면 SafeLoader — 둘 다 안전 로더
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 
 class SpecParseError(ValueError):
     """스펙을 읽을 수 없거나 지원하지 않는 형식 — 라우터에서 HTTP 400 으로 변환된다."""
+
+
+class SpecTooLargeError(SpecParseError):
+    """스펙이 크기 상한(``apis.max_spec_bytes``)을 넘음 — 라우터에서 HTTP 413 으로 변환된다."""
+
+
+def check_spec_size(text: str, limit: int) -> None:
+    """스펙 텍스트가 ``limit`` 바이트(UTF-8)를 넘으면 ``SpecTooLargeError``. ``limit`` 이 0 이하면 검사하지 않는다."""
+    if limit <= 0 or not text:
+        return
+    # 글자 수가 상한/4 이하면 UTF-8 로 상한을 넘을 수 없다 — 대부분은 인코딩 없이 통과
+    if len(text) * 4 <= limit:
+        return
+    size = len(text) if len(text) > limit else len(text.encode("utf-8"))
+    if size > limit:
+        raise SpecTooLargeError(
+            f"스펙이 너무 큽니다({format_size(size)}) — 최대 {format_size(limit)} 까지 등록할 수 있습니다"
+            "(설정 apis.max_spec_bytes)."
+        )
+
+
+def format_size(n: int) -> str:
+    """바이트 수를 사람이 읽는 단위로(1MiB 이상 MiB, 1KiB 이상 KiB, 그 밖 바이트)."""
+    if n >= 1048576:
+        return f"{n / 1048576:.1f}MiB"
+    if n >= 1024:
+        return f"{n / 1024:.1f}KiB"
+    return f"{n}바이트"
 
 
 def load_spec(text: str) -> dict[str, Any]:
@@ -36,7 +67,7 @@ def load_spec(text: str) -> dict[str, Any]:
         data = json.loads(text)
     except Exception:
         try:
-            data = yaml.safe_load(text)
+            data = yaml.load(text, Loader=_YAML_LOADER)  # noqa: S506 — 안전 로더(CSafeLoader/SafeLoader)
         except Exception as e:
             raise SpecParseError(f"스펙을 JSON/YAML 로 파싱할 수 없습니다: {e}")
     if not isinstance(data, dict):
@@ -176,6 +207,8 @@ def parse(text: str, source_url: str | None = None, *, for_import: bool = False)
             "endpoint_count": len(endpoints),
             "server_count": len(servers),
             "security_count": len(schemes),
+            # 상세 화면의 엔드포인트 카테고리 설명 — 원문을 다시 파싱하지 않도록 함께 저장
+            "tag_defs": tag_defs(spec),
             "components": list((spec.get("components") or {}).get("schemas", {}).keys()) if fmt != "openapi2" else list((spec.get("definitions") or {}).keys()),
         },
     }

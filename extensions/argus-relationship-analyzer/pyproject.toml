@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "argus-relationship-analyzer"
+version = "1.0.0"
+description = "사용 기반 컬럼 관계 분석 잡(2단계: analyze→rollup). argus-sql-parse + DB 만 의존."
+license = {text = "Apache-2.0"}
+authors = [{name = "Data Dynamics Inc."}]
+requires-python = ">=3.10"
+dependencies = [
+    "argus-sql-parse",          # 로컬 모노레포 패키지(../argus-sql-parse)
+    "sqlalchemy>=2.0",
+    "psycopg2-binary>=2.9",
+    "pymysql>=1.1",
+]
+
+[project.scripts]
+argus-relationship-analyzer = "argus_relationship_analyzer.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

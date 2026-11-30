@@ -192,7 +192,7 @@ def test_router_edit_delete_close_rollback() -> None:
         r = c.put(f"{base}/{crs['D']}", json=body)
         assert r.status_code == 200, r.text
         j = r.json()
-        assert j["title"] == "새 제목" and j["change_type"] == "ADDITIVE" and j["dataset_name"] == "m.db.t"
+        assert j["title"] == "새 제목" and j["change_type"] == "ADDITIVE" and j["dataset_name"] == "db.t"  # name — qualified_name 아님(DEF-CHG-001)
         assert [s["approver"] for s in j["approval_steps"]] == ["carol", "dave"]
         # 상신한(또는 끝난) CR 수정은 409
         assert c.put(f"{base}/{crs['A']}", json=body).status_code == 409
@@ -214,6 +214,6 @@ def test_router_edit_delete_close_rollback() -> None:
         assert c.delete(f"{base}/{crs['D']}").status_code == 204
         assert c.get(f"{base}/{crs['D']}").status_code == 404
         # 목록에도 데이터셋 이름
-        assert {x["dataset_name"] for x in c.get(base).json()} == {"m.db.t"}
+        assert {x["dataset_name"] for x in c.get(base).json()} == {"db.t"}
     finally:
         asyncio.run(engine.dispose())

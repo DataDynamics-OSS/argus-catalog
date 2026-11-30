@@ -4,7 +4,7 @@
 // 엣지 클릭 시 컬럼 매핑/JOIN key 상세 패널을 노출. LineageAddDialog 를 호스팅한다.
 
 import { Tip } from "@/components/tip"
-import { useEffect, useMemo, useRef, useState, useCallback } from "react"
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useCallback } from "react"
 import {
   ReactFlow,
   Background,
@@ -130,7 +130,11 @@ export function getDatasourceColor(datasourceType: string) {
 // Custom Node Component
 // ---------------------------------------------------------------------------
 
+/** 노드 이름 링크 — 콘솔은 콘솔 상세 리니지 탭, 사용자 포털은 포털 상세로(TODO-UI-010). */
+const LineageHrefContext = createContext<(id: number) => string>((id) => datasetHref(id, "lineage"))
+
 function DatasetNode({ data }: { data: LineageNode }) {
+  const hrefFor = useContext(LineageHrefContext)
   const pc = getDatasourceColor(data.datasourceType)
 
   // 현재(보고 있는) 데이터셋은 datasource 색이 아니라 테마 primary 로 강하게 구분한다.
@@ -162,7 +166,7 @@ function DatasetNode({ data }: { data: LineageNode }) {
           />
         )}
         <Link
-          href={datasetHref(data.id, "lineage")}
+          href={hrefFor(data.id)}
           className="text-sm font-semibold text-foreground hover:underline truncate"
         >
           {data.name}
@@ -636,9 +640,15 @@ function LineageLegend() {
 export function LineageTab({
   datasetId,
   datasetName,
+  readOnly = false,
+  hrefFor,
 }: {
   datasetId: number
   datasetName: string
+  /** 노드 이름 링크(사용자 포털은 포털 상세로) */
+  hrefFor?: (id: number) => string
+  /** 사용자 포털 — 권한이 있어도 추가 · 삭제 단추를 감춘다(편집은 관리 콘솔에서, TODO-UI-009) */
+  readOnly?: boolean
 }) {
   const [lineageData, setLineageData] = useState<LineageData | null>(null)
   const [loading, setLoading] = useState(true)
@@ -647,7 +657,7 @@ export function LineageTab({
   const [addDialogOpen, setAddDialogOpen] = useState(false)
   // 리니지 추가·삭제는 명시 허용형 기능 권한 lineage.edit(미설정이면 관리자만) — 서버와 같은 기준(TODO-122)
   const { canUseFeature } = usePermissions()
-  const canEditLineage = canUseFeature("lineage.edit")
+  const canEditLineage = !readOnly && canUseFeature("lineage.edit")
 
   const loadLineage = useCallback(async () => {
     try {
@@ -903,7 +913,7 @@ export function LineageTab({
   }
 
   return (
-    <>
+    <LineageHrefContext.Provider value={hrefFor ?? defaultLineageHref}>
       {/* 박스는 그래프 캔버스 하나(아래 안내 줄 포함) */}
       <div className="overflow-hidden rounded-md border">
           <div style={{ height: 600 }} className="relative">
@@ -963,6 +973,10 @@ export function LineageTab({
         datasetName={datasetName}
         onCreated={loadLineage}
       />
-    </>
+    </LineageHrefContext.Provider>
   )
+}
+
+function defaultLineageHref(id: number): string {
+  return datasetHref(id, "lineage")
 }

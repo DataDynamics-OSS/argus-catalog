@@ -39,7 +39,7 @@ async def _run() -> None:
         ]
         for si, n, origin, status in rows:
             ds = srcs[si]
-            db.add(cm.Dataset(urn=f"{ds.datasource_id}.{n}.dataset", name=n, datasource_id=ds.id,
+            db.add(cm.Dataset(urn=f"urn:argus:dataset:{ds.datasource_id}:{n}", name=n, datasource_id=ds.id,
                               origin=origin, qualified_name=f"{ds.datasource_id}.{n}", status=status))
         await db.commit()
 

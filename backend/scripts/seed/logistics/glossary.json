@@ -1,0 +1,85 @@
+[
+  {
+    "name": "물류",
+    "term_type": "CATEGORY",
+    "description": "택배 · 운송 · 창고 업무 용어",
+    "children": [
+      {
+        "name": "운송 · 배송",
+        "term_type": "CATEGORY",
+        "description": "집하에서 배송까지",
+        "children": [
+          {
+            "name": "라스트마일",
+            "term_type": "TERM",
+            "description": "마지막 거점에서 고객 문앞까지의 배송 구간."
+          },
+          {
+            "name": "간선운송",
+            "term_type": "TERM",
+            "description": "허브 터미널 사이를 대형 차량으로 옮기는 구간."
+          },
+          {
+            "name": "정시배송률(OTD)",
+            "term_type": "TERM",
+            "description": "약속한 날짜 안에 배송을 마친 비율."
+          },
+          {
+            "name": "콜드체인",
+            "term_type": "TERM",
+            "description": "냉장 · 냉동 온도를 처음부터 끝까지 유지하는 운송 · 보관 체계."
+          }
+        ]
+      },
+      {
+        "name": "창고 · 재고",
+        "term_type": "CATEGORY",
+        "description": "창고 운영과 재고 관리",
+        "children": [
+          {
+            "name": "풀필먼트",
+            "term_type": "TERM",
+            "description": "보관 · 피킹 · 포장 · 출고를 한 번에 대행하는 물류 서비스."
+          },
+          {
+            "name": "크로스도킹",
+            "term_type": "TERM",
+            "description": "입고한 화물을 보관하지 않고 바로 출고 차량으로 옮기는 방식."
+          },
+          {
+            "name": "안전재고",
+            "term_type": "TERM",
+            "description": "수요 · 리드타임 변동에 대비해 늘 남겨 두는 재고."
+          },
+          {
+            "name": "재고회전율",
+            "term_type": "TERM",
+            "description": "기간 출고량 / 평균 재고. 높을수록 재고가 빨리 돈다."
+          },
+          {
+            "name": "피킹",
+            "term_type": "TERM",
+            "description": "주문에 맞춰 보관 위치에서 상품을 꺼내는 작업."
+          }
+        ]
+      },
+      {
+        "name": "물류 지표",
+        "term_type": "CATEGORY",
+        "description": "물류 성과 지표",
+        "children": [
+          {
+            "name": "리드타임",
+            "term_type": "TERM",
+            "description": "주문에서 고객 수령까지 걸린 시간."
+          },
+          {
+            "name": "적재율",
+            "term_type": "TERM",
+            "description": "차량 적재 가능 중량 · 부피 대비 실제 적재 비율."
+          }
+        ]
+      }
+    ]
+  }
+]

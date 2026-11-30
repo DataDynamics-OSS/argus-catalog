@@ -43,7 +43,7 @@ async def session(monkeypatch):
         ])
     make = async_sessionmaker(engine, expire_on_commit=False)
     async with make() as s:
-        s.add(Dataset(id=1, urn="ds.db.orders.dataset", name="orders", datasource_id=1,
+        s.add(Dataset(id=1, urn="urn:argus:dataset:ds:db.orders", name="orders", datasource_id=1,
                       summary="옛 요약", description="옛 설명"))
         s.add_all([
             DatasetSchema(id=11, dataset_id=1, field_path="email", field_type="STRING",

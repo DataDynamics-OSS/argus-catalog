@@ -1,0 +1,80 @@
+[
+  {
+    "name": "금융",
+    "term_type": "CATEGORY",
+    "description": "은행 · 카드 업무 용어",
+    "children": [
+      {
+        "name": "수신",
+        "term_type": "CATEGORY",
+        "description": "예금 · 계좌 업무",
+        "children": [
+          {
+            "name": "요구불예금",
+            "term_type": "TERM",
+            "description": "언제든 입출금할 수 있는 예금(보통예금 · 저축예금)."
+          },
+          {
+            "name": "휴면계좌",
+            "term_type": "TERM",
+            "description": "오랫동안 거래가 없어 거래를 막고 별도 관리하는 계좌."
+          },
+          {
+            "name": "예대마진",
+            "term_type": "TERM",
+            "description": "대출 금리와 예금 금리의 차이. 은행 이자 이익의 원천."
+          }
+        ]
+      },
+      {
+        "name": "여신",
+        "term_type": "CATEGORY",
+        "description": "대출 · 신용 업무",
+        "children": [
+          {
+            "name": "LTV(담보인정비율)",
+            "term_type": "TERM",
+            "description": "담보 가치 대비 대출 금액 비율."
+          },
+          {
+            "name": "DSR(총부채원리금상환비율)",
+            "term_type": "TERM",
+            "description": "연 소득 대비 모든 대출의 연간 원리금 상환액 비율."
+          },
+          {
+            "name": "연체율",
+            "term_type": "TERM",
+            "description": "대출 잔액 중 1개월 이상 연체된 금액의 비율."
+          },
+          {
+            "name": "기준금리",
+            "term_type": "TERM",
+            "description": "한국은행 금융통화위원회가 정하는 정책 금리."
+          }
+        ]
+      },
+      {
+        "name": "카드 결제",
+        "term_type": "CATEGORY",
+        "description": "카드 승인 · 정산 업무",
+        "children": [
+          {
+            "name": "승인 거절",
+            "term_type": "TERM",
+            "description": "한도 초과 · 분실 정지 등으로 카드사가 결제를 받아들이지 않은 것."
+          },
+          {
+            "name": "가맹점 수수료",
+            "term_type": "TERM",
+            "description": "카드 결제 금액에서 카드사가 가맹점에 받는 수수료."
+          },
+          {
+            "name": "무이자 할부",
+            "term_type": "TERM",
+            "description": "카드사 · 가맹점이 이자를 부담해 고객은 원금만 나눠 내는 할부."
+          }
+        ]
+      }
+    ]
+  }
+]

@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """외부 API 캐시 키 회귀 테스트 (in-memory SQLite, 자기완결형).
 
-- C17: 옛/별칭 URN 으로 두 번째 이후 호출(``urn_map`` 캐시 적중)에서도 정규 URN 을 돌려줘
-  ``metadata:{정규 urn}`` 한 키만 쓰는지.
+- C17: 두 번째 이후 호출(``urn_map`` 캐시 적중)에서도 같은 URN 을 돌려주고 ``metadata:{urn}`` 한 키만 쓰는지.
+  옛 형식 URN(``….dataset``)은 1.0 부터 해석하지 않는다(design/urn-design.md 7장).
 - C18: 캐시 적중 응답에 붙인 ``_cache`` 진단 키가 캐시 원본 dict 를 오염시키지 않는지.
 - C16: ID 기준 캐시 무효화가 실제 적재 키(``metadata:{urn}``/``avro:{urn}``)를 지우는지.
 
@@ -21,9 +21,8 @@ import app.external.cache as cache_mod
 from app.external import router as ext_router
 from app.external import service as ext_service
 
-CANON = "pg-abc.shop.orders.dataset"
-OLD = "pg-abc.shop.orders.DEV.dataset"
-ALIAS = "legacy.shop.orders"
+CANON = "urn:argus:dataset:ds-1:shop.public.orders"
+OLD = "ds-1.shop.public.orders.dataset"
 
 
 @pytest.fixture
@@ -32,7 +31,6 @@ async def factory():
     tables = [
         cm.Base.metadata.tables["catalog_datasources"],
         cm.Dataset.__table__,
-        cm.DatasetUrnAlias.__table__,
     ]
     pending, seen = list(tables), set()
     while pending:
@@ -52,8 +50,6 @@ async def factory():
         await db.flush()
         d = cm.Dataset(urn=CANON, name="orders", datasource_id=ds.id)
         db.add(d)
-        await db.flush()
-        db.add(cm.DatasetUrnAlias(old_urn=ALIAS, dataset_id=d.id))
         await db.commit()
     yield f
     await engine.dispose()
@@ -76,19 +72,17 @@ def fresh_cache(monkeypatch):
     return cache
 
 
-@pytest.mark.parametrize("given", [OLD, ALIAS])
-async def test_resolve_returns_canonical_urn_on_cache_hit(factory, fresh_cache, given):
+async def test_resolve_urn_on_cache_hit(factory, fresh_cache):
     async with factory() as db:
-        first = await ext_service._resolve_dataset_id(db, given)
-        second = await ext_service._resolve_dataset_id(db, given)  # urn_map 캐시 적중
-    assert first == second and first[1] == CANON
+        first = await ext_service._resolve_dataset_id(db, CANON)
+        second = await ext_service._resolve_dataset_id(db, CANON)  # urn_map 캐시 적중
+        assert first == second and first[1] == CANON
+        assert await ext_service._resolve_dataset_id(db, OLD) is None
 
     async with factory() as db:
         for _ in range(2):
-            await ext_service.get_dataset_metadata(db, given)
-    keys = set(fresh_cache._cache)
-    assert f"metadata:{CANON}" in keys
-    assert f"metadata:{given}" not in keys
+            await ext_service.get_dataset_metadata(db, CANON)
+    assert set(k for k in fresh_cache._cache if k.startswith("metadata:")) == {f"metadata:{CANON}"}
 
 
 async def test_cache_hit_does_not_mutate_cached_dict(factory, fresh_cache):

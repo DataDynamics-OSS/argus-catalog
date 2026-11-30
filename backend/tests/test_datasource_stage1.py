@@ -173,7 +173,7 @@ async def _test_sync_keeps_schema_on_zero_columns() -> None:
         await service.save_datasource_configuration(db, ds.id, {"host": "h", "password": "pw"})
         dsid = ds.datasource_id
         d = cm.Dataset(
-            urn=f"{dsid}.db.t.dataset", name="db.t", datasource_id=ds.id, origin="DEV",
+            urn=f"urn:argus:dataset:{dsid}:db.t", name="db.t", datasource_id=ds.id, origin="DEV",
             qualified_name=f"{dsid}.db.t", status="active", description="d",
         )
         db.add(d)

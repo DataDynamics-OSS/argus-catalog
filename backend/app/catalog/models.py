@@ -22,6 +22,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Integer,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -116,8 +117,8 @@ class Catalog(Base):
     사용자가 큐레이션하는 값이라 sync 가 건드리지 않는다.
 
     1단계(design/catalog-entity-design.md)에서는 데이터 소스마다 카탈로그를 하나씩 자동으로
-    만든다(``auto_created=True``, ``catalog_key`` = 데이터 소스의 ``datasource_id``). 그래서
-    카탈로그 기준 URN ``{catalog_key}.{path}.dataset`` 이 지금의 URN 과 같다.
+    만든다(``auto_created=True``, ``catalog_key`` = 데이터 소스의 ``datasource_id``). 데이터셋 URN 의 범위는
+    카탈로그 키다(``urn:argus:dataset:{catalog_key}:{경로}``, design/urn-design.md).
     """
 
     __tablename__ = "catalog_catalogs"
@@ -182,8 +183,14 @@ class DatasourceSyncSetting(Base):
     scope_json = Column(Text)  # {"include_all": bool, "include": [{"path": [...]}]}
     schedule_enabled = Column(Boolean, nullable=False, default=False)
     schedule_interval_minutes = Column(Integer)
-    updated_by = Column(String(200))
+    updated_by = Column(String(200))   # 범위 · 예약 가운데 마지막으로 바꾼 사용자
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+    # 범위 · 예약을 따로 바꾼 사용자 · 시각(TODO-031) — 예약을 바꿔도 범위 옆 "(변경자, 시각)" 이 바뀌지 않게.
+    # 도입 전 행은 NULL — 화면은 updated_by/at 으로 대신한다
+    scope_updated_by = Column(String(200))
+    scope_updated_at = Column(DateTime(timezone=True))
+    schedule_updated_by = Column(String(200))
+    schedule_updated_at = Column(DateTime(timezone=True))
 
 
 class DatasourceSyncRun(Base):
@@ -196,6 +203,8 @@ class DatasourceSyncRun(Base):
         Integer, ForeignKey("catalog_datasources.id", ondelete="CASCADE"), nullable=False, index=True
     )
     trigger_type = Column(String(20), nullable=False, default="MANUAL")  # MANUAL / SCHEDULE
+    # "이번 한 번만" — 저장 범위가 아닌 실행 요청에 적은 범위로 돈 수동 실행(TODO-031)
+    scope_override = Column(Boolean, nullable=False, default=False)
     executor = Column(String(20), nullable=False)  # BUILTIN(백엔드 내장 sync) / METADATA_SYNC
     scope_json = Column(Text, nullable=False)  # 실행 당시 범위
     # QUEUED / RUNNING / SUCCEEDED / PARTIAL / FAILED / CANCELLED
@@ -204,6 +213,9 @@ class DatasourceSyncRun(Base):
     current_target = Column(String(500))
     progress_done = Column(Integer, nullable=False, default=0)
     progress_total = Column(Integer)
+    # 대상 조회(LISTING) 단계 진행 — 컨테이너(DB · 스키마 · 네임스페이스) 단위(TODO-031). 모르면 NULL
+    listing_done = Column(Integer)
+    listing_total = Column(Integer)
     created_count = Column(Integer, nullable=False, default=0)
     updated_count = Column(Integer, nullable=False, default=0)
     removed_count = Column(Integer, nullable=False, default=0)
@@ -318,7 +330,8 @@ class Dataset(Base):
     query_count = Column(Integer, default=0)
     last_accessed_at = Column(DateTime(timezone=True))
     # F. 품질 (점수는 품질 모듈에서 자동 연동, 표시 여부만 사용자 제어)
-    quality_score = Column(Integer)            # 0~100 (자동 연동)
+    # 0~100, 소수 한 자리(품질 탭 · 점수 기록과 같은 값, 자동 연동). float 로 돌려준다(TODO-156)
+    quality_score = Column(Numeric(5, 1, asdecimal=False))
     quality_status = Column(String(20))        # GOOD/WARN/BAD/UNKNOWN
     show_quality_score = Column(String(5), default="false")  # 품질 점수 표시 여부
     # 자유 메모(비고)
@@ -393,24 +406,6 @@ class DatasetSchema(Base):
     # 데이터 사전 항목(체크리스트 C08, TODO-096) — 담당자가 쓰는 값. 수집(metadata-sync)은 이 둘을 보내지 않아 보존된다.
     unit = Column(String(50))       # 단위 — 원, %, km, 명 등
     calculation = Column(Text)      # 산정기준 — 값을 계산·집계하는 방식
-
-
-class DatasetUrnAlias(Base):
-    """구 URN → dataset 매핑 (URN 포맷 전환 alias).
-
-    URN 에서 환경(DEV/STAGING/PROD)을 제거하면서, 과거 URN(``...DEV.dataset``)으로
-    들어오는 외부 참조/리니지/링크를 계속 해소하기 위한 별칭 테이블. 전환기 이후에도
-    저비용으로 영구 유지한다.
-    """
-
-    __tablename__ = "catalog_dataset_urn_alias"
-
-    old_urn = Column(String(500), primary_key=True)
-    dataset_id = Column(
-        Integer, ForeignKey("catalog_datasets.id", ondelete="CASCADE"),
-        nullable=False, index=True,
-    )
-    created_at = Column(DateTime(timezone=True), server_default=func.now())
 
 
 class DatasetSourceMap(Base):

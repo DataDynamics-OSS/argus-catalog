@@ -407,6 +407,104 @@ async def evaluate_sync_alerts(
     return created
 
 
+def _detail_job_run(detail: str | None) -> int | None:
+    """알림 상세(JSON)의 작업 실행 ID — 없거나 깨졌으면 None."""
+    try:
+        value = _json.loads(detail) if detail else None
+    except ValueError:
+        return None
+    return value.get("job_run_id") if isinstance(value, dict) else None
+
+
+async def evaluate_quality_job_alerts(
+    session: AsyncSession,
+    *,
+    job_id: int,
+    job_name: str,
+    job_run_id: int,
+    status: str,
+    error_rate: float | None,
+    threshold: float | None,
+    dataset_ids: list[int],
+    message: str | None = None,
+    owners: list[str] | None = None,
+) -> list[LineageAlert]:
+    """품질 진단 작업 실행이 끝났을 때 ``QUALITY_JOB_FAILED`` 규칙을 평가하고 알림을 만든다(TODO-089).
+
+    발동 조건: 실패(FAILED), 일부 실패(PARTIAL — 규칙의 ``include_partial`` 이 false 면 뺌), 또는 작업에 정한
+    오류율 임계(``threshold``, %)를 넘은 오류율. 범위는 대상 데이터셋이 하나면 데이터셋 범위 규칙(데이터셋·태그·
+    리니지·데이터 소스)도 맞춰 보고, 여럿이거나 없으면 '전체' 규칙만. 같은 규칙 · 작업 실행에는 한 번만 만든다.
+    커밋은 호출자 책임.
+    """
+    failed = status in ("FAILED", "PARTIAL")
+    over = threshold is not None and error_rate is not None and error_rate > threshold
+    if not failed and not over:
+        return []
+    rules = (await session.execute(
+        select(AlertRule).where(AlertRule.is_active == "true", AlertRule.trigger_type == "QUALITY_JOB_FAILED")
+    )).scalars().all()
+    if not rules:
+        return []
+    dataset = None
+    tag_ids: set[int] = set()
+    lineage_ids: set[int] = set()
+    if len(dataset_ids) == 1:
+        dataset = (await session.execute(select(Dataset).where(Dataset.id == dataset_ids[0]))).scalar_one_or_none()
+    if dataset is not None:
+        tag_ids = set((await session.execute(
+            select(DatasetTag.tag_id).where(DatasetTag.dataset_id == dataset.id))).scalars().all())
+        lineage_ids = set((await session.execute(
+            select(DatasetLineage.id).where(or_(
+                DatasetLineage.source_dataset_id == dataset.id, DatasetLineage.target_dataset_id == dataset.id)))
+        ).scalars().all())
+    ref = job_name[:500]
+    created: list[LineageAlert] = []
+    for rule in rules:
+        if dataset is not None:
+            if not _match_scope(rule, dataset.id, dataset.datasource_id, tag_ids, lineage_ids):
+                continue
+        elif rule.scope_type != "ALL":
+            continue
+        config = _load_config(rule)
+        if config is None:
+            continue
+        fire_failed = status == "FAILED" or (status == "PARTIAL" and config.get("include_partial") is not False)
+        if not fire_failed and not over:
+            continue
+        already = (await session.execute(
+            select(LineageAlert.id, LineageAlert.change_detail).where(
+                LineageAlert.rule_id == rule.id, LineageAlert.alert_type == "QUALITY_JOB_FAILED",
+                LineageAlert.entity_ref == ref)
+            .order_by(LineageAlert.id.desc()).limit(20)
+        )).all()
+        if any(_detail_job_run(d) == job_run_id for _, d in already):
+            continue
+        reasons = []
+        if fire_failed:
+            reasons.append("실패" if status == "FAILED" else "일부 실패")
+        if over:
+            reasons.append(f"오류율 {error_rate:.4g}% > 임계 {threshold:.4g}%")
+        created.append(LineageAlert(
+            alert_type="QUALITY_JOB_FAILED",
+            severity=rule.severity_override or ("BREAKING" if status == "FAILED" else "WARNING"),
+            source_dataset_id=dataset.id if dataset is not None else None,
+            entity_type="quality_job",
+            entity_ref=ref,
+            rule_id=rule.id,
+            change_summary=_clip(f"품질 진단 작업 {', '.join(reasons)}: {job_name} (작업 실행 #{job_run_id})"
+                                 + (f" — {message}" if message and fire_failed else "")),
+            change_detail=_json.dumps({
+                "job_id": job_id, "job_run_id": job_run_id, "status": status, "error_rate": error_rate,
+                "threshold": threshold, "failed": fire_failed, "over_threshold": over, "message": message,
+            }, ensure_ascii=False, default=str),
+        ))
+    if created:
+        await _persist_and_dispatch(session, created, extra_owners=owners)
+        logger.info("품질 진단 작업 알림 생성됨: job_id=%d job_run_id=%d status=%s count=%d",
+                    job_id, job_run_id, status, len(created))
+    return created
+
+
 async def _persist_and_dispatch(session: AsyncSession, alerts: list[LineageAlert],
                                 extra_owners: list[str] | None = None, *,
                                 dataset_owners: bool = True, direct: list[str] | None = None) -> None:
@@ -632,7 +730,13 @@ def _build_generic_summary(changes: list[dict]) -> str:
     """기본 요약 문자열 — '스키마 변경: 컬럼 삭제 1개, 변경 2개, 추가 1개'."""
     counts = {t: sum(1 for c in changes if c.get("type") == t) for t in ("DROP", "MODIFY", "ADD")}
     parts = [f"{_CHANGE_LABEL[t]} {n}개" for t, n in counts.items() if n]
-    return "스키마 변경: 컬럼 " + ", ".join(parts) if parts else "스키마 변경"
+    text = "스키마 변경: 컬럼 " + ", ".join(parts) if parts else "스키마 변경"
+    # 이름 변경 후보(삭제 1 · 추가 1 이 같은 위치 · 같은 타입, TODO-DSET-001) — 변경 종류는 삭제 + 추가 그대로
+    renames = [f"{(c.get('rename_candidate') or {}).get('from')} → {c.get('field')}" for c in changes
+               if c.get("type") == "ADD" and (c.get("rename_candidate") or {}).get("from")]
+    if renames:
+        text += " (이름 변경 후보: " + ", ".join(renames) + ")"
+    return text
 
 
 # ---------------------------------------------------------------------------
@@ -692,6 +796,10 @@ async def _dispatch_notifications(session: AsyncSession, alert: LineageAlert, ru
             session.add(AlertNotification(
                 alert_id=alert.id, channel="IN_APP", recipient=recipient[:_RECIPIENT_MAX], status="SENT",
             ))
+        # 받는 사람 본인의 내 알림에도 — 알림 메뉴 권한이 없어도 볼 수 있게(TODO-159)
+        from app.notifications.service import add_alert_notifications
+
+        await add_alert_notifications(session, alert, recipients)
 
     if "WEBHOOK" in channels and rule and rule.webhook_url:
         ok = await _send_webhook(session, alert, rule)
@@ -763,7 +871,7 @@ async def _send_webhook(session: AsyncSession, alert: LineageAlert, rule: AlertR
 
 def _entity_label(entity_type: str | None) -> str:
     """엔터티 유형 코드를 사람이 읽는 라벨로 바꾼다(모르는 값은 그대로)."""
-    return {"mcp_deployment": "MCP 배포", "datasource": "데이터 소스"}.get(entity_type or "", entity_type or "")
+    return {"mcp_deployment": "MCP 배포", "datasource": "데이터 소스", "quality_job": "품질 진단 작업"}.get(entity_type or "", entity_type or "")
 
 
 # ---------------------------------------------------------------------------

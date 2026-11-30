@@ -34,13 +34,13 @@ from app.schema_registry import service as sr_service
 from app.schema_registry.models import SchemaRegistryVersion
 from app.usermgr.models import ArgusRole, ArgusUser
 
-URN = "pg-abc.shop.orders.dataset"
+URN = "urn:argus:dataset:pg-abc:shop.public.orders"
 SUBJECT_PATH = f"/api/v1/schema-registry/subjects/{URN}"
 
 
 def _tables():
     names = [cm.Dataset.__table__, cm.DatasetSchema.__table__, cm.DatasetProperty.__table__,
-             cm.DatasetUrnAlias.__table__, SchemaRegistryVersion.__table__,
+             SchemaRegistryVersion.__table__,
              ArgusUser.__table__, ArgusRole.__table__]
     pending, seen, out = list(names), set(), []
     while pending:
@@ -62,7 +62,7 @@ async def _make_factory():
         ds = cm.Datasource(datasource_id="pg-abc", name="pg", type="postgresql")
         db.add(ds)
         await db.flush()
-        d = cm.Dataset(urn=URN, name="orders", qualified_name="pg-abc.shop.orders", datasource_id=ds.id,
+        d = cm.Dataset(urn=URN, name="orders", qualified_name="shop.public.orders", datasource_id=ds.id,
                        description="주문")
         db.add(d)
         await db.flush()

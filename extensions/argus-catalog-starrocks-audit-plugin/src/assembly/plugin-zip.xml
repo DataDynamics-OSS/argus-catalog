@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  StarRocks INSTALL PLUGIN 용 ZIP.
+
+  FE 의 PluginZip.extractZip 은 압축을 푼 루트 디렉터리를 그대로 플러그인 디렉터리로 쓰고,
+  DynamicPluginLoader 는 그 루트에서 plugin.properties 와 *.jar 를 찾는다.
+  따라서 ZIP 안에 상위 디렉터리를 두면 "plugin.properties does not exist" 로 설치가 실패한다
+  → includeBaseDirectory=false 로 세 파일을 ZIP 루트에 바로 둔다.
+-->
+<assembly xmlns="http://maven.apache.org/ASSEMBLY/2.2.0"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="http://maven.apache.org/ASSEMBLY/2.2.0 https://maven.apache.org/xsd/assembly-2.2.0.xsd">
+    <id>plugin</id>
+    <formats>
+        <format>zip</format>
+    </formats>
+    <includeBaseDirectory>false</includeBaseDirectory>
+    <files>
+        <!-- 같은 package 단계에서 먼저 실행되는 jar-with-dependencies 실행의 산출물 -->
+        <file>
+            <source>${project.build.directory}/${project.build.finalName}-jar-with-dependencies.jar</source>
+            <outputDirectory>/</outputDirectory>
+        </file>
+        <file>
+            <source>src/main/resources/plugin.properties</source>
+            <outputDirectory>/</outputDirectory>
+        </file>
+        <file>
+            <source>src/main/resources/plugin.conf</source>
+            <outputDirectory>/</outputDirectory>
+        </file>
+    </files>
+</assembly>

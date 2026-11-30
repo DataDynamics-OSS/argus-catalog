@@ -182,6 +182,8 @@ _EXPORT_ITEM_FIELD_CAPS: dict[str, str] = {
     # summary/display_name 은 상세에서 extended(확장 메타데이터)로 노출되는 항목
     "summary": "extended",
     "display_name": "extended",
+    # 배포본 — 상세와 같은 '배포본' 항목(TODO-096 HARVEST 미러)
+    "distributions": "distributions",
 }
 
 

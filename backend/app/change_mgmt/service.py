@@ -7,7 +7,7 @@ import logging
 from datetime import datetime, timezone
 
 from sqlalchemy import delete as sa_delete
-from sqlalchemy import func, select, update
+from sqlalchemy import func, insert, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.client import Client, WorkflowExecutionStatus
@@ -57,19 +57,55 @@ async def _dataset_schema_json(session: AsyncSession, dataset_id: int) -> str | 
 # CR CRUD
 # ---------------------------------------------------------------------------
 
-async def _next_cr_code(session: AsyncSession) -> str:
-    """올해 코드 중 가장 큰 일련번호 + 1 (``CR-YYYY-NNNN``).
-
-    예전에는 연도별 건수 + 1 이라, 데이터셋 삭제로 CR 이 연쇄 삭제돼 건수가 줄면 이미 있는
-    코드를 다시 만들어 이후 생성이 모두 409 였다(IT CHG-T26). 형식이 다른 코드는 무시한다.
-    """
-    year = datetime.now(timezone.utc).year
-    prefix = f"CR-{year}-"
+async def _max_existing_seq(session: AsyncSession, prefix: str) -> int:
+    """``prefix``(``CR-YYYY-``) 로 시작하는 기존 코드의 가장 큰 일련번호 — 형식이 다른 코드는 무시."""
     codes = (await session.execute(
         select(models.ChangeRequest.cr_code).where(models.ChangeRequest.cr_code.like(f"{prefix}%"))
     )).scalars().all()
-    seqs = [int(c[len(prefix):]) for c in codes if c[len(prefix):].isdigit()]
-    return f"{prefix}{max(seqs, default=0) + 1:04d}"
+    return max((int(c[len(prefix):]) for c in codes if c[len(prefix):].isdigit()), default=0)
+
+
+async def _next_cr_code(session: AsyncSession) -> str:
+    """연도별 카운터에서 다음 코드를 받는다(``CR-YYYY-NNNN``, TODO-164).
+
+    번호는 ``argus_change_request_seq`` 의 그 해 행을 ``last_seq = last_seq + 1`` 로 올려 받는다.
+    UPDATE 가 행을 잠가 동시 생성은 커밋 순서대로 줄을 서고, 요청이 지워져도 번호는 되돌아가지
+    않아 같은 코드가 다시 나가지 않는다. 그 해 첫 발급이면 기존 코드의 최대 번호 + 1 로 행을 만든다
+    (예전 데이터의 번호를 이어 감 · 동시에 만들다 PK 충돌이면 UPDATE 로 다시). 호출할 때마다 번호를
+    하나 쓴다 — 트랜잭션이 롤백되면 번호도 함께 되돌아간다(발급되지 않은 번호라 재사용이 아니다).
+    """
+    year = datetime.now(timezone.utc).year
+    prefix = f"CR-{year}-"
+    seq = models.ChangeRequestSeq.__table__
+    for _ in range(3):
+        res = await session.execute(
+            update(seq).where(seq.c.cr_year == year).values(last_seq=seq.c.last_seq + 1)
+        )
+        if res.rowcount:
+            n = await session.scalar(select(seq.c.last_seq).where(seq.c.cr_year == year))
+            return f"{prefix}{n:04d}"
+        n = await _max_existing_seq(session, prefix) + 1
+        try:
+            async with session.begin_nested():
+                await session.execute(insert(seq).values(cr_year=year, last_seq=n))
+            return f"{prefix}{n:04d}"
+        except IntegrityError:
+            continue  # 다른 요청이 먼저 그 해 행을 만들었다 → UPDATE 로 다시
+    raise RuntimeError("변경 요청 코드 카운터를 갱신하지 못했습니다")
+
+
+async def _catch_up_cr_seq(session: AsyncSession, code: str) -> None:
+    """코드 충돌 뒤 카운터를 기존 최대 번호까지 올린다 — 카운터가 실제 코드보다 뒤처진 경우
+    (수동 입력 · 복원 등)에도 재시도가 곧바로 빈 번호를 받게 한다."""
+    prefix = code[: code.rfind("-") + 1]
+    year_part = prefix[3:-1]
+    if not year_part.isdigit():
+        return
+    top = await _max_existing_seq(session, prefix)
+    seq = models.ChangeRequestSeq.__table__
+    await session.execute(
+        update(seq).where(seq.c.cr_year == int(year_part), seq.c.last_seq < top).values(last_seq=top)
+    )
 
 
 # 동시 생성으로 같은 코드를 고른 경우 재시도 횟수 (UNIQUE 위반 시 다음 번호로 다시)
@@ -93,6 +129,7 @@ async def _insert_cr_with_code(session: AsyncSession, cr: models.ChangeRequest) 
             # 롤백된 SAVEPOINT 의 객체는 세션에서 빠진다 — 다음 시도에 다시 add 한다
             if cr in session:
                 session.expunge(cr)
+            await _catch_up_cr_seq(session, cr.cr_code)
 
 
 async def unknown_approvers(session: AsyncSession, approvers: list[str]) -> list[str]:
@@ -110,6 +147,40 @@ async def unknown_approvers(session: AsyncSession, approvers: list[str]) -> list
         select(ArgusUser.username).where(ArgusUser.username.in_(names), ArgusUser.status == "active")
     )).scalars().all())
     return [n for n in names if n not in active]
+
+
+async def approvers_without_permission(session: AsyncSession, approvers: list[str]) -> list[str]:
+    """결재 권한(``changes.approve``)이 없는 결재자 — 로컬 인증 모드에서만 확인한다(TODO-153).
+
+    기능 권한에서 그 역할이 빠졌거나 변경 관리 메뉴가 보기 전용이면, 결재 차례가 와도 결재 API 가 403 이라
+    요청이 멈춘다. 그 사용자의 역할(사용자 정의 역할 포함)로 로그인했을 때와 같은 판정을 한다.
+    없는 · 비활성 사용자는 :func:`unknown_approvers` 가 따로 걸러 여기서는 건너뛴다.
+    Keycloak 모드에서는 역할이 JWT 에만 있어 확인할 수 없으므로 빈 목록.
+    """
+    from app.core.auth import TokenUser
+    from app.core.config import settings
+    from app.permissions import roles as custom_roles
+    from app.permissions.router import check_feature
+    from app.usermgr.models import ArgusRole, ArgusUser
+
+    names = sorted(set(approvers))
+    if not names or settings.auth_type != "local":
+        return []
+    rows = (await session.execute(
+        select(ArgusUser.username, ArgusRole.role_id)
+        .join(ArgusRole, ArgusRole.id == ArgusUser.role_id)
+        .where(ArgusUser.username.in_(names), ArgusUser.status == "active")
+    )).all()
+    custom = await custom_roles.load_custom_roles(session)
+    denied: list[str] = []
+    for username, role_id in rows:
+        user = TokenUser(sub=username, username=username, roles=[role_id])
+        if role_id in custom:  # 사용자 정의 역할 — 권한 표는 그 역할 열, 기반 역할도 함께 가진다
+            user.custom_role = role_id
+            user.roles = [role_id, custom[role_id]]
+        if not await check_feature(session, user, "changes.approve"):
+            denied.append(username)
+    return sorted(denied)
 
 
 async def create_cr(
@@ -248,7 +319,11 @@ async def rollback_cr(session: AsyncSession, cr: models.ChangeRequest) -> tuple[
 
 
 async def dataset_names(session: AsyncSession, dataset_ids: list[int]) -> dict[int, str]:
-    """데이터셋 id → 표시 이름(qualified_name, 없으면 name) — 목록·결재함 카드용 일괄 조회."""
+    """데이터셋 id → 표시 이름(name, 없으면 qualified_name) — 목록·결재함 카드용 일괄 조회.
+
+    qualified_name 은 `catalog-<해시>.schema.table` 처럼 내부 식별자가 붙어 사람이 읽기 어렵다(DEF-CHG-001).
+    이용 신청(`app.access.service.dataset_names`)과 같은 이름을 보인다.
+    """
     from app.catalog.models import Dataset
 
     ids = sorted(set(dataset_ids))
@@ -257,7 +332,7 @@ async def dataset_names(session: AsyncSession, dataset_ids: list[int]) -> dict[i
     rows = (await session.execute(
         select(Dataset.id, Dataset.qualified_name, Dataset.name).where(Dataset.id.in_(ids))
     )).all()
-    return {i: (qn or n) for i, qn, n in rows}
+    return {i: (n or qn) for i, qn, n in rows}
 
 
 async def list_referrers(session: AsyncSession, cr_id: int) -> list[models.ChangeReferrer]:

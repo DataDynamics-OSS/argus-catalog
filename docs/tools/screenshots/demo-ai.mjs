@@ -32,7 +32,7 @@ const { browser, page } = await open();
 try {
   // 데이터셋 상세의 ⋯ 메뉴 — AI 자동 생성 하위 메뉴가 열린 모습 (commerce.orders). 항목은 누르지 않는다
   if (wanted('ai-generate-menu')) {
-    await goto(page, `/dashboard/datasets/${dataset.id}`);
+    await goto(page, `/console/datasets/${dataset.id}`);
     await page.getByRole('button', { name: `${dataset.name} 메뉴` }).click();
     await page.waitForTimeout(300);
     await page.getByRole('menuitem', { name: /AI 자동 생성/ }).hover();
@@ -45,7 +45,7 @@ try {
 
   // AI 어시스턴트 — 질문을 보내고, 도구 호출 카드와 답변(SQL 코드 블록)이 다 나온 뒤의 패널 (대시보드 위, 최대화)
   if (wanted('chat')) {
-    await goto(page, '/dashboard');
+    await goto(page, '/console');
     await page.getByRole('button', { name: /어시스턴트/ }).last().click();
     const input = page.getByPlaceholder(/메시지를 입력/);
     await input.waitFor();

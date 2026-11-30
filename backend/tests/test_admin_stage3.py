@@ -31,6 +31,7 @@ from app.core import passwords
 from app.core.auth import TokenUser, get_current_user, get_optional_user
 from app.core.config import settings
 from app.core.database import Base, get_session
+from app.notifications.models import UserNotification
 from app.permissions import router as perm
 from app.permissions.models import Permission
 from app.settings import service as ssvc
@@ -52,7 +53,7 @@ def _fast_hash(monkeypatch):
 async def factory(monkeypatch):
     engine = create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool)
     tables = [ArgusRole.__table__, ArgusUser.__table__, ArgusUserPreference.__table__, Permission.__table__, CatalogConfiguration.__table__,
-              AdminAuditLog.__table__] + [a.model.__table__ for a in ownership._registry()]
+              AdminAuditLog.__table__, UserNotification.__table__] + [a.model.__table__ for a in ownership._registry()]
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all, tables=tables)
     make = async_sessionmaker(engine, expire_on_commit=False)

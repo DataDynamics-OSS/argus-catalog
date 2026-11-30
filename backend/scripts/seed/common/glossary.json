@@ -1,0 +1,80 @@
+[
+  {
+    "name": "공통",
+    "term_type": "CATEGORY",
+    "description": "도메인에 관계없이 쓰는 데이터 관리 용어",
+    "children": [
+      {
+        "name": "데이터 관리 기본",
+        "term_type": "CATEGORY",
+        "description": "데이터 표준 · 품질 · 관리 기본 개념",
+        "children": [
+          {
+            "name": "기준일자",
+            "term_type": "TERM",
+            "description": "데이터가 어느 날짜의 상태를 나타내는지 가리키는 날짜. 적재일시와 다를 수 있다."
+          },
+          {
+            "name": "적재일시",
+            "term_type": "TERM",
+            "description": "원천에서 읽은 데이터를 데이터 플랫폼에 쓴 시각."
+          },
+          {
+            "name": "마스터 데이터",
+            "term_type": "TERM",
+            "description": "고객 · 상품 · 조직처럼 여러 업무가 함께 쓰는 기준 데이터."
+          },
+          {
+            "name": "코드성 데이터",
+            "term_type": "TERM",
+            "description": "미리 정한 값 목록(코드 그룹)으로만 채우는 데이터."
+          },
+          {
+            "name": "논리 삭제",
+            "term_type": "TERM",
+            "description": "행을 지우지 않고 삭제여부를 Y 로 바꿔 숨기는 방식."
+          }
+        ]
+      },
+      {
+        "name": "개인정보 보호",
+        "term_type": "CATEGORY",
+        "description": "개인정보 보호법에 따른 정보 구분",
+        "children": [
+          {
+            "name": "개인정보",
+            "term_type": "TERM",
+            "description": "살아 있는 개인을 알아볼 수 있는 정보(이름 · 연락처 · 주민등록번호 등)."
+          },
+          {
+            "name": "가명정보",
+            "term_type": "TERM",
+            "description": "추가 정보 없이는 특정 개인을 알아볼 수 없게 가명처리한 정보."
+          },
+          {
+            "name": "익명정보",
+            "term_type": "TERM",
+            "description": "다른 정보와 결합해도 개인을 알아볼 수 없는 정보. 개인정보 보호법 적용 대상이 아니다."
+          }
+        ]
+      },
+      {
+        "name": "기간 · 달력",
+        "term_type": "CATEGORY",
+        "description": "날짜와 기간 표현",
+        "children": [
+          {
+            "name": "영업일",
+            "term_type": "TERM",
+            "description": "주말 · 공휴일을 뺀 업무일."
+          },
+          {
+            "name": "회계연도",
+            "term_type": "TERM",
+            "description": "회계 기간의 단위가 되는 1년. 보통 1월 1일 ~ 12월 31일."
+          }
+        ]
+      }
+    ]
+  }
+]

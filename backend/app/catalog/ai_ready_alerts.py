@@ -31,14 +31,14 @@ import contextlib
 import json
 import logging
 import math
-from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from datetime import datetime, timedelta, timezone, tzinfo
 
 from sqlalchemy import or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.alert.models import AlertRule, LineageAlert
 from app.catalog.models import Dataset, DatasetLineage, DatasetTag
+from app.settings.display_tz import display_zone, resolve_display_zone
 
 logger = logging.getLogger(__name__)
 
@@ -58,27 +58,17 @@ SYSTEM_ACTOR = "system"
 _LIVE = ("OPEN", "ACKNOWLEDGED", "DISMISSED")   # 다시 알리지 않는 상태
 LOCK_KEY = 0x41524459         # 주기 점검 잠금 — PostgreSQL advisory lock 키('ARDY')
 LOCK_NAME = "argus_ai_ready_alerts"   # MariaDB GET_LOCK 이름
-DISPLAY_TIMEZONE = "Asia/Seoul"   # 알림 문구의 기한 날짜 시간대(DEF-144)
-
-
-def _display_tz():
-    """알림 문구에 쓰는 표시 시간대 — 화면(한국 사용자 브라우저)과 같은 날짜가 되도록 KST(DEF-144).
-
-    서버(컨테이너)는 보통 UTC 로 돌아 OS 시간대를 쓰면 KST 0~9시 접수분의 기한 날짜가 하루 이르게 나온다.
-    """
-    try:
-        return ZoneInfo(DISPLAY_TIMEZONE)
-    except ZoneInfoNotFoundError:
-        return timezone(timedelta(hours=9), "KST")
+# 알림 문구의 기한 날짜 시간대는 서버 표시 시간대 설정(app/settings/display_tz.py, 기본 Asia/Seoul)을 따른다(DEF-144 · TODO-157).
+# 서버(컨테이너)는 보통 UTC 로 돌아 OS 시간대를 쓰면 KST 0~9시 접수분의 기한 날짜가 하루 이르게 나온다.
 
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _due_date(due: datetime) -> str:
-    """기한 날짜(표시 시간대) — 예: 2026-11-25."""
-    return due.astimezone(_display_tz()).date().isoformat()
+def _due_date(due: datetime, zone: tzinfo | None = None) -> str:
+    """기한 날짜(표시 시간대 ``zone``, 주지 않으면 기본 Asia/Seoul) — 예: 2026-11-25."""
+    return due.astimezone(zone or resolve_display_zone(None)).date().isoformat()
 
 
 def _days_left(due: datetime, now: datetime) -> int:
@@ -251,7 +241,7 @@ async def notify_report_received(session: AsyncSession, comment) -> int:
             continue
         summary = f"{kind} 접수: {ds.name} — {comment.author_name}: {_snippet(comment.content_plain)}"
         if due:
-            summary += f" (기한 {_due_date(due)})"
+            summary += f" (기한 {_due_date(due, await display_zone(session))})"
         await _send(session, LineageAlert(
             alert_type=RECEIVED, severity=rule.severity_override or "INFO", source_dataset_id=ds.id,
             rule_id=rule.id, change_summary=summary[:500],
@@ -362,6 +352,7 @@ async def evaluate_due_alerts(session: AsyncSession, now: datetime | None = None
         select(Dataset).where(Dataset.id.in_(ds_ids))
     )).scalars().all()} if ds_ids else {}
     tags, lineages = await _scope_facts(session, set(datasets))
+    zone = await display_zone(session)
 
     last: dict[tuple[int, int, str], LineageAlert] = {}
     for a in await _latest(session, DUE):
@@ -398,7 +389,7 @@ async def evaluate_due_alerts(session: AsyncSession, now: datetime | None = None
             await _send(session, LineageAlert(
                 alert_type=DUE, severity=rule.severity_override or severity, source_dataset_id=ds.id,
                 rule_id=rule.id,
-                change_summary=f"{head}: {ds.name} — #{c.id} {_snippet(c.content_plain)} (기한 {_due_date(due)})"[:500],
+                change_summary=f"{head}: {ds.name} — #{c.id} {_snippet(c.content_plain)} (기한 {_due_date(due, zone)})"[:500],
                 change_detail=json.dumps({"comment_id": c.id, "stage": stage, "category": c.category,
                                           "status": c.status, "due_at": due}, ensure_ascii=False, default=str),
             ), ds)

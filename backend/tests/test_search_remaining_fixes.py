@@ -62,7 +62,7 @@ async def _seed_dataset(db, **kw) -> int:
     from app.catalog import service
     from app.catalog.schemas import DatasourceCreate
     ds = await service.create_datasource(db, DatasourceCreate(name="m", type="mysql"))
-    d = cm.Dataset(urn=f"{ds.datasource_id}.db.film.dataset", name="db.film", datasource_id=ds.id,
+    d = cm.Dataset(urn=f"urn:argus:dataset:{ds.datasource_id}:db.film", name="db.film", datasource_id=ds.id,
                    origin="DEV", qualified_name=f"{ds.datasource_id}.db.film", status="active", **kw)
     db.add(d)
     await db.commit()

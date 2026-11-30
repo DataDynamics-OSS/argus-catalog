@@ -1,12 +1,12 @@
 // 데이터셋 화면으로 가는 링크와 목록 조건 ↔ 주소(쿼리스트링) 변환.
 //
-// - 상세: `/dashboard/datasets/{id}?tab=<탭>` — 알림·리니지·품질 경고가 알맞은 탭으로 연다(TODO-072).
+// - 상세: `/console/datasets/{id}?tab=<탭>` — 알림·리니지·품질 경고가 알맞은 탭으로 연다(TODO-072).
 // - 목록: 검색어·필터·페이지를 주소에 남겨, 링크로 걸러 들어오거나 상세에서 돌아와도 같은 목록이 보인다(TODO-073).
 //   태그·용어·분류 링크(TODO-075·076)도 이 형식으로 목록을 연다.
 
 import { DATASET_TAB_TOPICS } from "@/features/help/topics"
 
-export const DATASET_LIST_PATH = "/dashboard/datasets"
+export const DATASET_LIST_PATH = "/console/datasets"
 
 /** 데이터셋 상세 탭 이름 — 도움말 주제 표와 같은 목록을 쓴다. */
 export type DatasetTab = keyof typeof DATASET_TAB_TOPICS
@@ -46,6 +46,8 @@ export type DatasetListState = {
   taxonomy: string
   org: string
   system: string
+  /** 소유자 사용자 아이디 — 생성자이거나 소유자 목록에 오른 데이터셋. "내 데이터셋"은 자기 아이디(TODO-084) */
+  owner: string
   page: number
   size: number
 }
@@ -64,6 +66,7 @@ export const EMPTY_LIST_STATE: DatasetListState = {
   taxonomy: "",
   org: "",
   system: "",
+  owner: "",
   page: 1,
   size: DEFAULT_PAGE_SIZE,
 }
@@ -87,6 +90,7 @@ export function parseDatasetListParams(params: URLSearchParams | { get(name: str
     taxonomy: id(params.get("taxonomy")),
     org: id(params.get("org")),
     system: id(params.get("system")),
+    owner: params.get("owner")?.trim().slice(0, 200) ?? "",
     page: Number.isInteger(page) && page > 1 ? page : 1,
     size: PAGE_SIZES.includes(size) ? size : DEFAULT_PAGE_SIZE,
   }
@@ -106,6 +110,7 @@ export function datasetListQuery(state: Partial<DatasetListState>): string {
   if (s.category && s.taxonomy) q.set("taxonomy", s.taxonomy)
   if (s.org) q.set("org", s.org)
   if (s.system) q.set("system", s.system)
+  if (s.owner.trim()) q.set("owner", s.owner.trim())
   if (s.page > 1) q.set("page", String(s.page))
   if (s.size !== DEFAULT_PAGE_SIZE) q.set("size", String(s.size))
   return q.toString()
@@ -121,6 +126,6 @@ export function datasetListHref(state: Partial<DatasetListState>): string {
 export function hasDatasetListFilter(state: DatasetListState): boolean {
   return !!(
     state.q || state.datasource.length || state.origin.length || state.status.length || state.tag.length ||
-    state.term || state.category || state.org || state.system
+    state.term || state.category || state.org || state.system || state.owner
   )
 }

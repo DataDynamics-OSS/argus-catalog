@@ -47,10 +47,10 @@ const REF_PLACEHOLDER: Record<string, string> = {
 
 /** 대상 상세 화면 주소 — 카탈로그에 있는 대상만(데이터셋은 URN·이름으로 찾은 경우) */
 function targetHref(type: string, ref: string, id?: number | null): string | null {
-  if (type === "api") return `/dashboard/apis?api=${encodeURIComponent(ref)}`
-  if (type === "model") return `/dashboard/models/${encodeURIComponent(ref)}`
-  if (type === "agent") return `/dashboard/ai-agents?agent=${encodeURIComponent(ref)}`
-  if (type === "dataset" && id) return `/dashboard/datasets/${id}`
+  if (type === "api") return `/console/apis?api=${encodeURIComponent(ref)}`
+  if (type === "model") return `/console/models/${encodeURIComponent(ref)}`
+  if (type === "agent") return `/console/ai-agents?agent=${encodeURIComponent(ref)}`
+  if (type === "dataset" && id) return `/console/datasets/${id}`
   return null
 }
 

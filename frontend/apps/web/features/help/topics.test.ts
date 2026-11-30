@@ -12,7 +12,7 @@ import {
 const WEB = fileURLToPath(new URL("../../", import.meta.url))
 const PAGES = join(WEB, "../../../docs/modules/ROOT/pages")
 
-/** app/dashboard/**\/page.tsx → 경로 패턴("/dashboard/datasets/[id]") */
+/** app/console/**\/page.tsx → 경로 패턴("/console/datasets/[id]") */
 function dashboardRoutes(): string[] {
   const root = join(WEB, "app")
   const out: string[] = []
@@ -26,7 +26,7 @@ function dashboardRoutes(): string[] {
       }
     }
   }
-  walk(join(root, "dashboard"))
+  walk(join(root, "console"))
   return out.sort()
 }
 
@@ -68,19 +68,19 @@ describe("도움말 주제 — 화면·매뉴얼 대응", () => {
 
 describe("경로 고르기", () => {
   it("고정 세그먼트가 동적 세그먼트보다 우선한다", () => {
-    expect(topicForPath("/dashboard/changes/new")?.id).toBe("change-new")
-    expect(topicForPath("/dashboard/changes/42")?.id).toBe("change-detail")
-    expect(topicForPath("/dashboard/apis/favorites")?.id).toBe("api-favorites")
-    expect(topicForPath("/dashboard/datasets")?.id).toBe("datasets")
-    expect(topicForPath("/dashboard/datasets/123")?.id).toBe("dataset-detail")
-    expect(topicForPath("/dashboard")?.id).toBe("dashboard")
-    expect(topicForPath("/dashboard/")?.id).toBe("dashboard")
+    expect(topicForPath("/console/changes/new")?.id).toBe("change-new")
+    expect(topicForPath("/console/changes/42")?.id).toBe("change-detail")
+    expect(topicForPath("/console/apis/favorites")?.id).toBe("api-favorites")
+    expect(topicForPath("/console/datasets")?.id).toBe("datasets")
+    expect(topicForPath("/console/datasets/123")?.id).toBe("dataset-detail")
+    expect(topicForPath("/console")?.id).toBe("dashboard")
+    expect(topicForPath("/console/")?.id).toBe("dashboard")
   })
 
   it("catch-all 은 한 단계 이상 있어야 맞는다", () => {
-    expect(matchRoute("/dashboard/x/[...slug]", "/dashboard/x/acme/billing")).toBeGreaterThan(0)
-    expect(matchRoute("/dashboard/x/[...slug]", "/dashboard/x")).toBe(-1)
-    expect(matchRoute("/dashboard/datasets/[id]", "/dashboard/datasets/1/extra")).toBe(-1)
+    expect(matchRoute("/console/x/[...slug]", "/console/x/acme/billing")).toBeGreaterThan(0)
+    expect(matchRoute("/console/x/[...slug]", "/console/x")).toBe(-1)
+    expect(matchRoute("/console/datasets/[id]", "/console/datasets/1/extra")).toBe(-1)
   })
 
   it("맞는 주제가 없으면 매뉴얼 첫 쪽", () => {
@@ -89,13 +89,13 @@ describe("경로 고르기", () => {
   })
 
   it("화면이 지정한 주제가 경로보다 우선한다", () => {
-    const r = resolveHelp("/dashboard/datasets/7", "dataset-quality")
+    const r = resolveHelp("/console/datasets/7", "dataset-quality")
     expect(r.url).toBe(`${MANUAL_BASE}/catalog/quality.html#help-dataset-quality`)
-    expect(resolveHelp("/dashboard/datasets/7", "없는-주제").id).toBe("dataset-detail")
+    expect(resolveHelp("/console/datasets/7", "없는-주제").id).toBe("dataset-detail")
   })
 
   it("플러그인 화면은 도움말 지정이 없으면 플러그인 사용 안내", () => {
-    expect(resolveHelp("/dashboard/x/acme/billing", null).url).toBe(`${MANUAL_BASE}/plugin/usage.html`)
+    expect(resolveHelp("/console/x/acme/billing", null).url).toBe(`${MANUAL_BASE}/plugin/usage.html`)
   })
 
   it("한글 앵커는 인코딩한다", () => {

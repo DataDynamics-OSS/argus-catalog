@@ -9,6 +9,7 @@
 - 연결: 카탈로그에 데이터 소스를 SYNC(수집) / QUERY(엔진 조회)로 연결·해제
 - 데이터 소스 기준: 연결된 카탈로그 목록, 엔진 카탈로그 탐색(Trino), 원천 매핑된 경로
 - 수동 데이터셋 원천 매핑(TODO-CAT-001): 미리보기 · 저장 · 해제 · 다시 확인 · 원천 스키마 가져오기
+- Excel 일괄 등록(TODO-CAT-008): 서식 · 내보내기 · 가져오기(미리 보기 / 등록) — 데이터셋 생성 권한
 
 변경은 감사 로그(``catalogs`` 분류)에 남긴다.
 """
@@ -18,7 +19,8 @@ from __future__ import annotations
 import logging
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit.service import record as audit_record
@@ -38,7 +40,7 @@ from app.catalog.schemas import (
 )
 from app.core.auth import CurrentUser, TokenUser
 from app.core.database import get_session
-from app.permissions.router import require_any_feature_granted
+from app.permissions.router import require_any_feature_granted, require_dataset_create
 
 logger = logging.getLogger(__name__)
 
@@ -103,10 +105,19 @@ async def update_catalog(user: CatalogManager, catalog_id: int, req: CatalogUpda
         resp = await svc.update_catalog(session, catalog_id, req)
     except (svc.CatalogNotFoundError, svc.CatalogConflictError) as e:
         raise _http(e)
-    detail = req.model_dump(exclude_none=True)
+    # 바뀐 필드만 {old, new} 로 — 사용자 · 권한 감사와 같은 모양(DEF-CAT-003)
+    changes = {}
+    for f in ("name", "summary", "description", "owner"):
+        old, new = getattr(before, f, None), getattr(resp, f, None)
+        if (old or None) != (new or None):
+            changes[f] = {"old": old, "new": new}
     if "system_id" in req.model_fields_set:
-        detail["system"] = {"before": before.system_name if before else None, "after": resp.system_name}
-    await _audit(session, user, "catalog.modify", resp.catalog_key, f"카탈로그 수정: {resp.name}", detail)
+        old, new = (before.system_name if before else None), resp.system_name
+        if old != new:
+            changes["system"] = {"old": old, "new": new}
+    if changes:
+        await _audit(session, user, "catalog.modify", resp.catalog_key,
+                     f"카탈로그 수정: {resp.name} ({', '.join(changes)})", {"changes": changes})
     return resp
 
 
@@ -257,3 +268,110 @@ async def import_source_schema(user: CatalogManager, dataset_id: int, session: A
                  f"원천 스키마 가져오기: 데이터셋 {dataset_id} (추가 {result['added']}, 타입 변경 {result['updated']})",
                  result)
     return result
+
+
+# ---------------------------------------------------------------------------
+# Excel 일괄 등록 (TODO-CAT-008, design/dataset-bulk-import-design.md)
+# ---------------------------------------------------------------------------
+
+_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def _xlsx_response(content: bytes, filename: str) -> Response:
+    from urllib.parse import quote
+
+    return Response(content=content, media_type=_XLSX, headers={
+        "Content-Disposition": f"attachment; filename=\"dataset-bulk.xlsx\"; filename*=UTF-8''{quote(filename)}"})
+
+
+@router.get("/bulk/datasets/template.xlsx")
+async def bulk_dataset_template(_user: CurrentUser):
+    """데이터셋 · 컬럼 일괄 등록 빈 서식(드롭다운 목록 · 안내 시트 포함)."""
+    import asyncio
+
+    from app.catalog import bulk_xlsx
+
+    return _xlsx_response(await asyncio.to_thread(bulk_xlsx.build_workbook), "데이터셋_일괄등록_서식.xlsx")
+
+
+@router.get("/catalogs/{catalog_id}/datasets/export.xlsx")
+async def export_catalog_datasets(
+    catalog_id: int, _user: CurrentUser, session: AsyncSession = Depends(get_session),
+    manual: bool = Query(False, description="수동(직접 등록) 데이터셋만"),
+    ids: str | None = Query(None, description="데이터셋 ID 목록(쉼표 구분) — 고른 데이터셋만"),
+):
+    """카탈로그의 데이터셋을 일괄 등록 서식 그대로 내려받는다(고쳐서 다시 올릴 수 있음). 지워진 데이터셋은 뺀다."""
+    import asyncio
+
+    from app.catalog import bulk_import, bulk_xlsx
+
+    id_list: list[int] | None = None
+    if ids:
+        try:
+            id_list = [int(x) for x in ids.split(",") if x.strip()]
+        except ValueError:
+            raise HTTPException(status_code=422, detail="ids 는 쉼표로 구분한 정수여야 합니다.") from None
+    try:
+        d_rows, c_rows = await bulk_import.export_rows(session, catalog_id, manual_only=manual, ids=id_list)
+    except svc.CatalogNotFoundError as e:
+        raise _http(e)
+    catalog = await svc.get_catalog(session, catalog_id)
+    content = await asyncio.to_thread(bulk_xlsx.build_workbook, d_rows, c_rows)
+    return _xlsx_response(content, f"{catalog.name if catalog else catalog_id}_데이터셋.xlsx")
+
+
+@router.post("/catalogs/{catalog_id}/datasets/import", response_model=None)
+async def import_catalog_datasets(
+    catalog_id: int,
+    current: CurrentUser,
+    _perm=Depends(require_dataset_create),
+    file: UploadFile = File(..., description="일괄 등록 서식(.xlsx)"),
+    dry_run: bool = Query(True, description="true 면 저장하지 않고 검증 결과만"),
+    mode: str = Query("skip", pattern="^(skip|fill_empty|overwrite)$",
+                      description="이미 있는 데이터셋 — skip(건너뛰기) · fill_empty(빈 칸만 채우기) · overwrite(덮어쓰기)"),
+    session: AsyncSession = Depends(get_session),
+):
+    """Excel 로 데이터셋 · 컬럼 일괄 등록. 데이터셋 생성 권한이 필요하고, 기존 데이터셋은 데이터셋마다 수정 권한을 본다.
+
+    데이터셋 하나씩 독립 반영한다(하나가 실패해도 나머지 반영). 파일 형식 · 크기 · 필수 시트/머리글 오류는 400,
+    카탈로그가 없으면 404, 수집 데이터 소스 없는 카탈로그 · 같은 카탈로그 동시 등록은 409.
+    """
+    import asyncio
+
+    from app.catalog import bulk_import, bulk_xlsx
+
+    data = await file.read(bulk_xlsx.MAX_FILE_BYTES + 1)
+    try:
+        parsed = await asyncio.to_thread(bulk_xlsx.read_workbook, data)
+    except bulk_xlsx.BulkFileError as e:
+        logger.info("일괄 등록 파일 거절: user=%s catalog_id=%d file=%s reason=%s",
+                    current.username, catalog_id, file.filename, e)
+        raise HTTPException(status_code=400, detail=str(e)) from None
+
+    async def plan():
+        try:
+            return await bulk_import.build_plan(session, catalog_id, parsed, mode, current)  # type: ignore[arg-type]
+        except svc.CatalogNotFoundError as e:
+            raise _http(e) from None
+        except bulk_import.PlanError as e:
+            raise HTTPException(status_code=409, detail=str(e)) from None
+
+    if dry_run:
+        return (await plan()).response(dry_run=True)
+
+    lock = bulk_import.catalog_lock(catalog_id)
+    if lock.locked():
+        raise HTTPException(status_code=409, detail="이 카탈로그에 다른 일괄 등록이 진행 중입니다. 끝난 뒤 다시 시도하세요.")
+    async with lock:
+        p = await plan()
+        await bulk_import.apply_plan(session, p, current)
+        resp = p.response(dry_run=False)
+    s = resp.summary
+    logger.info("일괄 등록: user=%s catalog_id=%d file=%s mode=%s created=%d updated=%d failed=%d",
+                current.username, catalog_id, file.filename, mode, s.created, s.updated, s.failed)
+    await _audit(session, current, "datasets.bulk_import", p.catalog_key,
+                 f"데이터셋 일괄 등록: {p.catalog_name} — 생성 {s.created} · 갱신 {s.updated} · 실패 {s.failed}",
+                 {"file": file.filename, "size": len(data), "mode": mode, "summary": s.model_dump(),
+                  "datasets": [{"path": r.path, "action": r.action, "dataset_id": r.dataset_id}
+                               for r in resp.results if r.action != "unchanged"][:1000]})
+    return resp

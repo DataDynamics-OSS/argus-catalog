@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "argus-catalog-query-service"
+version = "1.0.0"
+description = "쿼리 수집(저장 전용) API + 배치(lineage/relationship) 서비스 — query_history 를 읽어 카탈로그에 lineage·관계를 채운다"
+license = {text = "Apache-2.0"}
+authors = [{name = "Data Dynamics Inc."}]
+requires-python = ">=3.10"
+dependencies = [
+    "argus-sql-parse",               # SQL 파싱 (lineage/조인키)
+    "argus-relationship-analyzer",   # 관계 배치(analyze/rollup) 재사용
+    "fastapi>=0.100",
+    "uvicorn>=0.23",
+    "pydantic>=2.0",
+    "sqlalchemy>=2.0",
+    "psycopg2-binary>=2.9",
+    "pymysql>=1.1",
+    "requests>=2.31",                # Impala Cloudera Manager 폴러용
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0",
+    "ruff>=0.4",
+    "httpx>=0.24",                   # FastAPI TestClient
+]
+
+[project.scripts]
+query-service = "query_service.main:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

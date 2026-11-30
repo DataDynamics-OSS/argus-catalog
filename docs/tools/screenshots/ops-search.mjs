@@ -12,12 +12,12 @@ const P = 'ops-search';
 const token = await apiToken();
 const emb = await api(token, 'GET', '/settings/embedding');
 const { browser, page } = await open();
-const search = q => goto(page, `/dashboard/search?q=${encodeURIComponent(q)}`);
+const search = q => goto(page, `/console/search?q=${encodeURIComponent(q)}`);
 const header = () => page.getByPlaceholder(/이름·설명·의미로 데이터셋 검색/);
 
 try {
   // 헤더 검색창에 검색어 입력(대시보드에서, Enter 누르기 전)
-  await goto(page, '/dashboard');
+  await goto(page, '/console');
   await header().click();
   await header().fill('대여');
   await settle(page, 300);
@@ -25,7 +25,7 @@ try {
 
   // 데이터셋 행 — 물리명 · 논리명 · 요약, 키워드 매칭
   await header().press('Enter');
-  await page.waitForURL(/\/dashboard\/search/);
+  await page.waitForURL(/\/console\/search/);
   await settle(page);
   await page.mouse.move(700, 40);
   await shot(page, `${P}/results-keyword`);
@@ -48,14 +48,14 @@ try {
   // 용어집 결과를 눌러 이동 — 해당 분류가 선택됨
   await search('대여');
   await page.getByText('대여점포', { exact: true }).first().click();
-  await page.waitForURL(/\/dashboard\/glossary/);
+  await page.waitForURL(/\/console\/glossary/);
   await settle(page);
   await shot(page, `${P}/goto-glossary`);
 
   // AI Agent 결과를 눌러 이동 — 에이전트 상세
   await search('대여');
   await page.getByText('대여 고객지원 에이전트', { exact: true }).first().click();
-  await page.waitForURL(/\/dashboard\/ai-agents/);
+  await page.waitForURL(/\/console\/ai-agents/);
   await settle(page, 1200);
   await shot(page, `${P}/goto-agent`);
 
@@ -68,7 +68,7 @@ try {
   await shot(page, `${P}/no-results`);
 
   // 임베딩 모델 선택 — 384차원 모델, 다국어 모델이 기본 (목록만 펼치고 저장하지 않는다)
-  await goto(page, '/dashboard/settings?tab=embedding');
+  await goto(page, '/console/settings?tab=embedding');
   await page.getByRole('combobox').filter({ hasText: /MiniLM|bge|all-minilm/ }).first().click();
   await settle(page, 300);
   await shot(page, `${P}/model-options`);
@@ -89,7 +89,7 @@ try {
     await shot(page, `${P}/korean-semantic`);
 
     // 백필 완료 — 커버리지 100%, 제공자 · 모델 표시
-    await goto(page, '/dashboard/settings?tab=embedding');
+    await goto(page, '/console/settings?tab=embedding');
     await shot(page, `${P}/backfill`);
 
     if (emb.auto_on_write) {

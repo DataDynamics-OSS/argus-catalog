@@ -34,6 +34,7 @@ async def _make_session():
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     models = (
         cm.Datasource, cm.Dataset, cm.DatasetSchema, cm.DatasetLineage,
+        cm.DatasetDistribution,  # export 목록이 노출 항목 '배포본'을 싣는다(TODO-096 HARVEST 미러)
         CatalogConfiguration, fm.FederatedInstance, fm.FederationSyncRun, Permission,
     )
     async with engine.begin() as conn:
@@ -54,9 +55,9 @@ async def _seed_with_import(db) -> dict[str, int]:
                         type=_IMPORT_DS_TYPE, origin="PROD")
     db.add_all([local, imp])
     await db.commit()
-    own = cm.Dataset(urn="mysql-a.t.dataset", name="t", datasource_id=local.id,
+    own = cm.Dataset(urn="urn:argus:dataset:mysql-a:t", name="t", datasource_id=local.id,
                      status="active", origin="PROD")
-    copied = cm.Dataset(urn="fed-imp.peer_t.dataset", name="peer_t", datasource_id=imp.id,
+    copied = cm.Dataset(urn="urn:argus:dataset:fed-imp:peer_t", name="peer_t", datasource_id=imp.id,
                         status="active", origin="PROD")
     db.add_all([own, copied])
     await db.commit()
@@ -91,7 +92,7 @@ async def _test_import_excluded() -> None:
             assert await visibility.is_dataset_exportable(db, ids["own"])
 
             page = await build_export_datasets(db, limit=100, offset=0)
-            assert {it.urn for it in page.items} == {"mysql-a.t.dataset"}
+            assert {it.urn for it in page.items} == {"urn:argus:dataset:mysql-a:t"}
             assert page.total == 1
 
             # 한쪽 끝이 import 사본인 리니지 엣지도 노출하지 않는다

@@ -1,0 +1,7 @@
+# argus-catalog-quality-worker.target — argus-catalog-quality-worker 서비스 묶음. systemctl start argus-catalog-quality-worker.target 으로 모두 올립니다.
+[Unit]
+Description=Argus Catalog Quality Worker (all services)
+Wants=argus-catalog-quality-worker.service
+
+[Install]
+WantedBy=multi-user.target

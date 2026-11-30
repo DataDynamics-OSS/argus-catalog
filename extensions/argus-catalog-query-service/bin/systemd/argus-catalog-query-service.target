@@ -1,0 +1,7 @@
+# argus-catalog-query-service.target — argus-catalog-query-service 서비스 묶음. systemctl start argus-catalog-query-service.target 으로 모두 올립니다.
+[Unit]
+Description=Argus Catalog Query Service (all services)
+Wants=argus-catalog-query-service.service
+
+[Install]
+WantedBy=multi-user.target

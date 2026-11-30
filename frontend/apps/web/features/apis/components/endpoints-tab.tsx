@@ -105,7 +105,7 @@ const isAbsoluteUrl = (u: string) => /^https?:\/\//i.test(u)
  * 호출(Try-it)에 쓸 서버 주소 목록 — 직접 지정한 Base URL 을 먼저, 상대 경로 서버(/v1 등)는
  * 절대 Base URL 기준으로 풀어서 쓰고 풀 수 없으면 뺀다(상대 주소로는 호출할 수 없음).
  */
-function callServerOptions(api: ApiDetail): string[] {
+export function callServerOptions(api: ApiDetail): string[] {
   const base = (api.base_url ?? "").trim()
   const absBase = isAbsoluteUrl(base) ? base : null
   const out: string[] = []
@@ -419,7 +419,7 @@ export function EndpointsTab({ api, credentials, endpointFilter, hideHeader, can
         <p className="flex items-center gap-1 text-xs">
           <Info className="h-3.5 w-3.5 shrink-0" />
           즐겨찾기한 엔드포인트 중 {missingFavCount}개가 현재 목록에 없습니다(스펙 변경·경로 수정 등).
-          <Link href="/dashboard/apis/favorites" className="text-primary hover:underline">즐겨찾기 화면에서 정리</Link>
+          <Link href="/console/apis/favorites" className="text-primary hover:underline">즐겨찾기 화면에서 정리</Link>
         </p>
       )}
     </div>

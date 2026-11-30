@@ -30,9 +30,16 @@ from app.permissions.router import (
     require_any_feature_granted,
     require_feature_granted,
 )
+from app.settings.display_tz import (
+    DISPLAY_TIMEZONE_KEY,
+    check_display_timezone,
+    display_timezone_name,
+)
 from app.settings.mail import EmailConfig, load_mail_config, send_mail
 from app.settings.notify import NotifyConfig, load_notify_config, send_notify
 from app.settings.service import (
+    BRANDING_DEFAULT_PORTAL_NOTICE,
+    BRANDING_DEFAULT_PORTAL_TITLE,
     BRANDING_DEFAULT_TITLE,
     DATASET_CREATE_BY_USERS_KEY,
     config_sources,
@@ -461,12 +468,20 @@ async def update_change_config(_guard: AdminUser,
 class CatalogPolicyConfig(BaseModel):
     # 꺼짐(기본): 관리자와 동기화 계정만 데이터셋을 직접 등록. 켜면 일반 사용자도(기능 권한 datasets.create 적용)
     dataset_create_by_users: bool = False
+    # 서버 표시 시간대(TODO-157) — 알림 · 리포트 등 서버가 만드는 글의 시각. 보내지 않으면(None) 저장할 때 그대로 둔다
+    display_timezone: str | None = Field(default=None, max_length=64)
+
+    @field_validator("display_timezone")
+    @classmethod
+    def _check_tz(cls, v: str | None) -> str | None:
+        return None if v is None else check_display_timezone(v)
 
 
 @router.get("/catalog", response_model=CatalogPolicyConfig)
 async def get_catalog_policy_config(_guard: AdminUser, session: AsyncSession = Depends(get_session)):
     """카탈로그 정책 설정 반환."""
-    return CatalogPolicyConfig(dataset_create_by_users=await dataset_create_by_users_enabled(session))
+    return CatalogPolicyConfig(dataset_create_by_users=await dataset_create_by_users_enabled(session),
+                               display_timezone=await display_timezone_name(session))
 
 
 @router.put("/catalog")
@@ -475,10 +490,12 @@ async def update_catalog_policy_config(_guard: AdminUser,
     session: AsyncSession = Depends(get_session),
 ):
     """카탈로그 정책 설정을 저장한다."""
-    await update_config(session, "catalog", {
-        DATASET_CREATE_BY_USERS_KEY: str(body.dataset_create_by_users).lower(),
-    }, actor=_guard)
-    logger.info("카탈로그 설정 저장됨: dataset_create_by_users=%s", body.dataset_create_by_users)
+    items = {DATASET_CREATE_BY_USERS_KEY: str(body.dataset_create_by_users).lower()}
+    if body.display_timezone is not None:
+        items[DISPLAY_TIMEZONE_KEY] = body.display_timezone
+    await update_config(session, "catalog", items, actor=_guard)
+    logger.info("카탈로그 설정 저장됨: dataset_create_by_users=%s, display_timezone=%s",
+                body.dataset_create_by_users, body.display_timezone)
     return {"status": "ok", "message": "Catalog configuration saved"}
 
 
@@ -491,8 +508,13 @@ class BrandingConfig(BaseModel):
     subtitle: str = Field(default="", max_length=80)
     # 비우면 데이터셋 목록(카드 보기). http(s):// 는 새 탭, / 로 시작하면 화면 안에서 이동.
     link_url: str = Field(default="", max_length=1000)
+    # 사용자 포털(/portal) 헤더 · 탭 제목(TODO-UI-012). 관리 콘솔은 제품명(title)을 쓴다.
+    portal_title: str = Field(default=BRANDING_DEFAULT_PORTAL_TITLE, max_length=60)
+    # 사용자 포털 헤더 맨 위 안내 띠(TODO-UI-023) — 끄면 띠를 숨기고, 문구가 비면 기본 문구.
+    portal_notice_enabled: bool = True
+    portal_notice: str = Field(default=BRANDING_DEFAULT_PORTAL_NOTICE, max_length=200)
 
-    @field_validator("title", "subtitle", "link_url")
+    @field_validator("title", "subtitle", "link_url", "portal_title", "portal_notice")
     @classmethod
     def _strip(cls, v: str) -> str:
         return v.strip()
@@ -506,7 +528,8 @@ class BrandingConfig(BaseModel):
         return v
 
 
-_BRANDING_KEYS = {"title": "branding_title", "subtitle": "branding_subtitle", "link_url": "branding_link_url"}
+_BRANDING_KEYS = {"title": "branding_title", "subtitle": "branding_subtitle", "link_url": "branding_link_url",
+                  "portal_title": "branding_portal_title", "portal_notice": "branding_portal_notice"}
 
 
 async def _load_branding(session: AsyncSession) -> BrandingConfig:
@@ -515,6 +538,9 @@ async def _load_branding(session: AsyncSession) -> BrandingConfig:
         title=cfg.get("branding_title", "").strip() or BRANDING_DEFAULT_TITLE,
         subtitle=cfg.get("branding_subtitle", "Data Dynamics Inc").strip(),
         link_url=cfg.get("branding_link_url", "").strip(),
+        portal_title=cfg.get("branding_portal_title", "").strip() or BRANDING_DEFAULT_PORTAL_TITLE,
+        portal_notice_enabled=cfg.get("branding_portal_notice_enabled", "true").strip().lower() != "false",
+        portal_notice=cfg.get("branding_portal_notice", "").strip() or BRANDING_DEFAULT_PORTAL_NOTICE,
     )
 
 
@@ -535,12 +561,16 @@ async def update_branding_config(_guard: AdminUser,
     body: BrandingConfig,
     session: AsyncSession = Depends(get_session),
 ):
-    """사이드바 브랜드를 저장한다. 제품명이 비면 기본값(Argus Catalog)으로 저장."""
+    """사이드바 브랜드를 저장한다. 제품명 · 포털 이름 · 포털 안내 문구가 비면 기본값으로 저장."""
     body.title = body.title or BRANDING_DEFAULT_TITLE
+    body.portal_title = body.portal_title or BRANDING_DEFAULT_PORTAL_TITLE
+    body.portal_notice = body.portal_notice or BRANDING_DEFAULT_PORTAL_NOTICE
     await update_config(session, "branding", {
-        _BRANDING_KEYS[k]: getattr(body, k) for k in _BRANDING_KEYS
+        **{_BRANDING_KEYS[k]: getattr(body, k) for k in _BRANDING_KEYS},
+        "branding_portal_notice_enabled": "true" if body.portal_notice_enabled else "false",
     }, actor=_guard)
-    logger.info("사이드바 브랜드 저장됨: title=%s, subtitle=%s, link_url=%s", body.title, body.subtitle, body.link_url)
+    logger.info("사이드바 브랜드 저장됨: title=%s, subtitle=%s, link_url=%s, portal_title=%s, portal_notice_enabled=%s",
+                body.title, body.subtitle, body.link_url, body.portal_title, body.portal_notice_enabled)
     return body
 
 

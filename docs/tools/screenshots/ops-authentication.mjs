@@ -87,7 +87,7 @@ try {
       await login(page, KC_ADMIN, KC_ADMIN);
 
       // 인증 방식이 Keycloak OIDC (SSO) 인 인증 설정 — 사이드바를 뺀 본문 왼쪽 920px(화면만 열고 저장하지 않는다)
-      await goto(page, '/dashboard/settings?tab=auth');
+      await goto(page, '/console/settings?tab=auth');
       await page.getByText('Keycloak OIDC (SSO)').first().waitFor();
       await settle(page, 800);
       const height = Math.max(VIEWPORT.height, await page.evaluate(() => document.documentElement.scrollHeight));

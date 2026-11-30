@@ -51,7 +51,7 @@ async function freeze(page, statsBody, summaryBody) {
 
 /** 대시보드를 열고 카드가 그려질 때까지 기다린다(개발 서버에서는 첫 화면이 늦게 그려질 수 있다). */
 async function openDashboard(page) {
-  await goto(page, '/dashboard');
+  await goto(page, '/console');
   await page.locator('[data-slot="card-title"]').first().waitFor({ timeout: 30000 });
   await settle(page, 500);
 }
@@ -141,7 +141,7 @@ try {
 
   // 최근 데이터셋에서 이름을 눌러 상세 화면으로 이동
   await c.locator('tr', { hasText: 'Sakila (MySQL)' }).first().getByRole('link').click();
-  await page.waitForURL(/\/dashboard\/datasets\/\d+/);
+  await page.waitForURL(/\/console\/datasets\/\d+/);
   await settle(page, 1200);
   await shot(page, `${AREA}/recent-to-detail`);
 

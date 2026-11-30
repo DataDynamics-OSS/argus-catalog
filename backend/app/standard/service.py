@@ -536,7 +536,33 @@ async def code_group_usage(session: AsyncSession, group_id: int) -> StandardUsag
         .where(StandardDomain.code_group_id == group_id).order_by(StandardDomain.domain_name)
     )).all()
     vc = (await session.execute(select(func.count(CodeValue.id)).where(CodeValue.code_group_id == group_id))).scalar() or 0
-    return StandardUsage(domains=[UsageRef(id=i, name=n) for i, n in rows], value_count=vc)
+    definitions, rules = await _code_group_quality_refs(session, group_id)
+    return StandardUsage(domains=[UsageRef(id=i, name=n) for i, n in rows], value_count=vc,
+                         quality_definitions=definitions, quality_rules=rules)
+
+
+async def _code_group_quality_refs(session: AsyncSession, group_id: int) -> tuple[list[UsageRef], list[UsageRef]]:
+    """이 코드 그룹을 허용 값으로 가리키는 품질 지표와, 지표에 할당되지 않은 품질 규칙(TODO-160).
+
+    연결은 기대값 JSON(``{"code_group_id": N}``)이라 후보를 LIKE 로 좁힌 뒤 ``rule_sql.code_group_ref`` 로 정확히 맞춘다."""
+    from app.quality.models import QualityDefinition, QualityRule
+    from app.quality.rule_sql import code_group_ref
+
+    like = '%"code_group_id"%'
+    defs = (await session.execute(
+        select(QualityDefinition.id, QualityDefinition.name, QualityDefinition.expected_value)
+        .where(QualityDefinition.check_type == "ACCEPTED_VALUES", QualityDefinition.expected_value.like(like, escape="\\"))
+        .order_by(QualityDefinition.name)
+    )).all()
+    rules = (await session.execute(
+        select(QualityRule.id, QualityRule.rule_name, QualityRule.expected_value, Dataset.name)
+        .join(Dataset, Dataset.id == QualityRule.dataset_id)
+        .where(QualityRule.check_type == "ACCEPTED_VALUES", QualityRule.definition_id.is_(None),
+               QualityRule.expected_value.like(like, escape="\\"))
+        .order_by(Dataset.name, QualityRule.rule_name)
+    )).all()
+    return ([UsageRef(id=i, name=n) for i, n, e in defs if code_group_ref(e) == group_id],
+            [UsageRef(id=i, name=f"{ds} · {n}") for i, n, e, ds in rules if code_group_ref(e) == group_id])
 
 
 async def _get_code_value(session: AsyncSession, value_id: int):
@@ -1339,6 +1365,10 @@ async def _log_change(
         entity_type=entity_type, entity_id=entity_id, change_type=change_type,
         field_name=field_name, old_value=old_value, new_value=new_value, changed_by=actor,
     ))
+    # 품질 규칙의 도메인을 표준 용어 · 분류어로 정하는 표를 곧 다시 읽게 한다 (TODO-091)
+    from app.quality.standard_domains import request_refresh
+
+    request_refresh()
 
 
 def _dictionary_scope(dictionary_id: int):

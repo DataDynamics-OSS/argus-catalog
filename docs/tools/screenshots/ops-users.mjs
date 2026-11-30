@@ -12,7 +12,7 @@ const { browser, page } = await open();
 const row = username => page.locator('tbody tr').filter({ has: page.getByText(username, { exact: true }) });
 
 async function openList() {
-  await goto(page, '/dashboard/users');
+  await goto(page, '/console/users');
   await page.locator('tbody tr').first().waitFor();
   await page.mouse.move(700, 30); // 행 위에 마우스가 올라가 강조되지 않게
   await settle(page, 500);

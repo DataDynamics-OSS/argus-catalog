@@ -225,7 +225,7 @@ class ModelDetailResponse(BaseModel):
     catalog: CatalogModelDetail | None = None
     download_count: int = 0
     created_by: str | None = None
-    # MLflow 모델 파일 브라우저(``/dashboard/mlflow-files``) 기준 경로 — 저장소가 그 루트 밖이면 None
+    # MLflow 모델 파일 브라우저(``/console/mlflow-files``) 기준 경로 — 저장소가 그 루트 밖이면 None
     files_path: str | None = None
 
 

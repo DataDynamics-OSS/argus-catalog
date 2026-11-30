@@ -22,7 +22,7 @@ frontend/apps/web/plugins/
 [source,ts]
 ----
 export interface PluginScreen {
-  slug: string                 // /dashboard/x/<slug> 로 매핑. 예: "acme/billing"
+  slug: string                 // /console/x/<slug> 로 매핑. 예: "acme/billing"
   component: ComponentType     // 렌더링할 화면 컴포넌트
 }
 
@@ -94,7 +94,7 @@ export const acmePlugin: ArgusPlugin = {
         {
           id: "acme-billing",
           title: "정산",
-          url: "/dashboard/x/acme/billing",    // /dashboard/x/<slug>
+          url: "/console/x/acme/billing",    // /console/x/<slug>
           icon: "Receipt",
         },
       ],
@@ -108,9 +108,9 @@ export const acmePlugin: ArgusPlugin = {
 
 [IMPORTANT]
 ====
-메뉴 `url` 의 `/dashboard/x/` 뒤 경로와 화면 `slug` 가 *정확히 일치* 해야 합니다.
+메뉴 `url` 의 `/console/x/` 뒤 경로와 화면 `slug` 가 *정확히 일치* 해야 합니다.
 
-* `url: "/dashboard/x/acme/billing"`
+* `url: "/console/x/acme/billing"`
 * `slug: "acme/billing"`
 ====
 
@@ -127,7 +127,7 @@ const plugins: ArgusPlugin[] = [
 ]
 ----
 
-이게 전부입니다. 사이드바에 메뉴가 뜨고, 클릭하면 `/dashboard/x/acme/billing` 호스트
+이게 전부입니다. 사이드바에 메뉴가 뜨고, 클릭하면 `/console/x/acme/billing` 호스트
 라우트가 `BillingScreen` 을 렌더합니다. 고객 환경별로 켜고 끄는 방법은
 xref:plugin/configuration.adoc[플러그인 설정·배포] 에서 다룹니다.
 

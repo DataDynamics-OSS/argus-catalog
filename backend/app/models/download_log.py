@@ -13,10 +13,10 @@
 import logging
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.models import ModelDownloadLog, ModelVersion
+from app.models.models import ModelDownloadLog, ModelVersion, RegisteredModel
 
 logger = logging.getLogger(__name__)
 
@@ -29,12 +29,20 @@ async def log_download(
     client_ip: str | None = None,
     user_agent: str | None = None,
 ) -> None:
-    """모델 다운로드 이벤트를 기록한다.
+    """모델 다운로드 이벤트를 기록하고 모델의 누적 다운로드 수(``download_count``)를 1 올린다.
 
+    누적 수는 DB 에서 원자적으로(``+ 1``) 올리고 ``updated_at`` 은 그대로 둔다(다운로드는 내용 변경이 아님 —
+    수정순 목록이 흔들리지 않게). 목록 · 상세 · 통계는 로그를 GROUP BY 하지 않고 이 컬럼을 읽는다(DEF-MDL-001).
     user_agent 는 500자로 잘라낸다. 커밋 실패는 로깅·세션 롤백만 하고 전파하지 않는다 —
     다운로드 로깅이 주 요청 흐름을 깨뜨려서는 안 된다.
     """
     try:
+        await session.execute(
+            update(RegisteredModel)
+            .where(RegisteredModel.name == model_name)
+            .values(download_count=RegisteredModel.download_count + 1, updated_at=RegisteredModel.updated_at)
+            .execution_options(synchronize_session=False)
+        )
         entry = ModelDownloadLog(
             model_name=model_name,
             version=version,
@@ -55,18 +63,24 @@ async def log_download(
 
 
 async def get_total_download_count(session: AsyncSession) -> int:
-    """전체 모델의 총 다운로드 수를 반환."""
-    result = await session.execute(select(func.count()).select_from(ModelDownloadLog))
-    return result.scalar() or 0
-
-
-async def get_download_count_by_model(session: AsyncSession) -> dict[str, int]:
-    """모델별 총 다운로드 수를 반환."""
+    """삭제되지 않은 모델의 누적 다운로드 수 합계(모델별 ``download_count`` 합 — 로그 전체를 세지 않는다)."""
     result = await session.execute(
-        select(ModelDownloadLog.model_name, func.count())
-        .group_by(ModelDownloadLog.model_name)
-        .order_by(func.count().desc())
+        select(func.coalesce(func.sum(RegisteredModel.download_count), 0))
+        .where(RegisteredModel.status != "deleted")
     )
+    return int(result.scalar() or 0)
+
+
+async def get_download_count_by_model(session: AsyncSession, limit: int | None = None) -> dict[str, int]:
+    """삭제되지 않은 모델별 누적 다운로드 수(많은 순, 0 제외). ``limit`` 이 있으면 상위 N개만."""
+    query = (
+        select(RegisteredModel.name, RegisteredModel.download_count)
+        .where(RegisteredModel.status != "deleted", RegisteredModel.download_count > 0)
+        .order_by(RegisteredModel.download_count.desc(), RegisteredModel.name)
+    )
+    if limit:
+        query = query.limit(limit)
+    result = await session.execute(query)
     return {name: count for name, count in result.all()}
 
 

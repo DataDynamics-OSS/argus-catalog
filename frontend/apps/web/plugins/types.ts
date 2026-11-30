@@ -10,7 +10,7 @@ import type { MenuGroup } from "@/types/menu"
 import type { FeatureEntry } from "@/lib/permission-registry"
 
 export interface PluginScreen {
-  /** /dashboard/x/<slug> 로 매핑되는 경로. 예: "acme/billing" → /dashboard/x/acme/billing */
+  /** /console/x/<slug> 로 매핑되는 경로. 예: "acme/billing" → /console/x/acme/billing */
   slug: string
   /** 렌더링할 화면 컴포넌트. 보통 "use client" 컴포넌트. */
   component: ComponentType

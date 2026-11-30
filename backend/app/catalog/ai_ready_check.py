@@ -39,6 +39,7 @@ from app.catalog.models import (
     SchemaSnapshot,
     System,
 )
+from app.core import urn as urn_mod
 
 logger = logging.getLogger(__name__)
 
@@ -233,6 +234,7 @@ class _Facts:
     datasource_name: str | None = None
     org_name: str | None = None
     manual: bool = False                                             # 직접 등록 카탈로그의 수동 데이터셋(TODO-CAT-001)
+    source_map: str | None = None                                   # 수동 데이터셋의 원천 매핑 "데이터 소스 › 경로"(TODO-CAT-006)
     columns: int = 0
     described: int = 0
     undescribed: set[str] = field(default_factory=set)              # 설명이 없는 컬럼 경로
@@ -284,6 +286,17 @@ async def _load_context(session: AsyncSession, datasets: list[Dataset], *, with_
         facts[ds_id].datasource_name = src_name
         facts[ds_id].manual = src_type == MANUAL_DATASOURCE_TYPE
         facts[ds_id].org_name = org_name
+
+    # 수동 데이터셋의 원천 매핑 — 매핑하면 품질 진단 · 프로파일이 원천을 읽는다(TODO-CAT-006)
+    manual_ids = [i for i, f in facts.items() if f.manual]
+    if manual_ids:
+        from app.catalog.models import DatasetSourceMap
+        for ds_id, src_name, path in (await session.execute(
+            select(DatasetSourceMap.dataset_id, Datasource.name, DatasetSourceMap.remote_path)
+            .join(Datasource, Datasource.id == DatasetSourceMap.datasource_id)
+            .where(DatasetSourceMap.dataset_id.in_(manual_ids))
+        )).all():
+            facts[ds_id].source_map = f"{src_name} › {path}"
 
     # 스키마 — 컬럼 수, 설명 채움, 기본키, 개인정보, 숫자 컬럼
     for ds_id, path, desc, pk, pii, ftype, unit, calc in (await session.execute(
@@ -491,6 +504,19 @@ def _is_media(f: _Facts) -> bool:
     return _fmt(f.ds) in MEDIA_FORMATS or str(f.ds.data_category or "").upper() == "UNSTRUCTURED"
 
 
+# 원천을 읽어야 채워지는 항목(C14 품질 점수 · C17 수집 경로 · 최소 요건 결측률)을 원천 매핑 전의 수동 데이터셋에서
+# 판정할 때 — 일반 미흡(FAIL)과 구별해 '판정 필요'(None)로 두고, 화면은 ``needs_source_map`` 으로 [원천 매핑] 링크를 보인다.
+SOURCE_MAP_HINT = "데이터셋 상세 › 개요 › 원천 매핑에서 실제 데이터 소스 · 테이블을 매핑하세요"
+
+
+SOURCE_MAP_ITEMS = ("C14", "C17")
+
+
+def _needs_source_map(f: _Facts) -> bool:
+    """원천 매핑 전의 수동 데이터셋 — 원천을 읽는 판정(품질 · 프로파일 · 수집 경로)을 할 수 없다."""
+    return f.manual and f.source_map is None
+
+
 def missing_required_metadata(f: _Facts, defaults: dict) -> list[str]:
     """C05 — 비어 있는 필수 메타데이터 이름."""
     return [label for key, label in REQUIRED_METADATA if key in _missing_required_keys(f, defaults)]
@@ -616,7 +642,9 @@ def _auto(item: Item, f: _Facts, defaults: dict) -> tuple[str | None, str]:
             else (FAIL, "결측·특수값 표기 규칙이 비어 있습니다.")
     if k == "C14":
         if f.has_score or ds.quality_score is not None:
-            return PASS, f"품질 점수 {ds.quality_score if ds.quality_score is not None else '-'}점(품질 진단 결과)."
+            return PASS, f"품질 점수 {format(ds.quality_score, 'g') if ds.quality_score is not None else '-'}점(품질 진단 결과)."
+        if _needs_source_map(f):
+            return None, f"원천 매핑 전에는 판정할 수 없습니다 — 수동 데이터셋은 원천을 매핑해야 품질 진단을 할 수 있습니다. {SOURCE_MAP_HINT}."
         return FAIL, "품질 진단을 한 적이 없습니다."
     if k == "C15":
         syn, ann = ds.contains_synthetic, ds.contains_machine_annotation
@@ -631,10 +659,15 @@ def _auto(item: Item, f: _Facts, defaults: dict) -> tuple[str | None, str]:
         parts = []
         if str(ds.is_synced).lower() == "true":
             parts.append(f"데이터 소스 {f.datasource_name or '-'} 에서 수집")
+        if f.source_map:
+            parts.append(f"원천 매핑 {f.source_map}")
         if f.upstream:
             parts.append(f"상류 리니지 {f.upstream}개")
-        return (PASS, ", ".join(parts) + ".") if parts \
-            else (FAIL, "수집 경로(데이터 소스 수집)나 상류 리니지가 없습니다.")
+        if parts:
+            return PASS, ", ".join(parts) + "."
+        if _needs_source_map(f):
+            return None, f"원천 매핑 전에는 판정할 수 없습니다 — 수동 데이터셋의 수집 경로는 원천 매핑(또는 상류 리니지)입니다. {SOURCE_MAP_HINT}."
+        return FAIL, "수집 경로(데이터 소스 수집)나 상류 리니지가 없습니다."
     if k == "C20":
         lc = f.last_change
         if not lc:
@@ -738,7 +771,10 @@ def _min_requirements(f: _Facts, items_by_key: dict[str, dict], thresholds: dict
     max_cycles = thresholds["max_missed_cycles"]
     checks = []
 
-    if f.missing_pct is None:
+    if f.missing_pct is None and _needs_source_map(f):
+        checks.append({"key": "missing", "label": f"결측률 {max_missing:g}% 미만", "met": None, "needs_source_map": True,
+                       "detail": f"원천 매핑 전에는 판정할 수 없습니다 — 매핑해야 프로파일로 결측률을 잽니다. {SOURCE_MAP_HINT}."})
+    elif f.missing_pct is None:
         checks.append({"key": "missing", "label": f"결측률 {max_missing:g}% 미만", "met": None,
                        "detail": "프로파일이 없어 결측률을 모릅니다."})
     else:
@@ -812,7 +848,9 @@ def _evaluate(f: _Facts, defaults: dict, thresholds: dict, now: datetime,
         status = j.status if j is not None else auto_status
         row = {"key": item.key, "level": item.level, "status": status,
                "source": "MANUAL" if j is not None else ("AUTO" if auto_status is not None else None),
-               "auto_status": auto_status, "evidence": evidence}
+               "auto_status": auto_status, "evidence": evidence,
+               # 원천 매핑 전이라 자동 판정을 못 한 항목 — 화면이 [원천 매핑] 링크를 보인다(TODO-CAT-006)
+               "needs_source_map": auto_status is None and item.key in SOURCE_MAP_ITEMS and _needs_source_map(f)}
         if detail:
             row.update({"group": item.group, "text": item.text, "mode": item.mode, "hint": item.hint,
                         "judgment": _judgment_dict(j)})
@@ -899,19 +937,17 @@ async def clear_judgment(session: AsyncSession, dataset_id: int, item_key: str) 
 SORTS = ("required", "recommended", "name")
 
 
-def split_path(urn: str, datasource_key: str | None) -> tuple[str, str]:
-    """URN ``{데이터 소스 키}.{db…}.{테이블}.dataset`` 에서 (db, 테이블)을 나눈다.
+def split_path(urn: str, datasource_key: str | None = None) -> tuple[str, str]:
+    """데이터셋 URN 경로에서 (db, 테이블)을 나눈다(design/urn-design.md).
 
     데이터셋 이름은 어댑터마다 ``db.table`` 이기도 하고 ``table`` 만이기도 해서 URN 을 기준으로 삼는다.
     db 가 여러 단계면(PostgreSQL ``db.schema``) 점으로 이어 하나로 본다. 단계가 없으면 db 는 빈 문자열.
+    ``datasource_key`` 는 쓰지 않는다(예전 호출 호환용 자리). URN 이 아니면 ("", "").
     """
-    path = urn[:-len(".dataset")] if urn.endswith(".dataset") else urn
-    if datasource_key and path.startswith(datasource_key + "."):
-        path = path[len(datasource_key) + 1:]
-    elif "." in path:
-        path = path.split(".", 1)[1]
-    db, _, table = path.rpartition(".")
-    return db, table
+    u = urn_mod.try_parse(urn)
+    if u is None or u.kind != urn_mod.DATASET:
+        return "", ""
+    return ".".join(u.segments[:-1]), u.segments[-1]
 
 
 async def _scoped_datasets(session: AsyncSession) -> list[tuple[Dataset, str | None, str | None, str | None]]:

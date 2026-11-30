@@ -69,6 +69,9 @@ from app.models.schemas import (
 
 logger = logging.getLogger(__name__)
 
+#: 대시보드 "다운로드 상위 모델" 에 돌려주는 모델 수(화면은 상위 5개를 그린다)
+DOWNLOAD_RANKING_LIMIT = 20
+
 
 class ModelValidationError(ValueError):
     """요청 값이 규칙에 맞지 않음(HTTP 400) — 이름 중복(409)과 구분한다."""
@@ -137,8 +140,9 @@ def _version_files_present(storage: str | None) -> bool | None:
 
 
 def _generate_model_urn(name: str) -> str:
-    """등록 모델의 URN 을 ``{name}.PROD.model`` 형식으로 생성한다."""
-    return f"{name}.PROD.model"
+    """등록 모델의 URN — ``urn:argus:model:{name}`` (환경은 버전 · 별칭으로 표현, design/urn-design.md)."""
+    from app.core.urn import model_urn
+    return model_urn(name)
 
 
 # ---------------------------------------------------------------------------
@@ -286,94 +290,119 @@ async def list_model_summaries(
     flavor: str | None = None,
     deleted: bool = False,
 ) -> PaginatedModelSummaries:
-    """최신 버전 상태와 ``catalog_models`` 메타데이터를 합쳐 모델 요약 목록을 반환.
+    """최신 버전 상태와 ``catalog_models`` 메타데이터를 합쳐 모델 요약 목록을 반환(최근 수정순).
 
-    ``status`` / ``python_version`` / ``sklearn_version`` / ``flavor`` 필터는
-    ``catalog_model_versions`` / ``catalog_models`` 조인이 필요해 SQL
-    레벨이 아니라 post-query 단계에서 적용한다 (모델마다 추가 쿼리 2회 — 대량 결과에서는 비용 주의).
+    필터 · 정렬 · 페이징을 모두 SQL 에서 한다(DEF-MDL-001) — 최신 버전(``catalog_model_versions``)과
+    최신 ``catalog_models`` 행을 모델마다 "가장 큰 버전 번호" 상관 서브쿼리로 바깥 조인하고(고유 인덱스
+    ``(model_id, version)`` · ``(model_name, version)`` 를 탄다), 필요한 열만 읽는다. 다운로드 수는 모델 행의
+    ``download_count`` 를 그대로 쓴다. 화면 비용이 모델 수 · 다운로드 누적량과 무관하게 한 페이지 분량이다.
+    ``status`` / ``python_version`` / ``sklearn_version`` / ``flavor`` 는 최신 버전 · 최신 메타데이터 기준이다.
     ``deleted=True`` 면 소프트 삭제된 모델만 돌려준다(관리자의 복원·영구 삭제 화면용).
     """
-    base = select(RegisteredModel).where(
-        RegisteredModel.status == "deleted" if deleted else RegisteredModel.status != "deleted"
-    )
+    from types import SimpleNamespace
+
+    from sqlalchemy import and_, case
+    from sqlalchemy.orm import aliased
+
+    conds = [RegisteredModel.status == "deleted" if deleted else RegisteredModel.status != "deleted"]
     if search:
-        base = base.where(RegisteredModel.name.ilike(like_contains(search), escape=LIKE_ESCAPE))
+        conds.append(RegisteredModel.name.ilike(like_contains(search), escape=LIKE_ESCAPE))
 
-    # 조건에 맞는 모든 모델을 먼저 조회(post-filter 적용 전)
-    query = base.order_by(RegisteredModel.updated_at.desc())
-    result = await session.execute(query)
-    models = result.scalars().all()
+    mv2 = aliased(ModelVersion)
+    cm2 = aliased(CatalogModel)
+    latest_ver_no = (
+        select(func.max(mv2.version)).where(mv2.model_id == RegisteredModel.id)
+        .correlate(RegisteredModel).scalar_subquery()
+    )
+    latest_cm_no = (
+        select(func.max(cm2.version)).where(cm2.model_name == RegisteredModel.name)
+        .correlate(RegisteredModel).scalar_subquery()
+    )
+    # 대표 flavor — _flavor_of 와 같은 규칙(flavor 컬럼, 없으면 sklearn_version 이 있으면 sklearn)
+    flavor_expr = case(
+        (and_(CatalogModel.flavor.is_not(None), CatalogModel.flavor != ""), CatalogModel.flavor),
+        (and_(CatalogModel.sklearn_version.is_not(None), CatalogModel.sklearn_version != ""), "sklearn"),
+        else_=None,
+    )
+    joined_conds = list(conds)
+    if status:
+        joined_conds.append(ModelVersion.status == status)
+    if python_version:
+        joined_conds.append(CatalogModel.python_version == python_version)
+    if sklearn_version:
+        joined_conds.append(CatalogModel.sklearn_version == sklearn_version)
+    if flavor:
+        joined_conds.append(flavor_expr == flavor)
+    need_join = len(joined_conds) > len(conds)
 
-    # 모든 모델의 다운로드 카운트를 미리 로드
-    from app.models.download_log import get_download_count_by_model
-    download_counts = await get_download_count_by_model(session)
+    def _joined(*cols):
+        return (
+            select(*cols)
+            .select_from(RegisteredModel)
+            .outerjoin(ModelVersion, and_(ModelVersion.model_id == RegisteredModel.id,
+                                          ModelVersion.version == latest_ver_no))
+            .outerjoin(CatalogModel, and_(CatalogModel.model_name == RegisteredModel.name,
+                                          CatalogModel.version == latest_cm_no))
+            .where(*joined_conds)
+        )
 
-    # 모델별 운영(PRODUCTION) 스테이지 최고 버전 — 목록의 "운영 버전" 열
-    prod_rows = (await session.execute(
-        select(ModelVersion.model_id, func.max(ModelVersion.version))
-        .where(ModelVersion.stage == "PRODUCTION")
-        .group_by(ModelVersion.model_id)
+    # 개수 — 최신 버전 · 메타데이터 필터가 없으면 조인 없이 센다
+    count_q = (_joined(RegisteredModel.id) if need_join
+               else select(RegisteredModel.id).where(*conds))
+    total = (await session.execute(select(func.count()).select_from(count_q.subquery()))).scalar() or 0
+
+    offset = (page - 1) * page_size
+    rows = (await session.execute(
+        _joined(
+            RegisteredModel,
+            ModelVersion.status.label("latest_status"),
+            ModelVersion.artifact_size.label("latest_size"),
+            CatalogModel.id.label("cm_id"),
+            CatalogModel.flavor, CatalogModel.flavor_version, CatalogModel.sklearn_version,
+            CatalogModel.python_version, CatalogModel.model_size_bytes,
+        )
+        .order_by(RegisteredModel.updated_at.desc(), RegisteredModel.id.desc())
+        .offset(offset).limit(page_size)
     )).all()
-    production_by_model = {mid: ver for mid, ver in prod_rows}
 
-    # 조인 데이터를 합쳐 요약 구성
-    all_items: list[ModelSummary] = []
-    for m in models:
-        # 최신 버전 상태·크기 조회
-        latest_row = (await session.execute(
-            select(ModelVersion.status, ModelVersion.artifact_size).where(
-                ModelVersion.model_id == m.id,
-            ).order_by(ModelVersion.version.desc()).limit(1)
-        )).first()
-        latest_ver = latest_row[0] if latest_row else None
-        latest_size = latest_row[1] if latest_row else None
+    # 이 페이지 모델들의 운영(PRODUCTION) 스테이지 최고 버전 — 목록의 "운영 버전" 열
+    page_ids = [r[0].id for r in rows]
+    production_by_model: dict[int, int] = {}
+    if page_ids:
+        production_by_model = {mid: ver for mid, ver in (await session.execute(
+            select(ModelVersion.model_id, func.max(ModelVersion.version))
+            .where(ModelVersion.stage == "PRODUCTION", ModelVersion.model_id.in_(page_ids))
+            .group_by(ModelVersion.model_id)
+        )).all()}
 
-        # 최신 버전의 catalog_models 조회
-        cm = (await session.execute(
-            select(CatalogModel).where(
-                CatalogModel.model_name == m.name,
-            ).order_by(CatalogModel.version.desc()).limit(1)
-        )).scalars().first()
-
-        summary = ModelSummary(
+    items: list[ModelSummary] = []
+    for r in rows:
+        m = r[0]
+        cm = None if r.cm_id is None else SimpleNamespace(
+            flavor=r.flavor, flavor_version=r.flavor_version, sklearn_version=r.sklearn_version,
+            python_version=r.python_version, model_size_bytes=r.model_size_bytes,
+        )
+        items.append(ModelSummary(
             id=m.id,
             name=m.name,
             description=m.description,
             owner=m.owner,
             max_version_number=m.max_version_number,
             status=m.status,
-            latest_version_status=latest_ver,
+            latest_version_status=r.latest_status,
             sklearn_version=cm.sklearn_version if cm else None,
             python_version=cm.python_version if cm else None,
             flavor=_flavor_of(cm),
             framework=_framework_label(cm),
             # MLmodel 크기가 없으면(메타 미수집·외부 등록) 최신 버전 아티팩트 총 크기로 대체
-            model_size_bytes=(cm.model_size_bytes if cm and cm.model_size_bytes else None) or latest_size or None,
-            download_count=download_counts.get(m.name, 0),
+            model_size_bytes=(cm.model_size_bytes if cm and cm.model_size_bytes else None) or r.latest_size or None,
+            download_count=m.download_count or 0,
             created_by=m.created_by,
             updated_at=m.updated_at,
             production_version=production_by_model.get(m.id),
-        )
+        ))
 
-        # post-query 필터 적용
-        if status and latest_ver != status:
-            continue
-        if python_version and (summary.python_version or "") != python_version:
-            continue
-        if sklearn_version and (summary.sklearn_version or "") != sklearn_version:
-            continue
-        if flavor and (summary.flavor or "") != flavor:
-            continue
-
-        all_items.append(summary)
-
-    # 필터링된 결과에 수동 페이징 적용
-    total = len(all_items)
-    logger.debug("모델 요약 목록: scanned=%d matched=%d page=%d deleted=%s",
-                 len(models), total, page, deleted)
-    offset = (page - 1) * page_size
-    items = all_items[offset:offset + page_size]
-
+    logger.debug("모델 요약 목록: matched=%d page=%d returned=%d deleted=%s", total, page, len(items), deleted)
     return PaginatedModelSummaries(items=items, total=total, page=page, page_size=page_size)
 
 
@@ -508,11 +537,8 @@ async def get_model_stats(session: AsyncSession) -> ModelStats:
     daily_30d_raw = await get_daily_download(session, days=30)
     daily_30d = [DataPoint(date=d["date"], count=d["count"]) for d in daily_30d_raw]
 
-    # 삭제된 모델(또는 테스트로 남은 로그)은 순위에서 뺀다
-    active_name_set = set(active_names)
-    download_by_model = {
-        n: c for n, c in (await get_download_count_by_model(session)).items() if n in active_name_set
-    }
+    # 모델별 누적 다운로드 수(모델 행의 download_count, 삭제된 모델 제외) — 화면은 상위 몇 개만 그린다
+    download_by_model = await get_download_count_by_model(session, limit=DOWNLOAD_RANKING_LIMIT)
     download_30d_total = sum(d["count"] for d in daily_30d_raw)
 
     production_models = len((await session.execute(
@@ -604,10 +630,6 @@ async def get_model_detail(
             source_type=cm.source_type,
         )
 
-    # 다운로드 카운트
-    from app.models.download_log import get_download_count_by_model
-    download_counts = await get_download_count_by_model(session)
-
     return ModelDetailResponse(
         id=model.id,
         name=model.name,
@@ -622,7 +644,7 @@ async def get_model_detail(
         updated_at=model.updated_at,
         latest_version_status=latest_ver,
         catalog=catalog,
-        download_count=download_counts.get(name, 0),
+        download_count=model.download_count or 0,
         created_by=model.created_by,
         files_path=files_browser_path(model.storage_location),
     )
@@ -637,9 +659,9 @@ async def get_model_download_stats(
     ``include_client=False`` 면 로그의 접속 IP · User-Agent 를 비운다(소유자 · 관리자가 아닌 조회)."""
     from app.models.models import ModelDownloadLog
 
-    # 이 모델의 총 다운로드 수
+    # 이 모델의 누적 다운로드 수 — 로그를 세지 않고 모델 행의 download_count 를 읽는다(DEF-MDL-001)
     total = (await session.execute(
-        select(func.count()).where(ModelDownloadLog.model_name == name)
+        select(RegisteredModel.download_count).where(RegisteredModel.name == name)
     )).scalar() or 0
 
     # 일별 다운로드(최근 30일)

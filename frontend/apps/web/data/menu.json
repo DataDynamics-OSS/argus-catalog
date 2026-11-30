@@ -7,49 +7,49 @@
         {
           "id": "dashboard",
           "title": "대시보드",
-          "url": "/dashboard",
+          "url": "/console",
           "icon": "LayoutDashboard"
         },
         {
           "id": "taxonomies",
           "title": "분류 체계",
-          "url": "/dashboard/taxonomies",
+          "url": "/console/taxonomies",
           "icon": "FolderTree"
         },
         {
           "id": "datasets",
           "title": "데이터셋",
-          "url": "/dashboard/datasets",
+          "url": "/console/datasets",
           "icon": "Database"
         },
         {
           "id": "catalogs",
           "title": "카탈로그",
-          "url": "/dashboard/catalogs",
+          "url": "/console/catalogs",
           "icon": "Library"
         },
         {
           "id": "datasources",
           "title": "데이터 소스",
-          "url": "/dashboard/datasources",
+          "url": "/console/datasources",
           "icon": "Server"
         },
         {
           "id": "changes",
           "title": "변경 관리",
-          "url": "/dashboard/changes",
+          "url": "/console/changes",
           "icon": "ClipboardCheck"
         },
         {
           "id": "my-approvals",
           "title": "내 결재함",
-          "url": "/dashboard/my-approvals",
+          "url": "/console/my-approvals",
           "icon": "Inbox"
         },
         {
           "id": "federation",
           "title": "페더레이션",
-          "url": "/dashboard/federation",
+          "url": "/console/federation",
           "icon": "Network"
         }
       ]
@@ -61,38 +61,38 @@
         {
           "id": "ai-agents",
           "title": "AI Agent",
-          "url": "/dashboard/ai-agents",
+          "url": "/console/ai-agents",
           "icon": "Bot"
         },
         {
           "id": "mcp-servers",
           "title": "MCP Server",
-          "url": "/dashboard/mcp-servers",
+          "url": "/console/mcp-servers",
           "icon": "Plug"
         },
         {
           "id": "models",
           "title": "MLflow 모델",
-          "url": "/dashboard/models",
+          "url": "/console/models",
           "icon": "Box"
         },
         {
           "id": "mlflow-files",
           "title": "MLflow 모델 파일",
-          "url": "/dashboard/mlflow-files",
+          "url": "/console/mlflow-files",
           "icon": "FolderOpen",
           "adminOnly": true
         },
         {
           "id": "oci-hub",
           "title": "OCI 모델 허브",
-          "url": "/dashboard/oci-hub",
+          "url": "/console/oci-hub",
           "icon": "Globe"
         },
         {
           "id": "oci-files",
           "title": "OCI 모델 파일",
-          "url": "/dashboard/oci-files",
+          "url": "/console/oci-files",
           "icon": "FolderOpen",
           "adminOnly": true
         }
@@ -105,13 +105,13 @@
         {
           "id": "apis",
           "title": "API",
-          "url": "/dashboard/apis",
+          "url": "/console/apis",
           "icon": "Webhook"
         },
         {
           "id": "api-favorites",
           "title": "즐겨찾기",
-          "url": "/dashboard/apis/favorites",
+          "url": "/console/apis/favorites",
           "icon": "Star"
         }
       ]
@@ -123,38 +123,62 @@
         {
           "id": "standards",
           "title": "데이터 표준",
-          "url": "/dashboard/standards",
+          "url": "/console/standards",
           "icon": "Shield"
         },
         {
           "id": "glossary",
           "title": "용어집",
-          "url": "/dashboard/glossary",
+          "url": "/console/glossary",
           "icon": "BookOpen"
         },
         {
           "id": "tags",
           "title": "태그",
-          "url": "/dashboard/tags",
+          "url": "/console/tags",
           "icon": "Tags"
         },
         {
           "id": "alerts",
           "title": "알림",
-          "url": "/dashboard/alerts",
+          "url": "/console/alerts",
           "icon": "Bell"
         },
         {
           "id": "ai-ready",
           "title": "AI-Ready 점검",
-          "url": "/dashboard/ai-ready",
+          "url": "/console/ai-ready",
           "icon": "ListChecks"
         },
         {
           "id": "data-reports",
           "title": "오류 신고 처리",
-          "url": "/dashboard/data-reports",
+          "url": "/console/data-reports",
           "icon": "MessageSquareWarning"
+        }
+      ]
+    },
+    {
+      "id": "portal-ops",
+      "label": "포털 운영",
+      "items": [
+        {
+          "id": "portal-notices",
+          "title": "공지사항",
+          "url": "/console/portal/notices",
+          "icon": "Megaphone"
+        },
+        {
+          "id": "portal-use-cases",
+          "title": "활용 사례",
+          "url": "/console/portal/use-cases",
+          "icon": "Lightbulb"
+        },
+        {
+          "id": "portal-faq",
+          "title": "자주 묻는 질문",
+          "url": "/console/portal/faq",
+          "icon": "HelpCircle"
         }
       ]
     },
@@ -165,37 +189,43 @@
         {
           "id": "users",
           "title": "사용자 관리",
-          "url": "/dashboard/users",
+          "url": "/console/users",
           "icon": "Users"
         },
         {
           "id": "sync-runs",
           "title": "메타데이터 수집",
-          "url": "/dashboard/sync-runs",
+          "url": "/console/sync-runs",
           "icon": "Activity"
         },
         {
           "id": "quality-runs",
           "title": "데이터 품질",
-          "url": "/dashboard/quality-runs",
+          "url": "/console/quality-runs",
           "icon": "ClipboardCheck"
         },
         {
           "id": "settings",
           "title": "설정",
-          "url": "/dashboard/settings",
+          "url": "/console/settings",
           "icon": "Settings"
         },
         {
           "id": "audit",
           "title": "감사 로그",
-          "url": "/dashboard/audit",
+          "url": "/console/audit",
           "icon": "History"
+        },
+        {
+          "id": "access-ledger",
+          "title": "이용 권한 대장",
+          "url": "/console/access-ledger",
+          "icon": "KeyRound"
         },
         {
           "id": "permissions",
           "title": "권한 관리",
-          "url": "/dashboard/permissions",
+          "url": "/console/permissions",
           "icon": "ShieldCheck"
         }
       ]

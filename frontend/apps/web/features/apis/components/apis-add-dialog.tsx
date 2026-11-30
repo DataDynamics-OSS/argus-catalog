@@ -30,7 +30,7 @@ import { errorMessage } from "@/lib/notify"
 import { TagInput } from "@/components/tag-input"
 
 // API 식별자 규칙 — 백엔드 검증(API_NAME_RE)·자동 생성(slugify)과 동일하게 영문·숫자·점·하이픈·언더스코어.
-// URN(`<name>.api`)·URL 경로에 사용.
+// URN(`urn:argus:api:<name>`)·URL 경로에 사용.
 const NAME_PATTERN = /^[A-Za-z0-9._-]+$/
 const NAME_MAX = 255
 

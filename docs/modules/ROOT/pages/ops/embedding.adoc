@@ -44,7 +44,7 @@ toc::[]
 |===
 | 메뉴 | 주소 | 용도
 
-| 관리 → 설정 → AI → 임베딩 | `/dashboard/settings?tab=embedding` | 켜기·끄기, 제공자·모델, 백필·삭제, 상태 확인
+| 관리 → 설정 → AI → 임베딩 | `/console/settings?tab=embedding` | 켜기·끄기, 제공자·모델, 백필·삭제, 상태 확인
 |===
 
 === 누가 무엇을 할 수 있나요

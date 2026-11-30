@@ -195,7 +195,7 @@ const README_VIEWS: { value: ReadmeView; label: string }[] = [
   { value: "preview", label: "미리보기" },
 ]
 
-function ReadmeTab({
+export function ReadmeTab({
   model, canEdit, onSaved,
 }: { model: OciModelDetail; canEdit: boolean; onSaved: (readme: string) => void }) {
   const askConfirm = useConfirm()
@@ -314,7 +314,7 @@ function ReadmeTab({
 
 // ─── 버전 ───
 
-function VersionsTab({
+export function OciVersionsTab({
   modelName, versions, canDelete, onShowFiles, onDeleted,
 }: {
   modelName: string
@@ -442,7 +442,7 @@ function VersionsTab({
 
 // ─── 상세 ───
 
-/** OCI 모델 상세 — `/dashboard/oci-hub/{name}?tab=...&version=...`. */
+/** OCI 모델 상세 — `/console/oci-hub/{name}?tab=...&version=...`. */
 export function OciModelDetailView({ name }: { name: string }) {
   const { user } = useAuth()
   const { canUseFeature } = usePermissions()
@@ -516,7 +516,7 @@ export function OciModelDetailView({ name }: { name: string }) {
   const canEdit = isOwner && canUseFeature("oci.edit")
   const canDelete = isOwner && canUseFeature("oci.delete")
 
-  const backHref = "/dashboard/oci-hub?tab=models"
+  const backHref = "/console/oci-hub?tab=models"
 
   async function doDelete() {
     if (!detail) return
@@ -564,7 +564,7 @@ export function OciModelDetailView({ name }: { name: string }) {
   const sourceLink = detail.source_type === "huggingface" && detail.source_id
     ? { href: `https://huggingface.co/${detail.source_id}`, label: `HuggingFace · ${detail.source_id}`, external: true }
     : detail.source_type === "mlflow" && detail.source_id
-      ? { href: `/dashboard/models/${encodeURIComponent(detail.source_id)}`, label: `MLflow 모델 · ${detail.source_id}`, external: false }
+      ? { href: `/console/models/${encodeURIComponent(detail.source_id)}`, label: `MLflow 모델 · ${detail.source_id}`, external: false }
       : null
   const arch = Object.entries(latestReady?.extra_metadata ?? {})
     .filter(([k, v]) => k !== "error" && v != null && (typeof v !== "object" || Array.isArray(v)))
@@ -711,7 +711,7 @@ export function OciModelDetailView({ name }: { name: string }) {
         </TabsContent>
 
         <TabsContent value="versions" className="mt-4">
-          <VersionsTab
+          <OciVersionsTab
             modelName={detail.name}
             versions={versions}
             canDelete={canDelete}

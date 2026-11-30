@@ -177,8 +177,8 @@ def test_get_lineage_returns_ids_for_graph() -> None:
 
     r = get_lineage(Ctx(), 2)
     assert r["dataset"] == {"id": 2, "name": "me"}
-    assert r["upstream"] == [{"id": 1, "name": "src", "relation": "ETL"}]
-    assert r["downstream"] == [{"id": 3, "name": "dst", "relation": "VIEW"}]
+    assert r["upstream"] == [{"id": 1, "name": "src", "relation": "ETL", "hop": 1, "via": 2}]
+    assert r["downstream"] == [{"id": 3, "name": "dst", "relation": "VIEW", "hop": 1, "via": 2}]
     assert r["quality_warnings"] == [{"name": "dst", "status": "WARN"}]
 
 

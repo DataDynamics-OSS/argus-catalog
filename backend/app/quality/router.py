@@ -12,18 +12,19 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import AdminUser, CurrentUser, PermissionDenied, TokenUser
 from app.core.database import get_session
+from app.core.text_list import encode_list
 from app.permissions.router import (
     check_feature,
     check_feature_granted,
     require_feature,
     require_feature_granted,
 )
-from app.quality import definitions, execution, jobs, report_pdf, reports, runs, service
+from app.quality import definitions, execution, jobs, report_pdf, reports, rule_sql, runs, service
 from app.quality import indicators as quality_indicators
 from app.quality.schemas import (
     ProfileResponse,
@@ -36,15 +37,12 @@ from app.quality.schemas import (
     QualityDefinitionWrite,
     QualityEngineStatus,
     QualityIndicatorResponse,
-    QualityJobIndicatorRules,
-    QualityJobPreview,
-    QualityJobPreviewRequest,
     QualityJobResponse,
-    QualityJobRulesRequest,
     QualityJobRunReport,
     QualityJobRunResponse,
     QualityJobTrend,
     QualityJobWrite,
+    QualityReportRulePage,
     QualityResultResponse,
     QualityRuleCreate,
     QualityRuleResponse,
@@ -52,7 +50,8 @@ from app.quality.schemas import (
     QualityRunCreate,
     QualityRunQuery,
     QualityRunResponse,
-    QualitySchemaOption,
+    QualitySchedulePreview,
+    QualitySchedulePreviewRequest,
     QualityScoreResponse,
     QualityServiceStatus,
     QualitySqlPreview,
@@ -66,6 +65,7 @@ from app.quality.schemas import (
     WorkerIdentity,
     WorkerSamples,
 )
+from app.settings.display_tz import display_timezone_name
 
 logger = logging.getLogger(__name__)
 
@@ -156,6 +156,15 @@ async def _dataset_of_run(session: AsyncSession, run_id: int) -> list[int]:
 SAMPLE_VIEW_FEATURE = "datasets.sample-view"
 
 
+async def _access_decision(session: AsyncSession, current: TokenUser, dataset_id: int, path: str):
+    """이용 권한 판정(TODO-083 1-c) — 통제를 끈 설치나 데이터셋이 없으면 허용. ``app/access/enforce.py``."""
+    from types import SimpleNamespace
+
+    from app.access.enforce import check_dataset_access
+
+    return await check_dataset_access(session, current, SimpleNamespace(id=dataset_id), "READ", path=path)
+
+
 @router.get("/datasets/{dataset_id}/profile", response_model=ProfileResponse)
 async def get_profile(dataset_id: int, current: CurrentUser, session: AsyncSession = Depends(get_session)):
     """데이터셋의 최신 프로파일을 조회한다.
@@ -167,12 +176,17 @@ async def get_profile(dataset_id: int, current: CurrentUser, session: AsyncSessi
     result = await service.get_latest_profile(session, dataset_id)
     if not result:
         raise HTTPException(status_code=404, detail="프로파일을 찾을 수 없습니다. 먼저 프로파일링을 실행하십시오.")
-    if not await check_feature(session, current, SAMPLE_VIEW_FEATURE):
-        logger.info("프로파일 값 숨김(샘플 보기 권한 없음): user=%s dataset_id=%d", current.username, dataset_id)
+    hide_all = not await check_feature(session, current, SAMPLE_VIEW_FEATURE)
+    masked: set[str] = set()
+    if not hide_all:      # 이용 권한(1-c) — 없으면 모두, 마스킹 권한이면 개인정보 · 범위 밖 컬럼만 숨김
+        d = await _access_decision(session, current, dataset_id, f"/quality/datasets/{dataset_id}/profile")
+        hide_all, masked = not d.allowed, d.masked
+    if hide_all or masked:
+        logger.info("프로파일 값 숨김: user=%s dataset_id=%d all=%s masked=%d", current.username, dataset_id, hide_all, len(masked))
         result = result.model_copy(update={
             "values_hidden": True,
             "columns": [c.model_copy(update={"min_value": None, "max_value": None, "top_values": None})
-                        for c in result.columns],
+                        if hide_all or c.column_name in masked else c for c in result.columns],
         })
     return result
 
@@ -200,8 +214,8 @@ async def get_upstream_quality(dataset_id: int, session: AsyncSession = Depends(
           AND d.quality_status IN ('WARN', 'BAD')
     """), {"did": dataset_id})).fetchall()
     logger.debug("업스트림 품질 경고 조회: dataset_id=%d count=%d", dataset_id, len(rows))
-    # 데이터셋 행의 점수는 정수로 반올림해 둔 값(33.3 → 33)이라 품질 탭 · 점수 이력과 어긋난다 — 최신 점수 기록의
-    # 소수 한 자리 값을 쓴다(DEF-150). 점수 기록이 없으면 데이터셋 행의 값.
+    # 최신 점수 기록의 소수 한 자리 값을 쓴다(DEF-150). 데이터셋 행도 이제 소수 한 자리(TODO-156)지만 DDL 을 다시
+    # 적용하기 전의 옛 설치는 정수(33.3 → 33)로 남아 있을 수 있다. 점수 기록이 없으면 데이터셋 행의 값.
     latest: dict[int, float] = {}
     for source_id in {r[0] for r in rows}:
         recorded = await service.get_latest_score(session, source_id)
@@ -222,6 +236,8 @@ async def recommend_rules(dataset_id: int, current: CurrentUser, session: AsyncS
     샘플 보기 권한이 없으면 실제 값이 드러나는 후보(허용 값 목록)는 빼고 준다(DEF-164)."""
     logger.debug("GET 규칙 추천: dataset_id=%d", dataset_id)
     reveal = await check_feature(session, current, SAMPLE_VIEW_FEATURE)
+    if reveal:   # 이용 권한(1-c) — 가리는 컬럼이 있으면 값이 드는 후보는 빼고 준다
+        reveal = (await _access_decision(session, current, dataset_id, f"/quality/datasets/{dataset_id}/rules/recommendations")).reveal_all
     return await service.recommend_rules(session, dataset_id, reveal_values=reveal)
 
 
@@ -230,33 +246,77 @@ async def recommend_rules(dataset_id: int, current: CurrentUser, session: AsyncS
 # ---------------------------------------------------------------------------
 
 class QualitySettings(BaseModel):
-    """품질 설정 — 시간대 없는 시각 값을 해석할 원천 데이터 시간대."""
+    """품질 설정 — 원천 데이터 시간대, 기관 공통 기본값(여부 허용 값 · 날짜 표준 형식), 배치 이력 보존 기간."""
     source_timezone: str = service.DEFAULT_SOURCE_TIMEZONE
+    default_yn_values: list[str] = Field(default_factory=lambda: list(rule_sql.DEFAULT_YN_VALUES))
+    default_date_format: str = rule_sql.DEFAULT_DATE_FORMAT
+    job_run_retention_days: int = service.DEFAULT_JOB_RUN_RETENTION_DAYS
+
+
+class QualitySettingsUpdate(BaseModel):
+    """품질 설정 저장 — 보낸 항목만 바꾼다."""
+    source_timezone: str | None = Field(None, max_length=64)
+    default_yn_values: list[str] | None = Field(None, max_length=20)
+    default_date_format: str | None = Field(None, max_length=64)
+    job_run_retention_days: int | None = Field(None, ge=0, le=3650)
+
+
+async def _quality_settings(session: AsyncSession) -> QualitySettings:
+    from app.settings.service import get_config_by_category
+
+    cfg = await get_config_by_category(session, service.QUALITY_CONFIG_CATEGORY)
+    defaults = service.parse_rule_defaults(cfg)
+    return QualitySettings(
+        source_timezone=(cfg.get(service.SOURCE_TIMEZONE_KEY) or "").strip() or service.DEFAULT_SOURCE_TIMEZONE,
+        default_yn_values=defaults.yn_values, default_date_format=defaults.date_format,
+        job_run_retention_days=service.parse_retention_days(cfg.get(service.JOB_RUN_RETENTION_KEY)),
+    )
 
 
 @router.get("/settings", response_model=QualitySettings)
 async def get_quality_settings(session: AsyncSession = Depends(get_session)):
     """품질 설정 조회 — ``source_timezone``: 최신성(FRESHNESS) 규칙이 시간대 없는 시각 값(MySQL DATETIME 등)을
-    해석할 원천 데이터 시간대. 정밀 진단을 요청할 때의 값이 그 실행에 쓰인다."""
-    return QualitySettings(source_timezone=await service.get_source_timezone_name(session))
+    해석할 원천 데이터 시간대. ``default_yn_values`` · ``default_date_format``: 규칙이 비워 둔 여부 허용 값 · 날짜 형식에
+    쓰는 기관 공통 값. ``job_run_retention_days``: 품질 진단 작업 이력 보존 기간(0 이면 지우지 않음).
+    정밀 진단을 요청할 때의 값이 그 실행에 쓰인다."""
+    return await _quality_settings(session)
 
 
 @router.put("/settings", response_model=QualitySettings)
 async def update_quality_settings(
-    body: QualitySettings, _admin: AdminUser, session: AsyncSession = Depends(get_session),
+    body: QualitySettingsUpdate, _admin: AdminUser, session: AsyncSession = Depends(get_session),
 ):
-    """품질 설정 저장(관리자). 시간대는 IANA 이름(Asia/Seoul·UTC) 또는 +09:00 형식 — 아니면 422."""
+    """품질 설정 저장(관리자) — 보낸 항목만. 시간대는 IANA 이름(Asia/Seoul·UTC) 또는 +09:00 형식, 날짜 형식은 날짜 형식
+    규칙의 낱말, 여부 값은 하나 이상 — 아니면 422."""
     from app.settings.service import update_config
 
-    name = body.source_timezone.strip()
-    try:
-        service.resolve_timezone(name)
-    except ValueError as e:
-        logger.warning("잘못된 원천 데이터 시간대 거부(422): value=%r", name)
-        raise HTTPException(status_code=422, detail=str(e))
-    await update_config(session, service.QUALITY_CONFIG_CATEGORY, {service.SOURCE_TIMEZONE_KEY: name}, actor=_admin)
-    logger.info("품질 설정 변경: source_timezone=%s", name)
-    return QualitySettings(source_timezone=name)
+    changes: dict[str, str] = {}
+    if body.source_timezone is not None:
+        name = body.source_timezone.strip()
+        try:
+            service.resolve_timezone(name)
+        except ValueError as e:
+            logger.warning("잘못된 원천 데이터 시간대 거부(422): value=%r", name)
+            raise HTTPException(status_code=422, detail=str(e))
+        changes[service.SOURCE_TIMEZONE_KEY] = name
+    if body.default_yn_values is not None:
+        values = list(dict.fromkeys(v.strip() for v in body.default_yn_values if v.strip()))
+        if not values:
+            raise HTTPException(status_code=422, detail="여부 컬럼의 허용 값을 하나 이상 적어야 합니다")
+        changes[service.YN_VALUES_KEY] = encode_list(values)
+    if body.default_date_format is not None:
+        fmt = body.default_date_format.strip().upper()
+        try:
+            rule_sql.date_format_spec(fmt)
+        except rule_sql.ExpressionError as e:
+            raise HTTPException(status_code=422, detail=str(e))
+        changes[service.DATE_FORMAT_KEY] = fmt
+    if body.job_run_retention_days is not None:
+        changes[service.JOB_RUN_RETENTION_KEY] = str(body.job_run_retention_days)
+    if changes:
+        await update_config(session, service.QUALITY_CONFIG_CATEGORY, changes, actor=_admin)
+        logger.info("품질 설정 변경: %s", ", ".join(f"{k}={v}" for k, v in changes.items()))
+    return await _quality_settings(session)
 
 
 @router.post("/rules", response_model=QualityRuleResponse, status_code=201)
@@ -445,14 +505,29 @@ async def unassign_definition(
 # ---------------------------------------------------------------------------
 
 async def _mask_samples(
-    session: AsyncSession, current: TokenUser, results: list[QualityResultResponse],
+    session: AsyncSession, current: TokenUser, results: list[QualityResultResponse], dataset_id: int | None = None,
 ) -> list[QualityResultResponse]:
-    """위반 샘플은 실데이터 — 샘플 탭과 같은 기능 권한(``datasets.sample-view``)이 없으면 값을 빼고 건수만 남긴다(DEF-153)."""
-    if not any(r.failed_samples for r in results) or await check_feature(session, current, SAMPLE_VIEW_FEATURE):
+    """위반 샘플은 실데이터 — 샘플 탭과 같은 기능 권한(``datasets.sample-view``)이 없으면 값을 빼고 건수만 남긴다(DEF-153).
+
+    이용 권한(TODO-083 1-c)이 없으면 같이 빼고, 마스킹 권한이면 개인정보 · 범위 밖 컬럼 값만 ``***`` 로 가린다.
+    """
+    from app.access.enforce import mask_dicts
+
+    if not any(r.failed_samples for r in results):
         return results
-    logger.info("위반 샘플 숨김(샘플 보기 권한 없음): user=%s", current.username)
-    return [r.model_copy(update={"failed_samples": None, "samples_hidden": True}) if r.failed_samples else r
-            for r in results]
+    hide = not await check_feature(session, current, SAMPLE_VIEW_FEATURE)
+    masked: set[str] = set()
+    if not hide and dataset_id is not None:
+        d = await _access_decision(session, current, dataset_id, f"/quality/datasets/{dataset_id}/results")
+        hide, masked = not d.allowed, d.masked
+    if hide:
+        logger.info("위반 샘플 숨김: user=%s dataset_id=%s", current.username, dataset_id)
+        return [r.model_copy(update={"failed_samples": None, "samples_hidden": True}) if r.failed_samples else r
+                for r in results]
+    if masked:
+        return [r.model_copy(update={"failed_samples": mask_dicts(r.failed_samples, masked)}) if r.failed_samples else r
+                for r in results]
+    return results
 
 
 @router.get("/datasets/{dataset_id}/results", response_model=list[QualityResultResponse])
@@ -463,7 +538,7 @@ async def get_results(dataset_id: int, current: CurrentUser, session: AsyncSessi
     위반 샘플은 샘플 보기 권한이 있을 때만 값이 들어간다(DEF-153).
     """
     logger.debug("GET 최신 결과: dataset_id=%d", dataset_id)
-    return await _mask_samples(session, current, await service.get_latest_results(session, dataset_id))
+    return await _mask_samples(session, current, await service.get_latest_results(session, dataset_id), dataset_id)
 
 
 @router.get("/datasets/{dataset_id}/score", response_model=QualityScoreResponse)
@@ -492,14 +567,30 @@ async def get_score_history(
 # ---------------------------------------------------------------------------
 
 def _job_error(e: Exception) -> HTTPException:
-    if isinstance(e, jobs.JobNotFoundError):
+    if isinstance(e, (jobs.JobNotFoundError, definitions.DefinitionNotFoundError)):
         return HTTPException(status_code=404, detail=str(e))
-    if isinstance(e, jobs.JobConflictError):
+    if isinstance(e, (jobs.JobConflictError, definitions.DefinitionConflictError)):
         return HTTPException(status_code=409, detail=str(e))
     return HTTPException(status_code=422, detail=str(e))
 
 
-_JOB_ERRORS = (jobs.JobNotFoundError, jobs.JobConflictError, ValueError)
+# 작업 저장은 매핑(지표 할당 · 해제)도 함께 반영하므로 지표 오류도 받는다
+_JOB_ERRORS = (jobs.JobNotFoundError, jobs.JobConflictError, *_DEFINITION_ERRORS)
+
+
+async def _require_mapping(session: AsyncSession, user: TokenUser, req: QualityJobWrite) -> None:
+    """작업과 함께 매핑(지표 할당 · 해제)을 저장하려면 할당 API 와 같은 기준 — 규칙 관리 권한(quality.rules-manage)과
+    그 데이터셋의 소유자 또는 관리자(TODO-092). 매핑 형식이 틀리면 422."""
+    try:
+        dataset_id = jobs.mapping_dataset_id(req)
+    except ValueError as e:
+        raise _job_error(e) from e
+    if dataset_id is None:
+        return
+    if not await check_feature(session, user, "quality.rules-manage"):
+        raise PermissionDenied("기능 권한이 없습니다: quality.rules-manage", user=user, kind="FEATURE",
+                               key="quality.rules-manage")
+    await _require_dataset_owner(session, user, [dataset_id])
 
 
 @router.get("/jobs", response_model=list[QualityJobResponse], dependencies=_MENU)
@@ -512,8 +603,12 @@ async def list_jobs(session: AsyncSession = Depends(get_session)):
 
 @router.post("/jobs", response_model=QualityJobResponse, status_code=201)
 async def create_job(user: MenuUser, req: QualityJobWrite, session: AsyncSession = Depends(get_session)):
-    """품질 진단 작업을 등록한다. 이름 중복은 409, 대상·지표·주기 오류는 422."""
+    """품질 진단 작업을 등록한다. 이름 중복은 409, 대상·지표·주기 오류는 422.
+
+    ``mapping`` 을 주면 그 데이터셋의 컬럼별 지표 할당 · 해제도 같은 트랜잭션에서 반영한다 — 하나라도 실패하면 아무것도 남지 않는다.
+    """
     await _require_schedule(session, user, req)
+    await _require_mapping(session, user, req)
     try:
         result = await jobs.create_job(session, req, user.username)
         await session.commit()
@@ -522,28 +617,13 @@ async def create_job(user: MenuUser, req: QualityJobWrite, session: AsyncSession
         raise _job_error(e) from e
 
 
-@router.post("/jobs/preview", response_model=QualityJobPreview, dependencies=_MENU)
-async def preview_job(req: QualityJobPreviewRequest, session: AsyncSession = Depends(get_session)):
-    """이 대상·지표로 지금 실행하면 몇 개 데이터셋이 진단되는지 — 등록 화면."""
+@router.post("/jobs/schedule-preview", response_model=QualitySchedulePreview, dependencies=_MENU)
+async def preview_job_schedule(req: QualitySchedulePreviewRequest):
+    """작업 등록 화면의 주기 미리보기 — 스케줄러와 같은 계산으로 다음 실행 시각 3개(UTC)."""
     try:
-        return await jobs.preview(session, req.targets, req.indicators, req.definition_ids)
+        return QualitySchedulePreview(timezone=req.timezone, next_runs=jobs.preview_schedule(req))
     except ValueError as e:
-        raise _job_error(e) from e
-
-
-@router.post("/jobs/rules", response_model=list[QualityJobIndicatorRules], dependencies=_MENU)
-async def list_job_rules(req: QualityJobRulesRequest, session: AsyncSession = Depends(get_session)):
-    """이 대상의 데이터셋이 지표마다 가진 활성 규칙(컬럼·기대값) — 등록 화면이 지표가 실제로 무엇을 보는지 보여 준다."""
-    try:
-        return await jobs.rules_overview(session, req.targets, req.group_by)
-    except ValueError as e:
-        raise _job_error(e) from e
-
-
-@router.get("/jobs/schemas", response_model=list[QualitySchemaOption], dependencies=_MENU)
-async def list_job_schemas(catalog_id: int, session: AsyncSession = Depends(get_session)):
-    """카탈로그의 스키마 이름과 데이터셋 수 — 대상 선택기."""
-    return await jobs.list_schemas(session, catalog_id)
+        raise HTTPException(status_code=422, detail=str(e)) from e
 
 
 @router.get("/jobs/{job_id}", response_model=QualityJobResponse, dependencies=_MENU)
@@ -560,8 +640,12 @@ async def get_job(job_id: int, session: AsyncSession = Depends(get_session)):
 async def update_job(
     user: MenuUser, job_id: int, req: QualityJobWrite, session: AsyncSession = Depends(get_session),
 ):
-    """품질 진단 작업을 고친다. 주기를 고치면 다음 실행 시각을 지금 기준으로 다시 잡는다. 이미 넣은 작업 실행은 그대로."""
+    """품질 진단 작업을 고친다. 주기를 고치면 다음 실행 시각을 지금 기준으로 다시 잡는다. 이미 넣은 작업 실행은 그대로.
+
+    ``mapping`` 은 등록과 같다(할당 · 해제와 작업 저장을 한 트랜잭션으로).
+    """
     await _require_schedule(session, user, req)
+    await _require_mapping(session, user, req)
     try:
         result = await jobs.update_job(session, job_id, req, user.username)
         await session.commit()
@@ -596,10 +680,18 @@ async def list_job_runs(
     job_id: int | None = Query(None, description="이 품질 진단 작업의 이력만"),
     cursor: int = Query(0, ge=0, description="건너뛸 개수(더 보기)"),
     limit: int = Query(30, ge=1, le=200),
+    status: list[str] | None = Query(None, description="이 상태의 실행만 — 여러 번 적으면 그중 하나(RUNNING · SUCCEEDED · PARTIAL · FAILED · CANCELLED · SKIPPED)"),
+    started_from: datetime | None = Query(None, description="시작 시각이 이 시각 이후(포함)인 실행만 — ISO 8601"),
+    started_to: datetime | None = Query(None, description="시작 시각이 이 시각 전(미포함)인 실행만 — ISO 8601"),
     session: AsyncSession = Depends(get_session),
 ):
-    """작업 이력 — 최근 것부터."""
-    result = await jobs.list_job_runs(session, job_id=job_id, limit=limit, cursor=cursor)
+    """작업 이력 — 최근 것부터. 상태 · 시작 기간으로 거를 수 있다."""
+    wanted = [v.strip().upper() for v in status or [] if v.strip()]
+    unknown = sorted(set(wanted) - set(jobs.JOB_RUN_STATUSES))
+    if unknown:
+        raise HTTPException(status_code=422, detail=f"알 수 없는 상태: {', '.join(unknown)} ({', '.join(jobs.JOB_RUN_STATUSES)})")
+    result = await jobs.list_job_runs(session, job_id=job_id, limit=limit, cursor=cursor, statuses=wanted or None,
+                                      started_from=started_from, started_to=started_to)
     await session.commit()
     return result
 
@@ -615,12 +707,32 @@ async def get_job_run(job_run_id: int, session: AsyncSession = Depends(get_sessi
 
 
 @router.get("/job-runs/{job_run_id}/report", response_model=QualityJobRunReport, dependencies=_MENU)
-async def get_job_run_report(job_run_id: int, session: AsyncSession = Depends(get_session)):
-    """작업 실행 한 번의 리포트 — 요약, 영역·지표별, 데이터셋별(오류율 높은 순), 규칙별."""
+async def get_job_run_report(
+    job_run_id: int,
+    rules_limit: int = Query(200, ge=0, le=5000, description="담을 규칙별 결과 수(실패 먼저) — 나머지는 /report/rules"),
+    rules_offset: int = Query(0, ge=0),
+    session: AsyncSession = Depends(get_session),
+):
+    """작업 실행 한 번의 리포트 — 요약, 영역·지표별, 데이터셋별(오류율 높은 순), 규칙별(실패 먼저, 일부)."""
     try:
         result = await reports.job_run_report(session, job_run_id)
         await session.commit()
-        return result
+        return reports.page_rules(result, rules_offset, rules_limit)
+    except jobs.JobNotFoundError as e:
+        raise _job_error(e) from e
+
+
+@router.get("/job-runs/{job_run_id}/report/rules", response_model=QualityReportRulePage, dependencies=_MENU)
+async def get_job_run_report_rules(
+    job_run_id: int,
+    offset: int = Query(0, ge=0),
+    limit: int = Query(200, ge=1, le=5000),
+    failed_only: bool = Query(False, description="실패한 규칙만"),
+    session: AsyncSession = Depends(get_session),
+):
+    """리포트의 규칙별 결과를 이어서 받는다 — 실패 먼저, 같은 결과끼리는 데이터셋 · 규칙 순(TODO-089)."""
+    try:
+        return await reports.rule_page(session, job_run_id, offset, limit, failed_only)
     except jobs.JobNotFoundError as e:
         raise _job_error(e) from e
 
@@ -628,7 +740,7 @@ async def get_job_run_report(job_run_id: int, session: AsyncSession = Depends(ge
 @router.get("/job-runs/{job_run_id}/report.xlsx", dependencies=[*_MENU, Depends(require_feature("quality.export"))])
 async def download_job_run_report(
     job_run_id: int,
-    tz: str | None = Query(None, max_length=64, description="시각을 적을 IANA 시간대(브라우저 시간대, 기본 Asia/Seoul)"),
+    tz: str | None = Query(None, max_length=64, description="시각을 적을 시간대(IANA 이름 · +09:00) — 비우면 서버 표시 시간대 설정(기본 Asia/Seoul)"),
     session: AsyncSession = Depends(get_session),
 ):
     """작업 실행 리포트를 엑셀로 내려받는다 (시트: 요약 / 진단 기준별 / AI-Ready 지표별 / 데이터셋별 / 규칙별)."""
@@ -639,7 +751,7 @@ async def download_job_run_report(
         raise _job_error(e) from e
     logger.info("작업 실행 리포트 내려받기: job_run_id=%d 규칙 %d건", job_run_id, report.rules_total)
     return Response(
-        content=await asyncio.to_thread(reports.report_xlsx, report, tz),
+        content=await asyncio.to_thread(reports.report_xlsx, report, tz or await display_timezone_name(session)),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f'attachment; filename="quality-report-{job_run_id}.xlsx"'},
     )
@@ -648,7 +760,7 @@ async def download_job_run_report(
 @router.get("/job-runs/{job_run_id}/report.pdf", dependencies=[*_MENU, Depends(require_feature("quality.export"))])
 async def download_job_run_report_pdf(
     job_run_id: int,
-    tz: str | None = Query(None, max_length=64, description="시각을 적을 IANA 시간대(브라우저 시간대, 기본 Asia/Seoul)"),
+    tz: str | None = Query(None, max_length=64, description="시각을 적을 시간대(IANA 이름 · +09:00) — 비우면 서버 표시 시간대 설정(기본 Asia/Seoul)"),
     session: AsyncSession = Depends(get_session),
 ):
     """작업 실행 리포트를 PDF 로 내려받는다 (핵심 숫자 · 실행 정보 · 영역별 · 분류별 · 데이터셋별 · 규칙별)."""
@@ -658,8 +770,14 @@ async def download_job_run_report_pdf(
     except jobs.JobNotFoundError as e:
         raise _job_error(e) from e
     logger.info("품질 진단 리포트 PDF 내려받기: job_run_id=%d 규칙 %d건", job_run_id, report.rules_total)
+    try:
+        # 회차별 추이 — 이 실행까지의 회차(뒤 회차는 report_pdf 가 뺀다). 추이를 못 읽어도 리포트는 낸다
+        trend = await reports.job_trend(session, report.job_run.job_id, 200)
+    except jobs.JobNotFoundError:
+        trend = None
     # 줄이 많으면 조판에 시간이 걸린다 — 이벤트 루프를 막지 않게 스레드에서 만든다
-    content = await asyncio.to_thread(report_pdf.report_pdf, report, tz)
+    # 시각은 요청에 적은 시간대, 없으면 서버 표시 시간대 설정(TODO-157)
+    content = await asyncio.to_thread(report_pdf.report_pdf, report, tz or await display_timezone_name(session), trend)
     return Response(
         content=content,
         media_type="application/pdf",
@@ -717,7 +835,7 @@ async def list_indicators():
         QualityIndicatorResponse(
             key=i.key, name=i.name, area=i.area, area_name=quality_indicators.AREAS[i.area],
             check_types=list(i.check_types), description=i.description, domain=i.domain,
-            definable=i.key in definable,
+            definable=i.key in definable, definable_types=list(quality_indicators.definable_types(i)),
             ai_ready=i.ai_ready[0] if i.ai_ready else None,
             ai_ready_name=quality_indicators.AI_READY_AREAS[i.ai_ready[0]] if i.ai_ready else None,
             ai_ready_detail=i.ai_ready[1] if i.ai_ready else None)
@@ -811,10 +929,10 @@ async def get_run_results(run_id: int, current: CurrentUser, session: AsyncSessi
 
     위반 샘플은 샘플 보기 권한이 있을 때만 값이 들어간다(DEF-153)."""
     try:
-        await runs.get_run(session, run_id)
+        run = await runs.get_run(session, run_id)
     except runs.RunNotFoundError as e:
         raise _run_error(e) from e
-    return await _mask_samples(session, current, await service.get_run_results(session, run_id))
+    return await _mask_samples(session, current, await service.get_run_results(session, run_id), run.dataset_id)
 
 
 @router.get("/runs/{run_id}/queries", response_model=list[QualityRunQuery], dependencies=_MENU)

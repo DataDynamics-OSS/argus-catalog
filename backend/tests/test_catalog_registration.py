@@ -101,7 +101,7 @@ async def _test_manual_dataset_on_argus_catalog() -> None:
         manual_id = manual.id
         assert manual is not None and manual.type == "manual" and manual.name == cat.name
         assert manual.datasource_id == cat.catalog_key           # 카탈로그 기준 URN 과 같아지도록
-        assert d1.urn == f"{cat.catalog_key}.sales.orders.dataset"
+        assert d1.urn == f"urn:argus:dataset:{cat.catalog_key}:sales.orders"
         assert d1.is_manual and d1.catalog_id == cat.id and d1.catalog_name == cat.name and d1.source_map is None
         assert (await db.get(cm.Dataset, d2.id)).datasource_id == manual_id   # 재사용
         assert d1.datasource.role == "MANUAL"
@@ -164,6 +164,8 @@ async def _test_manual_datasource_guards() -> None:
         # 카탈로그 이름 변경 → 수동 데이터 소스 이름도
         await catalogs_router.update_catalog(None, cat.id, CatalogUpdate(name="새 이름"), db)
         assert (await db.get(cm.Datasource, manual_id)).name == "새 이름"
+        # 바뀐 것이 없으면 감사 로그를 남기지 않는다(DEF-CAT-003)
+        await catalogs_router.update_catalog(None, cat.id, CatalogUpdate(name="새 이름", summary=None), db)
         # 데이터셋이 있으면 삭제 409, 비면 카탈로그와 수동 데이터 소스 함께 삭제
         await _expect(catalogs_router.delete_catalog(None, cat.id, db), 409)
         await _manual_dataset(db, other.id)
@@ -179,6 +181,11 @@ async def _test_manual_datasource_guards() -> None:
         actions = [a for (a,) in (await db.execute(
             select(AdminAuditLog.action).where(AdminAuditLog.category == "catalogs").order_by(AdminAuditLog.id))).all()]
         assert actions == ["catalog.create", "catalog.create", "catalog.connect", "catalog.modify", "catalog.delete"], actions
+        # 수정 감사는 바뀐 필드만 old → new(DEF-CAT-003)
+        import json as _json
+        detail = (await db.execute(select(AdminAuditLog.detail).where(AdminAuditLog.action == "catalog.modify"))).scalar()
+        detail = _json.loads(detail) if isinstance(detail, str) else detail
+        assert list(detail["changes"]) == ["name"] and detail["changes"]["name"]["new"] == "새 이름"
 
 
 async def _test_source_map_checks() -> None:
@@ -301,7 +308,7 @@ async def _test_sync_skips_mapped_tables() -> None:
         assert result.errors == [], result.errors
         assert (result.tables_skipped, result.tables_created) == (1, 1)
         names = set((await db.execute(select(cm.Dataset.qualified_name).where(cm.Dataset.datasource_id == pg.id))).scalars())
-        assert f"{pg.datasource_id}.sales.orders" not in names and f"{pg.datasource_id}.sales.items" in names
+        assert "postgres.sales.orders" not in names and "postgres.sales.items" in names
 
 
 async def _test_quality_target_and_lineage_use_mapping() -> None:
@@ -403,6 +410,22 @@ async def _test_catalog_system() -> None:
         assert await catalogs_service.manual_datasource_of(db, plain.id) is None
 
 
+async def _test_manual_catalog_name_unique():
+    """직접 등록 카탈로그 이름 중복 409 — 대소문자 · 앞뒤 공백 무시, 자기 이름 · 외부 카탈로그는 허용 (TODO-CAT-007)."""
+    make_db = await _make_session()
+    async with make_db() as db:
+        a = await _argus_catalog(db, "Sales Docs")
+        e = await _expect(_argus_catalog(db, "  sales docs "), 409)
+        assert "같은 이름" in str(e.detail)
+        # 엔진으로만 닿는 외부 카탈로그는 비교하지 않는다
+        await catalogs_router.create_catalog(None, CatalogCreate(name="Sales Docs"), db)
+        b = await _argus_catalog(db, "재무 자료")
+        await _expect(catalogs_router.update_catalog(None, b.id, CatalogUpdate(name="SALES DOCS"), db), 409)
+        # 자기 이름(대소문자만 바꿈)은 된다
+        a = await catalogs_router.update_catalog(None, a.id, CatalogUpdate(name="sales docs"), db)
+        assert a.name == "sales docs"
+
+
 _CASES = (
     _test_manual_dataset_on_argus_catalog,
     _test_manual_datasource_guards,
@@ -411,6 +434,7 @@ _CASES = (
     _test_quality_target_and_lineage_use_mapping,
     _test_dataset_list_fields_and_filters,
     _test_catalog_system,
+    _test_manual_catalog_name_unique,
 )
 
 

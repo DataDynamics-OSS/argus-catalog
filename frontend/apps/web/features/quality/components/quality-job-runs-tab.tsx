@@ -4,18 +4,13 @@ import { InfoTip, Tip } from "@/components/tip"
 import { Fragment, useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
-import { ChevronDown, ChevronRight, FileBarChart, RefreshCw, Square } from "lucide-react"
+import { ChevronDown, ChevronRight, FileBarChart, FileDown, RefreshCw, Square } from "lucide-react"
 
 import { Badge } from "@workspace/ui/components/badge"
 import { StatusBadge } from "@workspace/ui/components/status-badge"
 import { Button } from "@workspace/ui/components/button"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@workspace/ui/components/select"
+import { Checkbox } from "@workspace/ui/components/checkbox"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@workspace/ui/components/select"
 import { datasetHref } from "@/features/datasets/links"
 import { fmtDuration, fmtTime } from "@/features/datasources/sync-format"
 import { usePermissions } from "@/features/permissions/use-permissions"
@@ -31,27 +26,40 @@ import {
   type QualityJobRun,
   type QualityRun,
 } from "@/features/quality/api"
-import { EmptyRow, StaleNote } from "@/features/quality/components/quality-list-state"
+import { EmptyRow, FullText, MaxRowsNote, rowOpenProps, StaleNote } from "@/features/quality/components/quality-list-state"
+import { QualityJobPicker } from "@/features/quality/components/quality-job-picker"
 import { QualityRunDetailDialog, ScoreBar } from "@/features/quality/components/quality-run-detail"
+import { QualityWorkerWarning } from "@/features/quality/components/quality-worker-status"
 import {
   describeMeasured,
+  EMPTY_CELL,
   fmtErrorRate,
   jobRunElapsedSeconds,
+  LIST_MAX_ROWS,
   QUALITY_JOB_RUN_STATUS_LABEL,
   QUALITY_JOB_RUN_STATUS_TONE,
   QUALITY_STATUS_LABEL,
   QUALITY_STATUS_TONE,
-  QUALITY_TRIGGER_LABEL,
   isProfileRun,
   qualityElapsedSeconds,
+  triggerText,
 } from "@/features/quality/format"
+import {
+  JOB_RUN_PERIOD_FILTERS,
+  JOB_RUN_STATUS_FILTERS,
+  startedFromOf,
+  statusesOf,
+} from "@/features/quality/job-run-filters"
 import { qualityJobRunsHref, qualityReportHref } from "@/features/quality/links"
+import { downloadJobRunReport } from "@/features/quality/report-download"
 import { useLatest, usePolling } from "@/features/quality/use-polling"
 import { errorMessage, toast, notifyError } from "@/lib/notify"
 
 const POLL_MS = 5000
+// 실행 중인 작업이 없어도 다시 읽는 간격 — 예약 실행으로 생긴 새 줄을 놓치지 않게(TODO-094)
+const IDLE_POLL_MS = 30_000
 const PAGE = 30
-const MAX_ROWS = 200
+const MAX_ROWS = LIST_MAX_ROWS
 const CHILD_LIMIT = 200
 const ALL = "all"
 
@@ -94,7 +102,7 @@ function JobRunChildren({ jobRun, onOpenRun }: { jobRun: QualityJobRun; onOpenRu
             <tr>
               <th className="py-1 pr-3 font-normal">데이터셋</th>
               <th className="py-1 pr-3 font-normal">상태</th>
-              <th className="py-1 pr-3 font-normal">소요</th>
+              <th className="py-1 pr-3 font-normal">소요 시간</th>
               <th className="py-1 pr-3 text-right font-normal">규칙</th>
               <th className="py-1 pr-3 text-right font-normal">진단 건수</th>
               <th className="py-1 pr-3 text-right font-normal">오류 건수</th>
@@ -103,8 +111,8 @@ function JobRunChildren({ jobRun, onOpenRun }: { jobRun: QualityJobRun; onOpenRu
           </thead>
           <tbody>
             {sorted.map((r) => (
-              <tr key={r.id} className="cursor-pointer border-t hover:bg-muted/40" onClick={() => onOpenRun(r.id)}
-                title="규칙별 결과 보기">
+              <tr key={r.id} className="cursor-pointer border-t hover:bg-muted/40" title="규칙별 결과 보기"
+                {...rowOpenProps(() => onOpenRun(r.id), `${r.dataset_name ?? `데이터셋 #${r.dataset_id}`} 실행 #${r.id} 상세 열기`)}>
                 <td className="py-1 pr-3">
                   <span className="font-medium">{r.dataset_name ?? `데이터셋 #${r.dataset_id}`}</span>
                   <span className="ml-1 font-mono">{r.engine_table}</span>
@@ -113,19 +121,17 @@ function JobRunChildren({ jobRun, onOpenRun }: { jobRun: QualityJobRun; onOpenRu
                 <td className="py-1 pr-3">
                   <StatusBadge tone={QUALITY_STATUS_TONE[r.status]}>{QUALITY_STATUS_LABEL[r.status]}</StatusBadge>
                   {r.error_message && r.status !== "SUCCEEDED" && (
-                    <span className="ml-1 text-destructive" title={r.error_message}>
-                      {r.error_message.length > 40 ? `${r.error_message.slice(0, 40)}…` : r.error_message}
-                    </span>
+                    <FullText text={r.error_message} className="ml-1 text-destructive" />
                   )}
                 </td>
-                <td className="py-1 pr-3">{r.started_at ? fmtDuration(qualityElapsedSeconds(r)) : ""}</td>
+                <td className="py-1 pr-3">{r.started_at ? fmtDuration(qualityElapsedSeconds(r)) : EMPTY_CELL}</td>
                 <td className="py-1 pr-3 text-right">
-                  {isProfileRun(r) ? "" : ACTIVE_QUALITY_STATUSES.has(r.status) ? "-" : r.rules_evaluated}
+                  {isProfileRun(r) || ACTIVE_QUALITY_STATUSES.has(r.status) ? EMPTY_CELL : `${r.rules_evaluated}/${r.rules_total}`}
                 </td>
-                <td className="py-1 pr-3 text-right">{r.checked_count?.toLocaleString() ?? ""}</td>
-                <td className="py-1 pr-3 text-right">{r.checked_count != null ? (r.error_count ?? 0).toLocaleString() : ""}</td>
+                <td className="py-1 pr-3 text-right">{r.checked_count?.toLocaleString() ?? EMPTY_CELL}</td>
+                <td className="py-1 pr-3 text-right">{r.checked_count != null ? (r.error_count ?? 0).toLocaleString() : EMPTY_CELL}</td>
                 <td className={`py-1 text-right ${r.error_rate ? "text-destructive" : ""}`}>
-                  {r.checked_count != null ? fmtErrorRate(r.error_rate) : ""}
+                  {r.checked_count != null ? fmtErrorRate(r.error_rate) : EMPTY_CELL}
                 </td>
               </tr>
             ))}
@@ -153,7 +159,7 @@ function JobRunChildren({ jobRun, onOpenRun }: { jobRun: QualityJobRun; onOpenRu
       )}
       {jobRun.no_rules > 0 && (
         <p className="text-xs">
-          대상 가운데 {jobRun.no_rules.toLocaleString()}개 데이터셋은 고른 진단 기준의 활성 규칙이 없어 진단하지 않았습니다.
+          대상 가운데 {jobRun.no_rules.toLocaleString()}개 데이터셋은 고른 품질 지표의 활성 규칙이 없어 진단하지 않았습니다.
         </p>
       )}
     </div>
@@ -166,7 +172,7 @@ function JobRunProgressCell({ run }: { run: QualityJobRun }) {
     const finished = run.runs_succeeded + run.runs_failed + run.runs_cancelled
     const pct = run.progress_total ? Math.min(100, Math.round((run.progress_done / run.progress_total) * 100)) : null
     if (pct === null) {
-      return <span >{run.runs_total > 1 ? `데이터셋 ${finished}/${run.runs_total}` : "대기"}</span>
+      return <span>{run.runs_total > 1 ? `데이터셋 ${finished}/${run.runs_total}` : "대기 중"}</span>
     }
     return (
       <div className="grid gap-0.5">
@@ -184,7 +190,7 @@ function JobRunProgressCell({ run }: { run: QualityJobRun }) {
   return (
     <div className="grid gap-0.5">
       <span><StatusBadge tone={QUALITY_JOB_RUN_STATUS_TONE[run.status]}>{QUALITY_JOB_RUN_STATUS_LABEL[run.status]}</StatusBadge></span>
-      {run.message && <span className="max-w-64 truncate" title={run.message}>{run.message}</span>}
+      {run.message && <span className="max-w-64"><FullText text={run.message} max={50} /></span>}
       {(run.runs_total > 1 || run.skipped_total > 0) && run.status !== "SKIPPED" && (
         <span >
           데이터셋 성공 {run.runs_succeeded}
@@ -197,6 +203,7 @@ function JobRunProgressCell({ run }: { run: QualityJobRun }) {
         <span >
           프로파일 성공 {run.profiles_succeeded ?? 0}/{run.profiles_total}
           {(run.profiles_failed ?? 0) > 0 && <span className="text-destructive"> · 실패 {run.profiles_failed}</span>}
+          {(run.profiles_cancelled ?? 0) > 0 && <span> · 중지 {run.profiles_cancelled}</span>}
         </span>
       )}
     </div>
@@ -215,7 +222,8 @@ export function QualityJobRunsTab() {
   const jobParam = params.get("job")
   const jobId = jobParam && /^\d+$/.test(jobParam) ? jobParam : ALL
 
-  const [jobs, setJobs] = useState<QualityJob[]>([])
+  // null 은 불러오는 중 — 주소로 온 작업이 지워졌는지 가릴 때 "없음" 과 구분한다
+  const [jobs, setJobs] = useState<QualityJob[] | null>(null)
   const [indicators, setIndicators] = useState<QualityIndicator[]>([])
   const [rows, setRows] = useState<QualityJobRun[]>([])
   const [more, setMore] = useState(false)
@@ -224,6 +232,12 @@ export function QualityJobRunsTab() {
   const [open, setOpen] = useState<Set<number>>(new Set())
   const [detailId, setDetailId] = useState<number | null>(null)
   const [busy, setBusy] = useState<number | null>(null)
+  const [downloading, setDownloading] = useState<string | null>(null)
+  // 상태 · 기간 거르기 — 서버가 거른다(더 보기도 거른 목록에서 이어진다)
+  const [statusFilter, setStatusFilter] = useState("all")
+  const [period, setPeriod] = useState("all")
+  // "건너뜀"(이전 실행이 안 끝나 건너뛴 주기 차례) 가리기 — 긴 작업은 건너뜀 줄이 이력을 덮는다(TODO-094)
+  const [hideSkipped, setHideSkipped] = useState(false)
   const [, setTick] = useState(0)
 
   // 보이는 줄 수 — 새로고침·취소 뒤에도 "더 보기" 로 불러온 만큼 다시 읽는다
@@ -234,7 +248,10 @@ export function QualityJobRunsTab() {
     if (!opts.quiet) setLoading(true)
     const want = Math.min(MAX_ROWS, opts.more ? shown.current + PAGE : shown.current)
     try {
-      const page = await fetchQualityJobRuns({ jobId: jobId === ALL ? undefined : Number(jobId), limit: want })
+      const page = await fetchQualityJobRuns({
+        jobId: jobId === ALL ? undefined : Number(jobId), limit: want,
+        statuses: statusesOf(statusFilter, hideSkipped), startedFrom: startedFromOf(period),
+      })
       if (!current()) return // 그 사이 작업을 바꿨다 — 늦게 온 응답은 버린다
       shown.current = Math.max(PAGE, want)
       setRows(page)
@@ -248,7 +265,7 @@ export function QualityJobRunsTab() {
     } finally {
       if (current()) setLoading(false)
     }
-  }, [jobId, begin])
+  }, [jobId, statusFilter, period, hideSkipped, begin])
 
   useEffect(() => {
     shown.current = PAGE
@@ -258,13 +275,15 @@ export function QualityJobRunsTab() {
   }, [load])
 
   useEffect(() => {
-    fetchQualityJobs().then(setJobs).catch(() => setJobs([]))
+    fetchQualityJobs().then(setJobs).catch(() => setJobs(null))
     loadQualityIndicators().then(setIndicators).catch(() => setIndicators([]))
   }, [])
 
-  // 실행 중인 작업이 있으면 끝날 때까지 다시 읽는다. 한 번 실패해도 다음 차례에 다시 읽는다
+  // 실행 중인 작업이 있으면 자주, 없으면 드물게 다시 읽는다. 한 번 실패해도 다음 차례에 다시 읽는다
   const hasRunning = rows.some((r) => r.status === "RUNNING")
-  usePolling(hasRunning, () => load({ quiet: true }), POLL_MS)
+  usePolling(true, () => load({ quiet: true }), hasRunning ? POLL_MS : IDLE_POLL_MS)
+  // 주소로 온 작업이 목록에 없다 — 지워진 작업(작업을 지우면 그 이력도 지워진다)
+  const jobMissing = jobId !== ALL && jobs != null && !jobs.some((j) => String(j.id) === jobId)
 
   useEffect(() => {
     if (!hasRunning) return
@@ -279,6 +298,17 @@ export function QualityJobRunsTab() {
       else next.add(id)
       return next
     })
+  }
+
+  const download = async (row: QualityJobRun, format: "pdf" | "xlsx") => {
+    setDownloading(`${row.id}:${format}`)
+    try {
+      await downloadJobRunReport(row.id, format)
+    } catch (e) {
+      notifyError(e, "보고서를 내려받지 못했습니다.")
+    } finally {
+      setDownloading(null)
+    }
   }
 
   const cancel = async (row: QualityJobRun) => {
@@ -296,42 +326,67 @@ export function QualityJobRunsTab() {
 
   return (
     <div className="flex flex-1 flex-col gap-3">
+      <QualityWorkerWarning />
       <div className="flex flex-wrap items-center gap-2">
-        <Select value={jobId}
-          onValueChange={(v) => router.replace(v === ALL ? `${pathname}?tab=history` : qualityJobRunsHref(Number(v)), { scroll: false })}>
-          <SelectTrigger className="h-8 w-64"><SelectValue placeholder="품질 진단 작업" /></SelectTrigger>
+        <QualityJobPicker jobs={jobs ?? []} value={jobId === ALL ? null : Number(jobId)} allLabel="전체 품질 진단 작업"
+          onChange={(id) => router.replace(id == null ? `${pathname}?tab=history` : qualityJobRunsHref(id), { scroll: false })} />
+        <Select value={statusFilter} onValueChange={setStatusFilter}>
+          <SelectTrigger className="h-8 w-56" aria-label="상태"><SelectValue /></SelectTrigger>
           <SelectContent>
-            <SelectItem value={ALL}>전체 품질 진단 작업</SelectItem>
-            {jobs.map((j) => <SelectItem key={j.id} value={String(j.id)}>{j.name}</SelectItem>)}
+            {JOB_RUN_STATUS_FILTERS.map((f) => <SelectItem key={f.value} value={f.value}>{f.label}</SelectItem>)}
           </SelectContent>
         </Select>
-        <span className="text-xs">행을 누르면 그 실행의 상세(개요 · 규칙별 결과 · 쿼리)가 열립니다.</span>
+        <Select value={period} onValueChange={setPeriod}>
+          <SelectTrigger className="h-8 w-36" aria-label="기간"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            {JOB_RUN_PERIOD_FILTERS.map((p) => <SelectItem key={p.value} value={p.value}>{p.label}</SelectItem>)}
+          </SelectContent>
+        </Select>
+        {statusFilter !== "SKIPPED" && (
+          <label className="flex items-center gap-1.5 text-xs">
+            <Checkbox checked={hideSkipped} onCheckedChange={(v) => setHideSkipped(v === true)} aria-label="건너뜀 가리기" />
+            건너뜀 가리기
+          </label>
+        )}
+        {jobId !== ALL && !jobMissing && (
+          <Link href={qualityReportHref(Number(jobId))} className="text-xs underline underline-offset-2">이 작업의 리포트</Link>
+        )}
+        <span className="text-xs">행을 누르면(또는 Enter) 그 실행의 상세(개요 · 규칙별 결과 · 쿼리)가 열립니다.</span>
         <Tip label="새로고침"><Button aria-label="새로고침" variant="outline" size="sm" className="ml-auto" onClick={() => void load()} disabled={loading}>
           <RefreshCw className={`size-4 ${loading ? "animate-spin" : ""}`} />
         </Button></Tip>
       </div>
 
+      {jobMissing && (
+        <p className="rounded border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-xs" role="status">
+          품질 진단 작업 #{jobId} 을(를) 찾을 수 없습니다. 지워진 작업이면 그 작업 이력도 함께 지워졌습니다 —
+          위에서 다른 작업을 고르세요.
+        </p>
+      )}
       <StaleNote error={error} show={rows.length > 0} />
       <div className="overflow-auto rounded border">
         <table className="w-full text-sm">
-          {/* 열은 실행 현황과 같다 — 작업 · 시작 · 진행 · 경과 · 규칙 · 진단/오류 건수 · 오류율 · 품질 점수 */}
+          {/* 열은 실행 현황과 같다 — 작업 · 시작 · 진행 · 소요 시간 · 규칙 · 진단 건수 · 오류 건수 · 오류율 · 품질 점수 */}
           <thead className="bg-muted text-left text-xs">
             <tr>
               <th className="px-3 py-2">품질 진단 작업</th>
               <th className="px-3 py-2">시작</th>
               <th className="px-3 py-2">진행</th>
-              <th className="px-3 py-2">경과</th>
-              <th className="px-3 py-2">규칙</th>
-              <th className="px-3 py-2">진단/오류 건수</th>
-              <th className="px-3 py-2">오류율</th>
+              <th className="px-3 py-2">소요 시간</th>
+              <th className="px-3 py-2"><InfoTip tip="평가한 규칙 수 / 이 실행이 진단하는 규칙 수(고른 품질 지표 안의 활성 규칙). 리포트의 '실패한 규칙' 은 실패 수 / 평가 수입니다.">규칙</InfoTip></th>
+              <th className="px-3 py-2 text-right">진단 건수</th>
+              <th className="px-3 py-2 text-right">오류 건수</th>
+              <th className="px-3 py-2 text-right">오류율</th>
               <th className="px-3 py-2"><InfoTip tip="통과한 규칙 수 ÷ 판정한 규칙 수 × 100 입니다. 판정하지 못한(미평가) 규칙은 빼고 계산합니다.">품질 점수</InfoTip></th>
               <th className="px-3 py-2" />
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 ? (
-              <EmptyRow colSpan={9} loading={loading} error={error} onRetry={() => void load()}>
-                작업 이력이 없습니다. 품질 진단 작업 탭에서 작업을 등록하거나 &quot;지금 실행&quot; 하면 여기에 쌓입니다.
+              <EmptyRow colSpan={10} loading={loading} error={error} onRetry={() => void load()}>
+                {statusFilter !== "all" || period !== "all" || hideSkipped
+                  ? "조건에 맞는 작업 이력이 없습니다. 상태 · 기간 거르기를 바꿔 보세요."
+                  : <>작업 이력이 없습니다. 품질 진단 작업 탭에서 작업을 등록하거나 &quot;지금 실행&quot; 하면 여기에 쌓입니다.</>}
               </EmptyRow>
             ) : rows.map((r) => {
               // 데이터셋 실행이 하나뿐이면 행을 누를 때 그 실행의 상세를 바로 연다. 아니면(예전 방식의 여러 데이터셋·건너뜀) 펼친다
@@ -342,12 +397,14 @@ export function QualityJobRunsTab() {
                 <Fragment key={r.id}>
                   <tr className="cursor-pointer border-t hover:bg-muted/40"
                     title={single ? "실행 상세 보기" : "데이터셋별 결과 펼치기"}
-                    onClick={() => (single ? setDetailId(r.run_id) : toggle(r.id))}>
+                    aria-expanded={single ? undefined : expanded}
+                    {...rowOpenProps(() => (single ? setDetailId(r.run_id) : toggle(r.id)),
+                      `${r.job_name ?? `작업 #${r.job_id}`} 작업 실행 #${r.id} ${single ? "상세 열기" : "데이터셋별 결과 펼치기"}`)}>
                     <td className="px-3 py-2">
                       <div className="flex items-center gap-1 font-medium">
                         {!single && (expanded
-                          ? <ChevronDown className="size-4 text-muted-foreground" />
-                          : <ChevronRight className="size-4 text-muted-foreground" />)}
+                          ? <ChevronDown className="size-4 text-muted-foreground" aria-hidden />
+                          : <ChevronRight className="size-4 text-muted-foreground" aria-hidden />)}
                         {r.job_name ?? `작업 #${r.job_id}`}
                       </div>
                       <div className="text-xs">
@@ -368,23 +425,24 @@ export function QualityJobRunsTab() {
                       </div>
                     </td>
                     <td className="px-3 py-2 text-xs">
-                      <div>{r.trigger_type === "MANUAL" ? (r.requested_by ?? "수동") : QUALITY_TRIGGER_LABEL[r.trigger_type] ?? r.trigger_type}</div>
-                      <div >{fmtTime(r.started_at)}</div>
+                      <div>{triggerText(r.trigger_type, r.requested_by)}</div>
+                      <div>{fmtTime(r.started_at)}</div>
                     </td>
                     <td className="px-3 py-2 text-xs"><JobRunProgressCell run={r} /></td>
                     <td className="px-3 py-2 text-xs">
-                      {r.status === "SKIPPED" ? "" : fmtDuration(jobRunElapsedSeconds(r))}
+                      {r.status === "SKIPPED" ? EMPTY_CELL : fmtDuration(jobRunElapsedSeconds(r))}
                     </td>
                     <td className="px-3 py-2 text-xs">
-                      {r.runs_total === 0 ? "" : active ? `-/${r.rules_total}` : `${r.rules_evaluated}/${r.rules_total}`}
+                      {r.runs_total === 0 ? EMPTY_CELL : active ? `-/${r.rules_total}` : `${r.rules_evaluated}/${r.rules_total}`}
                     </td>
-                    <td className="px-3 py-2 text-xs">
-                      {r.checked_count != null ? `${r.checked_count.toLocaleString()} / ${(r.error_count ?? 0).toLocaleString()}` : ""}
+                    <td className="px-3 py-2 text-right text-xs tabular-nums">{r.checked_count?.toLocaleString() ?? EMPTY_CELL}</td>
+                    <td className="px-3 py-2 text-right text-xs tabular-nums">
+                      {r.checked_count != null ? (r.error_count ?? 0).toLocaleString() : EMPTY_CELL}
                     </td>
-                    <td className={`px-3 py-2 text-xs ${r.error_rate ? "text-destructive" : ""}`}>
-                      {r.checked_count != null ? fmtErrorRate(r.error_rate) : ""}
+                    <td className={`px-3 py-2 text-right text-xs tabular-nums ${r.error_rate ? "text-destructive" : ""}`}>
+                      {r.checked_count != null ? fmtErrorRate(r.error_rate) : EMPTY_CELL}
                     </td>
-                    <td className="px-3 py-2 text-xs">{r.score != null && !active && <ScoreBar score={r.score} compact />}</td>
+                    <td className="px-3 py-2 text-xs">{r.score != null && !active ? <ScoreBar score={r.score} compact /> : EMPTY_CELL}</td>
                     <td className="whitespace-nowrap px-3 py-2 text-right" onClick={(e) => e.stopPropagation()}>
                       {canRun && r.status === "RUNNING" && !r.cancel_requested_by && (
                         <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" disabled={busy === r.id}
@@ -397,16 +455,25 @@ export function QualityJobRunsTab() {
                       )}
                       {r.status !== "RUNNING" && r.status !== "SKIPPED" && (
                         <Button asChild variant="ghost" size="sm" className="h-7 px-2 text-xs">
-                          <Link href={qualityReportHref(r.job_id, r.id)} title="이 작업 실행의 리포트">
+                          <Link href={qualityReportHref(r.job_id, r.id)} title="이 작업 실행의 리포트"
+                            aria-label={`작업 실행 #${r.id} 리포트`}>
                             <FileBarChart className="mr-1 size-3" /> 리포트
                           </Link>
                         </Button>
                       )}
+                      {r.status !== "RUNNING" && r.status !== "SKIPPED" && (["pdf", "xlsx"] as const).map((f) => (
+                        <Tip key={f} label={`리포트 ${f === "pdf" ? "PDF" : "엑셀"} 내려받기`}>
+                          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" disabled={downloading != null}
+                            aria-label={`리포트 ${f === "pdf" ? "PDF" : "엑셀"} 내려받기`} onClick={() => void download(r, f)}>
+                            <FileDown className="mr-1 size-3" /> {f === "pdf" ? "PDF" : "엑셀"}
+                          </Button>
+                        </Tip>
+                      ))}
                     </td>
                   </tr>
                   {expanded && (
                     <tr className="border-t bg-muted/20">
-                      <td colSpan={9}>
+                      <td colSpan={10}>
                         {r.status === "SKIPPED"
                           ? <p className="px-3 py-2 text-xs">{r.message}</p>
                           : <JobRunChildren jobRun={r} onOpenRun={setDetailId} />}
@@ -425,6 +492,7 @@ export function QualityJobRunsTab() {
           더 보기
         </Button>
       )}
+      <MaxRowsNote shown={rows.length} max={MAX_ROWS} />
 
       <QualityRunDetailDialog runId={detailId} onOpenChange={(o) => !o && setDetailId(null)} />
     </div>

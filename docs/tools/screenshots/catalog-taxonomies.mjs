@@ -51,7 +51,7 @@ const rental = await datasetId('sakila.rental');
 const { browser, page } = await open();
 try {
   // 분류 체계 화면 — 업무 도메인 트리와 전체 데이터셋
-  await goto(page, `/dashboard/taxonomies?taxonomy=${business.id}`);
+  await goto(page, `/console/taxonomies?taxonomy=${business.id}`);
   await park(page);
   await shot(page, `${AREA}/business-domain`);
 
@@ -68,21 +68,21 @@ try {
   await shot(page, `${AREA}/uncategorized`);
 
   // 페이지당 10행, 2페이지
-  await goto(page, `/dashboard/taxonomies?taxonomy=${business.id}&size=10&page=2`);
+  await goto(page, `/console/taxonomies?taxonomy=${business.id}&size=10&page=2`);
   await page.locator('main main').evaluate(el => { el.scrollTop = el.scrollHeight; });
   await park(page);
   await settle(page, 300);
   await shot(page, `${AREA}/pagination`);
 
   // 데이터 유형 — 단계 없는 평면 트리
-  await goto(page, `/dashboard/taxonomies?taxonomy=${dataType.id}`);
+  await goto(page, `/console/taxonomies?taxonomy=${dataType.id}`);
   await park(page);
   await shot(page, `${AREA}/data-type`);
 
   // 편집 권한이 없는 사용자의 화면 — 조회만 가능
   {
     const u = await open('mjkim', 'mjkim');
-    await goto(u.page, `/dashboard/taxonomies?taxonomy=${business.id}`);
+    await goto(u.page, `/console/taxonomies?taxonomy=${business.id}`);
     await park(u.page);
     await shot(u.page, `${AREA}/user-readonly`);
     await u.browser.close();
@@ -105,7 +105,7 @@ try {
   const cCustomer = await api(token, 'POST', '/catalog/categories', { taxonomy_id: tax.id, name: '고객', parent_id: sales.id });
   const cOrder = await api(token, 'POST', '/catalog/categories', { taxonomy_id: tax.id, name: '주문', parent_id: sales.id });
   await api(token, 'POST', '/catalog/categories', { taxonomy_id: tax.id, name: '재무회계' });
-  const home = `/dashboard/taxonomies?taxonomy=${tax.id}`;
+  const home = `/console/taxonomies?taxonomy=${tax.id}`;
 
   // 분류체계 편집 대화상자 — 현재 이름과 설명이 채워져 있음
   await goto(page, home);
@@ -204,7 +204,7 @@ try {
   await page.getByRole('button', { name: '취소' }).click();
 
   // 데이터셋 상세 개요 — 메타데이터 표 맨 위의 분류 체계 행(매핑마다 한 줄)
-  await goto(page, `/dashboard/datasets/${rental}`);
+  await goto(page, `/console/datasets/${rental}`);
   await page.getByText(`${TAX} > 영업 > 주문`).first().waitFor();
   await page.mouse.move(700, 30); // 아래쪽 상세 설명 위에 마우스가 올라가 강조되지 않게
   await settle(page, 300);

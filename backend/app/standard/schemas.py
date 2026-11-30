@@ -398,6 +398,10 @@ class StandardUsage(BaseModel):
     domains: list[UsageRef] = Field(default_factory=list)    # 코드 그룹을 쓰는 도메인
     value_count: int = 0                                     # 코드 그룹의 코드 값 수
     mapping_count: int = 0                                   # 용어(또는 사전)로 매핑된 컬럼 수
+    # 코드 그룹을 허용 값으로 가리키는 품질 지표 · 규칙(``{"code_group_id": N}``, TODO-160). 규칙은 지표에 할당되지 않은
+    # (데이터셋에서 직접 정한) 것만 — 할당된 규칙은 지표를 따르므로 지표 쪽에 잡힌다. 이름은 "데이터셋 · 규칙 이름"
+    quality_definitions: list[UsageRef] = Field(default_factory=list)
+    quality_rules: list[UsageRef] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------

@@ -2,7 +2,7 @@
 
 /** 임계값(%)을 쓰는 진단 유형 — 나머지 유형은 저장된 threshold(기본 100)를 판정에 쓰지 않는다. */
 export const THRESHOLD_CHECK_TYPES: ReadonlySet<string> = new Set([
-  "NOT_NULL", "UNIQUE", "DUMMY_VALUE", "CONTINUITY", "COMPOSITE_UNIQUE",
+  "NOT_NULL", "UNIQUE", "DUMMY_VALUE", "CONTINUITY", "COMPOSITE_UNIQUE", "CROSS_DUPLICATE",
 ])
 
 /**
@@ -78,6 +78,12 @@ export const DATE_FORMAT_CHOICES: { value: string; example: string }[] = [
   { value: "YYYYMM", example: "202401" },
   { value: "YYYY-MM", example: "2024-01" },
   { value: "YYYY", example: "2024" },
+  { value: "YYMMDD", example: "240105" },
+  { value: "YY-MM-DD", example: "24-01-05" },
+  { value: "DD-MON-YYYY", example: "05-JAN-2024" },
+  { value: "DD-MON-YY", example: "05-JAN-24" },
+  { value: "MON DD, YYYY", example: "JAN 05, 2024" },
+  { value: "MONTH DD, YYYY", example: "JANUARY 05, 2024" },
   { value: "YYYYMMDDHH24MISS", example: "20240105133000" },
   { value: "YYYY-MM-DD HH24:MI:SS", example: "2024-01-05 13:30:00" },
   { value: "YYYY-MM-DD HH24:MI:SS.SSS", example: "2024-01-05 13:30:00.123" },

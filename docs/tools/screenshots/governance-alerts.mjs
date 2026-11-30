@@ -165,7 +165,7 @@ const rowOf = id => page.locator('tr', { has: page.getByLabel(`알림 ${id} 선�
 
 try {
   // 알림 목록 — 처음 열면 미확인 알림만
-  await goto(page, '/dashboard/alerts');
+  await goto(page, '/console/alerts');
   await shot(page, `${P}/list`);
 
   // 심각도 '치명'으로 걸러 본 모습
@@ -173,22 +173,22 @@ try {
   await shot(page, `${P}/list-filter`);
 
   // 알림 상세 — 컬럼 추가 1개(정보)
-  await goto(page, `/dashboard/alerts?alert=${aAdd.id}`);
+  await goto(page, `/console/alerts?alert=${aAdd.id}`);
   await page.getByRole('dialog').waitFor();
   await shot(page, `${P}/detail`);
 
   // 매핑 컬럼 삭제 알림 상세 — 영향 데이터셋 it_alert.dst
-  await goto(page, `/dashboard/alerts?alert=${aMap.id}`);
+  await goto(page, `/console/alerts?alert=${aMap.id}`);
   await page.getByRole('dialog').waitFor();
   await shot(page, `${P}/detail-mapping`);
 
   // 품질 진단 실패 알림 상세 — shop.customers 정밀 진단에서 실패한 규칙 이름과 점수
-  await goto(page, `/dashboard/alerts?alert=${aQual.id}`);
+  await goto(page, `/console/alerts?alert=${aQual.id}`);
   await page.getByRole('dialog').waitFor();
   await shot(page, `${P}/detail-quality`);
 
   // 미확인 행 — 확인 · 해결 · 무시 버튼 (전체 상태로 보아 처리한 행이 사라지지 않게)
-  await goto(page, '/dashboard/alerts');
+  await goto(page, '/console/alerts');
   await selectNth(0, '전체 상태');
   await shot(page, `${P}/row-open`);
 
@@ -205,7 +205,7 @@ try {
   await settle(page);
 
   // 2건 선택 — 일괄 처리 버튼과 오래된 알림 정리
-  await goto(page, '/dashboard/alerts');
+  await goto(page, '/console/alerts');
   const boxes = page.locator('tbody [role=checkbox]');
   await boxes.nth(0).click();
   await boxes.nth(1).click();
@@ -214,14 +214,14 @@ try {
   await shot(page, `${P}/bulk`);
 
   // 헤더 벨 — 미확인 건수와 최신 알림 5건
-  await goto(page, '/dashboard/alerts');
+  await goto(page, '/console/alerts');
   await page.locator('header button:has(svg.lucide-bell)').click();
   await settle(page);
   await shot(page, `${P}/bell`);
   await page.keyboard.press('Escape');
 
   // 규칙 탭 — 규칙 카드
-  await goto(page, '/dashboard/alerts');
+  await goto(page, '/console/alerts');
   await page.getByRole('tab', { name: '규칙' }).click();
   await settle(page);
   await shot(page, `${P}/rules`);
@@ -237,7 +237,7 @@ try {
   await shot(page, `${P}/rules-help`);
 
   // 규칙 추가 1단계 — 이름 · 감시 대상 · 트리거 · 심각도
-  await goto(page, '/dashboard/alerts');
+  await goto(page, '/console/alerts');
   await page.getByRole('tab', { name: '규칙' }).click();
   await settle(page);
   await page.getByRole('button', { name: '규칙 추가' }).click();
@@ -271,7 +271,7 @@ try {
 
   // 일반 사용자 화면 — 상태 버튼이 없음
   const u = await open('mjkim', 'mjkim');
-  await goto(u.page, '/dashboard/alerts');
+  await goto(u.page, '/console/alerts');
   await shot(u.page, `${P}/user-readonly`);
   await u.browser.close();
 } finally {

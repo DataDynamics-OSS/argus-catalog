@@ -38,7 +38,13 @@ TRINO_CHECK_TYPES = (
     "DUMMY_VALUE", "CONTINUITY",
     # AI-Ready 품질 지표(TODO-096) — 데이터 · 라벨 다양성(범주 쏠림), 데이터 유일성(여러 컬럼 키)
     "DIVERSITY", "COMPOSITE_UNIQUE",
+    # 날짜의 유효 범위(너무 이른 · 미래 날짜), 문자 컬럼의 숫자 값(금액 · 수량 · 율) — TODO-091
+    "DATE_RANGE", "NUMERIC",
+    # 테이블 사이의 같은 데이터(중복데이터) — 다른 데이터셋의 컬럼에도 있는 값. 참조관계와 같은 조인(TODO-091)
+    "CROSS_DUPLICATE",
 )
+# 다른 데이터셋의 컬럼을 기대값 ``"<데이터셋 URN 또는 ID>#<컬럼>"`` 으로 가리키는 유형 — 참조관계, 테이블 간 중복
+REFERENCE_TYPES = ("REFERENTIAL", "CROSS_DUPLICATE")
 
 # Trino 경로가 평가하는 유형 — 위의 기본 유형에 커스텀 SQL(사용자가 적은 조회 쿼리)과 최신성을 더한 것.
 # 둘은 품질 지표(indicators — 관리지침 진단 기준)에 들지 않아 지표를 고르지 않은 실행에서만 평가한다.
@@ -53,19 +59,28 @@ BROKEN_TEXT_PATTERN = "[\uFFFD\u3131-\u318E]"
 WHITESPACE_PATTERN = "^[\\s\u3000]|[\\s\u3000]$|[\\x00-\\x1F\\x7F]"
 
 # DATE_FORMAT 기대값은 아래 낱말과 구분자를 이어 쓴 형식이다 — 예: YYYYMMDD, YYYY/MM/DD, YYYY.MM.DD HH24:MI.
-# 낱말 → (자릿수 모양 정규식, date_parse 형식). 긴 것부터 맞춘다(HH24 가 HH 보다, SSS 가 SS 보다 먼저).
-# SSS 는 밀리초 3자리(``13:30:00.123``). 시(HH) 바로 뒤의 MM 은 분으로 읽는다 — ``HH:MM:SS`` 로 적는 표기를 받아 준다.
+# 낱말 → (자릿수 모양 정규식, date_parse 형식). 긴 것부터 맞춘다(YYYY 가 YY 보다, HH24 가 HH 보다, MONTH 가 MON 보다,
+# SSS 가 SS 보다 먼저). SSS 는 밀리초 3자리(``13:30:00.123``). 시(HH) 바로 뒤의 MM 은 분으로 읽는다 — ``HH:MM:SS`` 로
+# 적는 표기를 받아 준다. YY 는 두 자리 연도(Trino · 파이썬 모두 70 미만은 20xx 로 읽는다), MON 은 영문 월 약자(Jan),
+# MONTH 는 영문 월 이름(January) — 대소문자는 가리지 않는다.
 DATE_TOKENS: tuple[tuple[str, str, str], ...] = (
-    ("YYYY", r"\d{4}", "%Y"), ("HH24", r"\d{2}", "%H"), ("MM", r"\d{2}", "%m"), ("DD", r"\d{2}", "%d"),
+    ("YYYY", r"\d{4}", "%Y"), ("YY", r"\d{2}", "%y"), ("HH24", r"\d{2}", "%H"),
+    ("MONTH", r"[A-Za-z]{3,9}", "%M"), ("MON", r"[A-Za-z]{3}", "%b"), ("MM", r"\d{2}", "%m"), ("DD", r"\d{2}", "%d"),
     ("HH", r"\d{2}", "%H"), ("MI", r"\d{2}", "%i"), ("SSS", r"\d{3}", "%f"), ("SS", r"\d{2}", "%s"),
 )
-DATE_SEPARATORS = "-/.: T"
+# 같은 자리를 두 번 적었는지 볼 때 — 연도(YYYY · YY)와 월(MM · MON · MONTH)은 낱말이 달라도 한 자리다
+_DATE_SLOTS = {"%Y": "year", "%y": "year", "%m": "month", "%b": "month", "%M": "month"}
+DATE_SEPARATORS = "-/.: T,"
 # 화면이 선택지로 보여 주는 흔한 형식 — 이 밖의 조합도 받는다(date_format_spec)
 DATE_FORMATS: tuple[str, ...] = (
     "YYYYMMDD", "YYYY-MM-DD", "YYYY/MM/DD", "YYYY.MM.DD", "YYYYMM", "YYYY-MM", "YYYY",
     "YYYYMMDDHH24MISS", "YYYY-MM-DD HH24:MI:SS", "YYYY-MM-DD HH24:MI:SS.SSS", "YYYY-MM-DD HH24:MI",
     "YYYY-MM-DDTHH24:MI:SS", "HH24:MI:SS",
+    "YYMMDD", "YY-MM-DD", "DD-MON-YYYY", "DD-MON-YY", "MON DD, YYYY", "MONTH DD, YYYY",
 )
+# 기관 공통 기본값(설정 — 데이터 품질)을 정하지 않았을 때의 값 — 여부 컬럼의 허용 값, 날짜 표준 형식
+DEFAULT_YN_VALUES: tuple[str, ...] = ("Y", "N")
+DEFAULT_DATE_FORMAT = "YYYYMMDD"
 
 # 조건·계산식의 낱말 — 문자열 상수, 숫자, 이름(큰따옴표 인용 포함), 연산자·괄호·쉼표
 _TOKEN_RE = re.compile(
@@ -163,7 +178,7 @@ def parse_compare(expected: str | None) -> tuple[str, str] | None:
 
 
 def parse_reference(expected: str | None) -> tuple[str, str] | None:
-    """REFERENTIAL 기대값 ``"<참조 데이터셋 URN 또는 ID>#<컬럼>"`` → (데이터셋 식별자, 컬럼)."""
+    """REFERENTIAL · CROSS_DUPLICATE 기대값 ``"<참조 데이터셋 URN 또는 ID>#<컬럼>"`` → (데이터셋 식별자, 컬럼)."""
     text = str(expected or "").strip()
     ref, sep, column = text.rpartition("#")
     if not sep or not ref.strip() or not column.strip():
@@ -231,80 +246,163 @@ def temporal_literal(tokens: list[tuple[str, str]], at: int) -> tuple[str, str] 
     return word, value.replace("T", " ")
 
 
-def condition_sql(text: str, column_types: dict[str, str] | None = None) -> str:
-    """조건 → Trino SQL. 정해진 모양만 받아들여 임의의 SQL 이 섞이지 못하게 한다.
+def _bare_name(name: str) -> str:
+    return name[1:-1].replace('""', '"') if name.startswith('"') else name
+
+
+def parse_condition(text: str, column_types: dict[str, str] | None = None) -> dict:
+    """조건 → 평가 트리. 정해진 모양만 받아들여 임의의 SQL 이 섞이지 못하게 한다.
 
     모양: ``<컬럼> <연산자> <값 또는 컬럼>`` · ``<컬럼> IS [NOT] NULL`` · ``<컬럼> [NOT] IN (<값>, …)`` 을
-    ``AND`` · ``OR`` 로 잇는다. 값은 작은따옴표 문자열, 숫자, 날짜 · 시각 상수(``DATE '2024-01-01'``,
-    ``TIMESTAMP '2024-01-01 09:00:00'``). 괄호로 묶는 것은 받지 않는다.
+    ``AND`` · ``OR`` 로 잇고, 괄호로 묶을 수 있다(``(a = 1 OR b = 2) AND c IS NULL``). 값은 작은따옴표 문자열, 숫자,
+    날짜 · 시각 상수(``DATE '2024-01-01'``, ``TIMESTAMP '2024-01-01 09:00:00'``). AND 가 OR 보다 먼저 묶인다.
+
+    트리: ``{"or": [{"and": [항목, …]}, …]}`` — 항목은 비교 ``{"col", "op", "right"}``(``right`` 는 ``{"col"}`` ·
+    ``{"str"}`` · ``{"num"}`` · ``{"date"}`` · ``{"timestamp"}``), ``{"col", "op": "IS NULL"|"IS NOT NULL"}``,
+    ``{"col", "op": "IN"|"NOT IN", "values": [...]}``, 또는 괄호로 묶은 트리(``{"or": …}``). 괄호 안이 AND 로만
+    이어졌으면 바깥 AND 에 풀어 넣는다 — 괄호가 없던 조건과 같은 모양이 된다(예전 품질 워커도 읽는다).
+    컬럼 이름은 적은 그대로(큰따옴표 인용을 푼 것)다. 틀리면 ``ExpressionError``.
     """
     tokens = _tokens(text)
     if not tokens:
         raise ExpressionError("조건이 비어 있습니다")
-    parts: list[str] = []
-    i = 0
+    pos = 0
 
     def word(at: int) -> str:
         return tokens[at][1].upper() if at < len(tokens) and tokens[at][0] == "name" else ""
 
-    def literal(at: int) -> tuple[str, int]:
-        """값 하나 → (SQL, 차지한 낱말 수)."""
+    def is_op(at: int, value: str) -> bool:
+        return at < len(tokens) and tokens[at][0] == "op" and tokens[at][1] == value
+
+    def literal(at: int) -> tuple[dict, int]:
+        """값 하나 → (상수, 차지한 낱말 수)."""
         temporal = temporal_literal(tokens, at)
         if temporal:
-            return f"{temporal[0]} {string_literal(temporal[1])}", 2
+            return {temporal[0].lower(): temporal[1]}, 2
         if at >= len(tokens) or tokens[at][0] not in ("str", "num"):
             raise ExpressionError("값(작은따옴표 문자열, 숫자, DATE '…' · TIMESTAMP '…')이 와야 합니다")
-        return tokens[at][1], 1
+        kind, value = tokens[at]
+        if kind == "str":
+            return {"str": value[1:-1].replace("''", "'")}, 1
+        return {"num": value}, 1
 
-    while True:
-        if i >= len(tokens) or tokens[i][0] != "name" or word(i) in ("AND", "OR", "IS", "IN", "NOT", "NULL"):
+    def column(at: int) -> str:
+        bare = _bare_name(tokens[at][1])
+        _column_sql(bare, column_types)  # 스키마에 없으면 ExpressionError
+        return bare
+
+    def clause() -> dict:
+        nonlocal pos
+        if pos >= len(tokens) or tokens[pos][0] != "name" or word(pos) in ("AND", "OR", "IS", "IN", "NOT", "NULL"):
             raise ExpressionError("조건은 컬럼 이름으로 시작해야 합니다")
-        col = _column_sql(tokens[i][1], column_types)
-        i += 1
-        if word(i) == "IS":
-            negate = word(i + 1) == "NOT"
-            if word(i + 1 + negate) != "NULL":
+        col = column(pos)
+        pos += 1
+        if word(pos) == "IS":
+            negate = word(pos + 1) == "NOT"
+            if word(pos + 1 + negate) != "NULL":
                 raise ExpressionError("IS 뒤에는 NULL 또는 NOT NULL 이 와야 합니다")
-            parts.append(f"{col} IS {'NOT ' if negate else ''}NULL")
-            i += 2 + negate
-        elif word(i) == "IN" or (word(i) == "NOT" and word(i + 1) == "IN"):
-            negate = word(i) == "NOT"
-            i += 1 + negate
-            if i >= len(tokens) or tokens[i][1] != "(":
+            pos += 2 + negate
+            return {"col": col, "op": "IS NOT NULL" if negate else "IS NULL"}
+        if word(pos) == "IN" or (word(pos) == "NOT" and word(pos + 1) == "IN"):
+            negate = word(pos) == "NOT"
+            pos += 1 + negate
+            if not is_op(pos, "("):
                 raise ExpressionError("IN 뒤에는 (값, …) 이 와야 합니다")
             values = []
-            i += 1
+            pos += 1
             while True:
-                value, used = literal(i)
+                value, used = literal(pos)
                 values.append(value)
-                i += used
-                if i < len(tokens) and tokens[i][1] == ",":
-                    i += 1
+                pos += used
+                if is_op(pos, ","):
+                    pos += 1
                     continue
                 break
-            if i >= len(tokens) or tokens[i][1] != ")":
+            if not is_op(pos, ")"):
                 raise ExpressionError("IN 목록의 닫는 괄호가 없습니다")
-            i += 1
-            parts.append(f"{col} {'NOT ' if negate else ''}IN ({', '.join(values)})")
-        elif i < len(tokens) and tokens[i][0] == "op" and tokens[i][1] in _CONDITION_OPS:
-            op = "<>" if tokens[i][1] == "!=" else tokens[i][1]
-            i += 1
-            if (i < len(tokens) and tokens[i][0] == "name" and word(i) not in ("AND", "OR")
-                    and temporal_literal(tokens, i) is None):
-                right, used = _column_sql(tokens[i][1], column_types), 1
+            pos += 1
+            return {"col": col, "op": "NOT IN" if negate else "IN", "values": values}
+        if pos < len(tokens) and tokens[pos][0] == "op" and tokens[pos][1] in _CONDITION_OPS:
+            op = "<>" if tokens[pos][1] == "!=" else tokens[pos][1]
+            pos += 1
+            if (pos < len(tokens) and tokens[pos][0] == "name" and word(pos) not in ("AND", "OR")
+                    and temporal_literal(tokens, pos) is None):
+                right, used = {"col": column(pos)}, 1
             else:
-                right, used = literal(i)
-            i += used
-            parts.append(f"{col} {op} {right}")
-        else:
-            raise ExpressionError("컬럼 뒤에는 비교 연산자, IS [NOT] NULL, [NOT] IN (…) 이 와야 합니다")
-        if i >= len(tokens):
-            break
-        if word(i) not in ("AND", "OR"):
-            raise ExpressionError(f"조건 사이에는 AND 또는 OR 가 와야 합니다: '{tokens[i][1]}'")
-        parts.append(word(i))
-        i += 1
-    return " ".join(parts)
+                right, used = literal(pos)
+            pos += used
+            return {"col": col, "op": op, "right": right}
+        raise ExpressionError("컬럼 뒤에는 비교 연산자, IS [NOT] NULL, [NOT] IN (…) 이 와야 합니다")
+
+    def expr(depth: int) -> dict:
+        nonlocal pos
+        groups: list[list[dict]] = [[]]
+        while True:
+            if is_op(pos, "("):
+                pos += 1
+                inner = expr(depth + 1)
+                if not is_op(pos, ")"):
+                    raise ExpressionError("여는 괄호와 닫는 괄호의 짝이 맞지 않습니다")
+                pos += 1
+                if len(inner["or"]) == 1:
+                    groups[-1].extend(inner["or"][0]["and"])  # AND 만 묶은 괄호는 풀어도 뜻이 같다
+                else:
+                    groups[-1].append(inner)
+            else:
+                groups[-1].append(clause())
+            if pos >= len(tokens):
+                break
+            if is_op(pos, ")"):
+                if depth == 0:
+                    raise ExpressionError("여는 괄호와 닫는 괄호의 짝이 맞지 않습니다")
+                break
+            if word(pos) not in ("AND", "OR"):
+                raise ExpressionError(f"조건 사이에는 AND 또는 OR 가 와야 합니다: '{tokens[pos][1]}'")
+            if word(pos) == "OR":
+                groups.append([])
+            pos += 1
+        return {"or": [{"and": g} for g in groups]}
+
+    tree = expr(0)
+    if pos < len(tokens):  # pragma: no cover — expr(0) 이 끝까지 읽거나 오류를 낸다
+        raise ExpressionError("여는 괄호와 닫는 괄호의 짝이 맞지 않습니다")
+    return tree
+
+
+def _literal_sql(lit: dict) -> str:
+    if "str" in lit:
+        return string_literal(lit["str"])
+    if "num" in lit:
+        return lit["num"]
+    word = "date" if "date" in lit else "timestamp"
+    return f"{word.upper()} {string_literal(lit[word])}"
+
+
+def condition_tree_sql(tree: dict) -> str:
+    """평가 트리(``parse_condition``) → Trino SQL. 괄호로 묶은 트리는 괄호 안에 둔다."""
+    ors = []
+    for group in tree["or"]:
+        ands = []
+        for item in group["and"]:
+            if "or" in item:
+                ands.append(f"({condition_tree_sql(item)})")
+                continue
+            col = quote_ident(item["col"])
+            op = item["op"]
+            if op in ("IS NULL", "IS NOT NULL"):
+                ands.append(f"{col} {op}")
+            elif op in ("IN", "NOT IN"):
+                ands.append(f"{col} {op} ({', '.join(_literal_sql(v) for v in item['values'])})")
+            else:
+                right = item["right"]
+                ands.append(f"{col} {op} {quote_ident(right['col']) if 'col' in right else _literal_sql(right)}")
+        ors.append(" AND ".join(ands))
+    return " OR ".join(ors)
+
+
+def condition_sql(text: str, column_types: dict[str, str] | None = None) -> str:
+    """조건 → Trino SQL. 받는 모양은 ``parse_condition`` 을 본다."""
+    return condition_tree_sql(parse_condition(text, column_types))
 
 
 def parse_logical(expected: str | None, column_types: dict[str, str] | None = None) -> tuple[str, str]:
@@ -315,10 +413,20 @@ def parse_logical(expected: str | None, column_types: dict[str, str] | None = No
     return condition_sql(m.group(1), column_types), condition_sql(m.group(2), column_types)
 
 
+# 계산식에 쓸 수 있는 함수 — 이름 → (Trino 함수, 최소 인자 수, 최대 인자 수). 둘째 인자(자릿수)는 정수 상수만 받는다.
+# ROUND 는 0.5 를 0 에서 먼 쪽으로(반올림), TRUNC 는 0 쪽으로 버린다(절사). 품질 워커도 같은 뜻으로 계산한다.
+FORMULA_FUNCTIONS: dict[str, tuple[str, int, int]] = {
+    "ROUND": ("round", 1, 2), "TRUNC": ("truncate", 1, 2), "FLOOR": ("floor", 1, 1), "CEIL": ("ceiling", 1, 1),
+    "ABS": ("abs", 1, 1),
+}
+_FUNCTION_NAMES = " · ".join(FORMULA_FUNCTIONS)
+
+
 def parse_formula(expected: str | None, column_types: dict[str, str] | None = None) -> tuple[str, float]:
     """FORMULA 기대값 ``"supply_amt + vat_amt"`` → (계산식 SQL, 허용 오차). 끝에 ``~ 0.01`` 로 오차를 적을 수 있다.
 
-    컬럼 이름·숫자·사칙연산·괄호만 받는다. 틀리면 ``ExpressionError``.
+    컬럼 이름·숫자·사칙연산·괄호와 함수(``FORMULA_FUNCTIONS`` — ``ROUND(supply_amt * 0.1)``, ``TRUNC(x, -1)``)만 받는다.
+    틀리면 ``ExpressionError``.
     """
     tokens = _tokens(str(expected or ""))
     tolerance = 0.0
@@ -328,11 +436,22 @@ def parse_formula(expected: str | None, column_types: dict[str, str] | None = No
     if not tokens:
         raise ExpressionError("expected_value 에 계산식이 필요합니다 (예: supply_amt + vat_amt)")
     parts: list[str] = []
-    depth = 0
+    # 열린 괄호 — 함수 이름(None 이면 묶음 괄호), 지금까지의 인자 수, 마지막 인자가 시작한 자리(parts 의 위치)
+    stack: list[dict] = []
     want_operand = True
-    for kind, value in tokens:
+    i = 0
+    while i < len(tokens):
+        kind, value = tokens[i]
+        nxt = tokens[i + 1][1] if i + 1 < len(tokens) and tokens[i + 1][0] == "op" else None
         if want_operand:
-            if kind == "name":
+            if kind == "name" and nxt == "(":
+                fn = FORMULA_FUNCTIONS.get(value.upper())
+                if fn is None:
+                    raise ExpressionError(f"계산식에 쓸 수 없는 함수입니다: {value} ({_FUNCTION_NAMES})")
+                parts.append(f"{fn[0]}(")
+                stack.append({"fn": value.upper(), "args": 1, "start": len(parts)})
+                i += 1
+            elif kind == "name":
                 parts.append(_column_sql(value, column_types))
                 want_operand = False
             elif kind == "num":
@@ -340,7 +459,7 @@ def parse_formula(expected: str | None, column_types: dict[str, str] | None = No
                 want_operand = False
             elif value == "(":
                 parts.append("(")
-                depth += 1
+                stack.append({"fn": None, "args": 1, "start": len(parts)})
             elif value == "-":
                 parts.append("-")
             else:
@@ -348,12 +467,24 @@ def parse_formula(expected: str | None, column_types: dict[str, str] | None = No
         elif kind == "op" and value in ("+", "-", "*", "/"):
             parts.append(value)
             want_operand = True
-        elif value == ")" and depth > 0:
+        elif value == "," and stack and stack[-1]["fn"] and stack[-1]["args"] < FORMULA_FUNCTIONS[stack[-1]["fn"]][2]:
+            parts.append(",")
+            stack[-1]["args"] += 1
+            stack[-1]["start"] = len(parts)
+            want_operand = True
+        elif value == ")" and stack:
+            frame = stack.pop()
+            if frame["fn"] and frame["args"] == 2:
+                digits = parts[frame["start"]:]
+                if not (re.fullmatch(r"\d+", digits[-1]) and (len(digits) == 1 or digits == ["-", digits[-1]])):
+                    raise ExpressionError(f"{frame['fn']} 의 둘째 값은 자릿수(정수)입니다 — 예: {frame['fn']}(x, 0)")
             parts.append(")")
-            depth -= 1
+        elif value == ",":
+            raise ExpressionError("쉼표(,)는 ROUND · TRUNC 의 자릿수 앞에만 씁니다 (예: ROUND(x, 2))")
         else:
             raise ExpressionError(f"계산식의 '{value}' 자리에는 연산자(+ - * /)가 와야 합니다")
-    if want_operand or depth:
+        i += 1
+    if want_operand or stack:
         raise ExpressionError("계산식이 끝나지 않았습니다(연산자 뒤의 값이나 닫는 괄호가 없음)")
     return " ".join(parts), tolerance
 
@@ -371,8 +502,9 @@ class DateFormat:
 def date_format_spec(expected: str | None) -> DateFormat:
     """DATE_FORMAT 기대값 → 검사에 쓸 모양과 파싱 형식. 틀리면 ``ExpressionError``.
 
-    낱말 ``YYYY`` ``MM`` ``DD`` ``HH24``(=``HH``) ``MI`` ``SS`` ``SSS``(밀리초 3자리)와 구분자 ``- / . :`` 공백 ``T`` 를
-    이어 쓴다. 같은 낱말은 한 번만. 대소문자는 가리지 않는다. 시 바로 뒤의 ``MM`` 은 분이다(``HH:MM:SS`` = ``HH24:MI:SS``).
+    낱말 ``YYYY`` ``YY``(두 자리 연도) ``MM`` ``MON``(영문 월 약자) ``MONTH``(영문 월 이름) ``DD`` ``HH24``(=``HH``) ``MI``
+    ``SS`` ``SSS``(밀리초 3자리)와 구분자 ``- / . : ,`` 공백 ``T`` 를 이어 쓴다. 같은 자리(연 · 월 · 일 …)는 한 번만.
+    대소문자는 가리지 않는다. 시 바로 뒤의 ``MM`` 은 분이다(``HH:MM:SS`` = ``HH24:MI:SS``).
     """
     text = str(expected or "").strip().upper()
     if not text:
@@ -384,8 +516,9 @@ def date_format_spec(expected: str | None) -> DateFormat:
             if text.startswith(word, pos):
                 if word == "MM" and seen and seen[-1] == "%H":
                     directive = "%i"  # 시 바로 뒤의 MM — 분
-                if directive in seen:
-                    raise ExpressionError(f"날짜 형식에 {word} 가 두 번 나옵니다: {text}")
+                slot = _DATE_SLOTS.get(directive, directive)
+                if any(_DATE_SLOTS.get(d, d) == slot for d in seen):
+                    raise ExpressionError(f"날짜 형식에 {word} 자리가 두 번 나옵니다: {text}")
                 seen.append(directive)
                 shape += pattern
                 parse += directive
@@ -395,18 +528,135 @@ def date_format_spec(expected: str | None) -> DateFormat:
             ch = text[pos]
             if ch not in DATE_SEPARATORS:
                 raise ExpressionError(
-                    f"날짜 형식을 읽을 수 없습니다: '{text[pos:]}' — YYYY MM DD HH24 MI SS SSS 와 구분자(- / . : 공백 T)만 쓸 수 있습니다")
+                    f"날짜 형식을 읽을 수 없습니다: '{text[pos:]}' — YYYY YY MM MON MONTH DD HH24 MI SS SSS 와 "
+                    "구분자(- / . : , 공백 T)만 쓸 수 있습니다")
             shape += re.escape(ch) if ch != " " else " "
             parse += ch
             pos += 1
     if not seen:
         raise ExpressionError(f"날짜 형식에 YYYY MM DD HH24 MI SS 가 하나도 없습니다: {text}")
-    if seen == ["%Y"]:
+    if seen in (["%Y"], ["%y"]):
         return DateFormat(text, shape + "$", None)
-    if "%m" in seen and "%d" not in seen:
+    if any(_DATE_SLOTS.get(d) == "month" for d in seen) and "%d" not in seen:
         # 일이 없는 형식 — 1일을 붙여 달(13월 등)이 달력에 있는지 본다
         return DateFormat(text, shape + "$", parse + " %d", " 01")
     return DateFormat(text, shape + "$", parse)
+
+
+# ---------------------------------------------------------------------------
+# 날짜 범위(DATE_RANGE) — 너무 이른 날짜 · 미래 날짜 (TODO-091)
+# ---------------------------------------------------------------------------
+
+_BOUND_RE = re.compile(r"^(?:(\d{4}-\d{2}-\d{2})|TODAY(?:([+-])(\d{1,5}))?)$", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class DateRange:
+    """날짜 범위 규칙 — 하한 · 상한(적은 그대로, 없으면 None)과 문자열 날짜의 형식(날짜 · 시각 타입 컬럼은 쓰지 않음)."""
+
+    lower: str | None
+    upper: str | None
+    date_format: DateFormat | None
+
+    def bounds(self, today: date) -> tuple[date | None, date | None]:
+        """하한 · 상한을 날짜로 — ``TODAY`` 는 ``today``, ``TODAY-30`` 은 30일 전."""
+        return resolve_bound(self.lower, today), resolve_bound(self.upper, today)
+
+    @property
+    def label(self) -> str:
+        return f"{self.lower or ''} ~ {self.upper or ''}".strip()
+
+
+def resolve_bound(text: str | None, today: date) -> date | None:
+    if not text:
+        return None
+    m = _BOUND_RE.match(text)
+    if not m:  # pragma: no cover — date_range_spec 이 먼저 거른다
+        raise ExpressionError(f"날짜 범위의 경계를 읽을 수 없습니다: {text}")
+    if m.group(1):
+        return date.fromisoformat(m.group(1))
+    days = int(m.group(3) or 0)
+    return today + timedelta(days=-days if m.group(2) == "-" else days)
+
+
+def date_range_spec(expected: str | None) -> DateRange:
+    """DATE_RANGE 기대값 ``"<하한> ~ <상한> [<날짜 형식>]"`` → 규칙. 틀리면 ``ExpressionError``.
+
+    경계는 ``YYYY-MM-DD`` 날짜, ``TODAY``(진단하는 날, 원천 데이터 시간대), ``TODAY-365`` · ``TODAY+30``(일 단위) 가운데
+    하나이고 한쪽은 비워도 된다(``1900-01-01 ~``, ``~ TODAY``). 날짜 형식은 문자 · 숫자로 저장한 날짜 컬럼일 때 적는다
+    (``date_format_spec`` 의 낱말 — 연도가 있어야 한다). 비우면 기관 공통 날짜 형식을 쓴다(진단을 요청할 때 채운다).
+    """
+    text = str(expected or "").strip()
+    example = "예: 1900-01-01 ~ TODAY, ~ TODAY YYYYMMDD, 2000-01-01 ~ TODAY+30"
+    if "~" not in text:
+        raise ExpressionError(f"날짜 범위는 '<하한> ~ <상한>' 으로 적습니다 ({example})")
+    left, right = (part.strip() for part in text.split("~", 1))
+    lower = left or None
+    if lower and not _BOUND_RE.match(lower):
+        raise ExpressionError(f"하한을 읽을 수 없습니다: '{lower}' — YYYY-MM-DD · TODAY · TODAY-365 ({example})")
+    head, _, rest = right.partition(" ")
+    if head and _BOUND_RE.match(head):
+        upper, fmt_text = head, rest.strip()
+    else:
+        upper, fmt_text = None, right
+    if lower is None and upper is None:
+        raise ExpressionError(f"하한과 상한 가운데 하나는 적어야 합니다 ({example})")
+    for bound in (lower, upper):
+        m = _BOUND_RE.match(bound or "")
+        if m and m.group(1):
+            try:
+                date.fromisoformat(m.group(1))
+            except ValueError:
+                raise ExpressionError(f"달력에 없는 날짜입니다: {m.group(1)}") from None
+    lo_abs, hi_abs = (_BOUND_RE.match(b or "") for b in (lower, upper))
+    if lo_abs and hi_abs and lo_abs.group(1) and hi_abs.group(1) and lo_abs.group(1) > hi_abs.group(1):
+        raise ExpressionError(f"하한이 상한보다 늦습니다: {lower} ~ {upper}")
+    spec = None
+    if fmt_text:
+        spec = date_format_spec(fmt_text)
+        directives = set(re.findall(r"%[A-Za-z]", spec.parse_format or ("%Y" if "YYYY" in spec.name else "%y")))
+        if not directives & {"%Y", "%y"}:
+            raise ExpressionError(f"날짜 범위의 형식에는 연도(YYYY · YY)가 있어야 합니다: {spec.name}")
+    return DateRange(lower.upper() if lower else None, upper.upper() if upper else None, spec)
+
+
+def range_parse_format(spec: DateFormat) -> tuple[str, str]:
+    """범위를 볼 때의 (date_parse 형식, 값 뒤에 붙일 것) — 연도만 있는 형식도 1월 1일로 읽는다."""
+    if spec.parse_format:
+        return spec.parse_format, spec.suffix
+    return ("%Y" if spec.name.count("Y") == 4 else "%y"), ""
+
+
+def source_today(source_timezone: str | None) -> date:
+    """원천 데이터 시간대의 오늘 — 날짜 범위의 ``TODAY``."""
+    return datetime.now(source_tzinfo(source_timezone)).date()
+
+
+# 문자 컬럼의 숫자 값(NUMERIC) — 부호 · 소수점까지. 천 단위 쉼표 · 지수 표기 · 앞뒤 공백은 숫자가 아닌 값으로 센다
+NUMERIC_PATTERN = r"^[+-]?(\d+(\.\d*)?|\.\d+)$"
+
+
+def with_defaults(check_type: str | None, expected: str | None, domain: str | None,
+                  yn_values: list[str] | tuple[str, ...], date_format: str) -> str | None:
+    """기관 공통 기본값(설정 — 데이터 품질)으로 비운 기대값을 채운다. 진단을 요청할 때 실행에 남긴다.
+
+    - 여부(YN) 도메인의 허용 값을 비웠으면 기관의 여부 값(기본 Y · N)
+    - 날짜 형식을 비웠으면 기관 표준 날짜 형식(기본 YYYYMMDD)
+    - 날짜 범위에 형식을 적지 않았으면 기관 표준 날짜 형식을 붙인다(날짜 · 시각 타입 컬럼은 형식을 쓰지 않는다)
+    """
+    text = (expected or "").strip()
+    if check_type == "ACCEPTED_VALUES" and domain == "YN" and not text and yn_values:
+        return json.dumps(list(yn_values), ensure_ascii=False)
+    if check_type == "DATE_FORMAT" and not text:
+        return date_format
+    if check_type == "DATE_RANGE" and text:
+        try:
+            spec = date_range_spec(text)
+        except ExpressionError:
+            return expected  # 진단이 규칙 오류로 판정한다
+        if spec.date_format is None:
+            return f"{text} {date_format}"
+    return expected
 
 
 # Trino 에 미리 등록한 함수(UDF)의 이름 — 이름만, 또는 스키마.이름, 카탈로그.스키마.이름
@@ -463,7 +713,10 @@ def check_expression(check_type: str | None, expected: str | None) -> None:
 
         custom_python(expected)
     elif check_type == "DATE_FORMAT":
-        date_format_spec(expected)
+        if str(expected or "").strip():  # 비우면 기관 표준 날짜 형식(설정)
+            date_format_spec(expected)
+    elif check_type == "DATE_RANGE":
+        date_range_spec(expected)
     elif check_type == "LOGICAL":
         parse_logical(expected)
     elif check_type == "FORMULA":
@@ -478,6 +731,8 @@ def check_expression(check_type: str | None, expected: str | None) -> None:
         diversity_limit(expected)
     elif check_type == "COMPOSITE_UNIQUE":
         composite_columns(expected)
+    elif check_type == "CROSS_DUPLICATE" and parse_reference(expected) is None:
+        raise ExpressionError("비교할 데이터셋과 컬럼을 '<데이터셋 URN 또는 ID>#<컬럼>' 으로 적어야 합니다")
     elif check_type == "ACCEPTED_VALUES" and str(expected or "").lstrip().startswith("{") \
             and code_group_ref(expected) is None:
         raise ExpressionError('표준 코드 그룹 연결은 {"code_group_id": <번호>} 모양이어야 합니다')
@@ -569,7 +824,8 @@ def date_like_pattern(fmt: str) -> str:
     while pos < len(fmt):
         for word, pattern, _ in DATE_TOKENS:
             if fmt.startswith(word, pos):
-                out += "_" * int(pattern[pattern.index("{") + 1:-1])
+                width = pattern[pattern.index("{") + 1:-1]
+                out += "%" if "," in width else "_" * int(width)  # 길이가 정해지지 않은 낱말(MONTH)
                 pos += len(word)
                 break
         else:
@@ -937,6 +1193,7 @@ def compile_rule(
     reference: tuple[TableRef, str] | str | None = None,
     scope: str = TRINO_SCOPE,
     source_timezone: str | None = None,
+    today: date | None = None,
 ) -> Compiled | Outcome | None:
     """규칙을 Trino 집계 식으로 바꾼다.
 
@@ -944,9 +1201,10 @@ def compile_rule(
     - ``Outcome``: 쿼리 없이 바로 실패로 판정(컬럼 없음, 기대값 형식 오류 등)
     - ``None``: Trino 로 평가하지 않는 유형 — 호출자가 직전 결과를 이어받는다
 
-    ``reference`` 는 REFERENTIAL 전용 — 참조 테이블과 컬럼, 또는 해석하지 못한 사유(문자열).
+    ``reference`` 는 REFERENTIAL · CROSS_DUPLICATE 전용 — 참조(비교) 테이블과 컬럼, 또는 해석하지 못한 사유(문자열).
     ``scope`` 는 판정 설명 끝의 검사 범위 — 직접 진단은 ``DIRECT_SCOPE``.
     ``source_timezone`` 은 FRESHNESS 전용 — 시간대 없는 시각 값을 해석할 원천 데이터 시간대(비면 Asia/Seoul).
+    ``today`` 는 DATE_RANGE 전용 — 경계 ``TODAY`` 의 날짜(진단을 요청할 때 정해 실행에 남긴다). 없으면 원천 데이터 시간대의 오늘.
     """
     check = rule.check_type
     if check not in TRINO_PATH_TYPES:
@@ -1134,6 +1392,9 @@ def compile_rule(
                         sample_sql=sample(bad))
 
     if check == "DATE_FORMAT":
+        if not str(expected or "").strip():
+            # 진단을 요청할 때 기관 표준 날짜 형식으로 채운다(execution) — 여기 오면 미리 보기
+            expected = DEFAULT_DATE_FORMAT
         try:
             spec = date_format_spec(expected)
         except ExpressionError as e:
@@ -1154,6 +1415,45 @@ def compile_rule(
             rule.id, (f"count({col})", f"count_if({col} IS NOT NULL AND ({bad}))"), judge_date, label=label,
             sample_sql=sample(f"{col} IS NOT NULL AND ({bad})"),
         )
+
+    if check == "DATE_RANGE":
+        try:
+            spec_range = date_range_spec(expected)
+        except ExpressionError as e:
+            return Outcome(False, "N/A", str(e))
+        lower, upper = spec_range.bounds(today or source_today(source_timezone))
+        if column_type.strip().lower().startswith(_TEMPORAL_PREFIXES):
+            day = f"CAST({col} AS date)"
+        elif spec_range.date_format is None:
+            return Outcome(False, "N/A", f"'{column}' 는 날짜 · 시각 타입이 아닙니다 — 기대값 끝에 날짜 형식을 적으세요 "
+                                         f"(예: {spec_range.label} YYYYMMDD)")
+        else:
+            fmt, suffix = range_parse_format(spec_range.date_format)
+            value = f"{text} || {string_literal(suffix)}" if suffix else text
+            # 형식에 맞지 않거나 달력에 없는 값은 세지 않는다 — 날짜 형식 규칙의 몫
+            day = (f"CASE WHEN regexp_like({text}, {string_literal(spec_range.date_format.shape)}) "
+                   f"THEN CAST(try(date_parse({value}, {string_literal(fmt)})) AS date) END")
+        outside = " OR ".join(
+            f"{day} {op} DATE {string_literal(bound.isoformat())}"
+            for op, bound in (("<", lower), (">", upper)) if bound is not None)
+        shown = f"{lower.isoformat() if lower else ''} ~ {upper.isoformat() if upper else ''}"
+
+        def judge_range(_total: int, values: list) -> Outcome:
+            return _violations(_int(values[0]), _int(values[1]), f"날짜 범위 {shown}", scope)
+
+        return Compiled(
+            rule.id, (f"count_if({day} IS NOT NULL)", f"count_if({outside})"), judge_range, label=label,
+            sample_sql=sample(outside),
+        )
+
+    if check == "NUMERIC":
+        def judge_numeric(_total: int, values: list) -> Outcome:
+            return _violations(_int(values[0]), _int(values[1]), "숫자가 아닌 값", scope)
+
+        if is_numeric_type(column_type):
+            return Compiled(rule.id, (f"count({col})", "0"), judge_numeric, label=label)  # 숫자 타입은 언제나 숫자
+        bad = f"{col} IS NOT NULL AND NOT regexp_like({text}, {string_literal(NUMERIC_PATTERN)})"
+        return Compiled(rule.id, (f"count({col})", f"count_if({bad})"), judge_numeric, label=label, sample_sql=sample(bad))
 
     if check == "COLUMN_COMPARE":
         parsed = parse_compare(expected)
@@ -1264,23 +1564,38 @@ def compile_rule(
             judge_formula, label=label, sample_sql=sample(differs),
         )
 
-    # REFERENTIAL
+    # REFERENTIAL · CROSS_DUPLICATE
     if reference is None or isinstance(reference, str):
         return Outcome(False, "N/A", reference or "참조 대상을 해석하지 못했습니다")
     parent, parent_column = reference
     pcol = quote_ident(parent_column)
+    joined = reference_join(table.sql, col, parent.sql, pcol)
+
+    if check == "CROSS_DUPLICATE":
+        what = f"{parent.display}.{parent_column} 에도 있는 값의 행"
+
+        def judge_cross(_total: int, values: list) -> Outcome:
+            return judge_ratio(_int(values[0]), _int(values[1]), rule.threshold, what, scope)
+
+        return Compiled(rule.id, (), judge_cross, own_sql=f"SELECT count(*), count_if(p.k IS NOT NULL) {joined}",
+                        label=label, sample_sql=f"SELECT c.* {joined} AND p.k IS NOT NULL LIMIT {SAMPLE_ROWS}")
 
     def judge_reference(_total: int, values: list) -> Outcome:
         return _violations(_int(values[0]), _int(values[1]), f"참조 {parent.display}.{parent_column}", scope)
 
-    joined = (
-        f"FROM {table.sql} c "
-        f"LEFT JOIN (SELECT DISTINCT {pcol} AS k FROM {parent.sql} WHERE {pcol} IS NOT NULL) p "
-        f"ON c.{col} = p.k WHERE c.{col} IS NOT NULL"
-    )
     own_sql = f"SELECT count(*), count_if(p.k IS NULL) {joined}"
     return Compiled(rule.id, (), judge_reference, own_sql=own_sql, label=label,
                     sample_sql=f"SELECT c.* {joined} AND p.k IS NULL LIMIT {SAMPLE_ROWS}")
+
+
+def reference_join(table: str, col: str, parent: str, pcol: str) -> str:
+    """참조관계 · 테이블 간 중복의 조인 — 이 테이블(c)의 NULL 아닌 값마다 다른 테이블(p)의 같은 값(``p.k``, 없으면 NULL).
+    ``table`` · ``parent`` 는 FROM 에 쓸 이름, ``col`` · ``pcol`` 은 인용한 컬럼 이름이다."""
+    return (
+        f"FROM {table} c "
+        f"LEFT JOIN (SELECT DISTINCT {pcol} AS k FROM {parent} WHERE {pcol} IS NOT NULL) p "
+        f"ON c.{col} = p.k WHERE c.{col} IS NOT NULL"
+    )
 
 
 def _compile_custom_sql(rule: RuleSpec, scope: str) -> Compiled | Outcome:

@@ -2,7 +2,7 @@
 
 import { Tip } from "@/components/tip"
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { X } from "lucide-react"
+import { UserRound, X } from "lucide-react"
 import {
   type ColumnDef,
   type ColumnFiltersState,
@@ -31,6 +31,8 @@ import {
   SelectValue,
 } from "@workspace/ui/components/select"
 import { Badge } from "@workspace/ui/components/badge"
+import { Button } from "@workspace/ui/components/button"
+import { useAuth } from "@/features/auth"
 import { DataTablePagination, DataTableToolbar } from "@/components/data-table"
 import { fetchDatasources } from "../api"
 import { type DatasetSummary, type Datasource, type GlossaryTerm, type Tag } from "../data/schema"
@@ -92,6 +94,9 @@ export function DatasetsTable({ data, isLoading }: DatasetsTableProps) {
   const { total, page, pageSize, setPage, setPageSize, filters, searchDatasets, viewMode, setOpen, setCurrentRow } =
     useDatasets()
   const canDeleteDataset = useCanDeleteDataset()
+  // "내 데이터셋" — 내 아이디로 소유자 조건(생성자 · 소유자 목록, TODO-084)
+  const me = useAuth().user?.username ?? ""
+  const mineOnly = !!me && filters.owner === me
 
   const [sorting, setSorting] = useState<SortingState>([])
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({ tags: false })
@@ -239,7 +244,7 @@ export function DatasetsTable({ data, isLoading }: DatasetsTableProps) {
     getSortedRowModel: getSortedRowModel(),
   })
 
-  // 툴바 입력값 + 조직/시스템을 합쳐 주소에 반영(→ 다시 조회). 용어·분류 조건은 칩을 닫기 전까지 유지한다.
+  // 툴바 입력값 + 조직/시스템을 합쳐 주소에 반영(→ 다시 조회). 용어·분류·소유자 조건은 칩을 닫기 전까지 유지한다.
   // org/system 은 셀렉트 변경 직후 값을 인자로 받는다.
   const runSearch = useCallback(
     (overrides: Partial<DatasetsFilters> = {}) => {
@@ -271,7 +276,7 @@ export function DatasetsTable({ data, isLoading }: DatasetsTableProps) {
   return (
     <div className={cn("flex flex-1 flex-col gap-4")}>
       {/* 조직 · 시스템 필터 (토폴로지 기반) */}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2" data-tour="datasets-filters">
         <Select
           value={orgId || "all"}
           onValueChange={(v) => {
@@ -308,9 +313,24 @@ export function DatasetsTable({ data, isLoading }: DatasetsTableProps) {
             ))}
           </SelectContent>
         </Select>
+        {me && (
+          <Tip label="내가 만들었거나 소유자 목록에 오른 데이터셋만 봅니다">
+            <Button
+              type="button"
+              size="sm"
+              variant={mineOnly ? "default" : "outline"}
+              className="h-9"
+              aria-pressed={mineOnly}
+              onClick={() => runSearch({ owner: mineOnly ? "" : me })}
+            >
+              <UserRound className="h-4 w-4" />
+              내 데이터셋
+            </Button>
+          </Tip>
+        )}
       </div>
 
-      {(filters.term || filters.category) && (
+      {(filters.term || filters.category || filters.owner) && (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span >조건</span>
           {filters.term && (
@@ -339,9 +359,23 @@ export function DatasetsTable({ data, isLoading }: DatasetsTableProps) {
               </button></Tip>
             </Badge>
           )}
+          {filters.owner && (
+            <Badge variant="secondary" className="gap-1 pr-1">
+              소유자: {filters.owner === me ? `나 (${me})` : filters.owner}
+              <Tip label="소유자 조건 지우기"><button
+                type="button"
+                aria-label="소유자 조건 지우기"
+                className="rounded-sm p-0.5 hover:bg-muted-foreground/20"
+                onClick={() => runSearch({ owner: "" })}
+              >
+                <X className="h-3 w-3" />
+              </button></Tip>
+            </Badge>
+          )}
         </div>
       )}
 
+      <div data-tour="datasets-toolbar">
       <DataTableToolbar
         table={table}
         searchPlaceholder="데이터셋 검색…"
@@ -376,11 +410,12 @@ export function DatasetsTable({ data, isLoading }: DatasetsTableProps) {
         onClear={handleClear}
         extraActions={
           <>
-            <ViewModeToggle />
+            <div className="flex items-center" data-tour="datasets-view-toggle"><ViewModeToggle /></div>
             <DatasetsPrimaryButtons />
           </>
         }
       />
+      </div>
 
       {viewMode === "card" ? (
         isLoading ? (
@@ -398,7 +433,7 @@ export function DatasetsTable({ data, isLoading }: DatasetsTableProps) {
           />
         )
       ) : (
-      <div className="overflow-hidden rounded-md border">
+      <div className="overflow-hidden rounded-md border" data-tour="datasets-results">
         <Table>
           <TableHeader>
             {table.getHeaderGroups().map((headerGroup) => (

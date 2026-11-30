@@ -1,0 +1,534 @@
+[
+  {
+    "group_name": "계좌상태코드",
+    "group_english": "Account Status Code",
+    "description": "수신 계좌 상태.",
+    "values": [
+      {
+        "code_value": "ACTIVE",
+        "code_name": "정상",
+        "code_english": "Active",
+        "description": "",
+        "sort_order": 1
+      },
+      {
+        "code_value": "DORMANT",
+        "code_name": "휴면",
+        "code_english": "Dormant",
+        "description": "장기 미거래",
+        "sort_order": 2
+      },
+      {
+        "code_value": "SUSPENDED",
+        "code_name": "거래정지",
+        "code_english": "Suspended",
+        "description": "사고 · 압류 등",
+        "sort_order": 3
+      },
+      {
+        "code_value": "CLOSED",
+        "code_name": "해지",
+        "code_english": "Closed",
+        "description": "",
+        "sort_order": 4
+      }
+    ]
+  },
+  {
+    "group_name": "거래유형코드",
+    "group_english": "Transaction Type Code",
+    "description": "계좌 거래 유형.",
+    "values": [
+      {
+        "code_value": "DEP",
+        "code_name": "입금",
+        "code_english": "Deposit",
+        "description": "",
+        "sort_order": 1
+      },
+      {
+        "code_value": "WDR",
+        "code_name": "출금",
+        "code_english": "Withdrawal",
+        "description": "",
+        "sort_order": 2
+      },
+      {
+        "code_value": "TRF_IN",
+        "code_name": "이체입금",
+        "code_english": "Transfer In",
+        "description": "",
+        "sort_order": 3
+      },
+      {
+        "code_value": "TRF_OUT",
+        "code_name": "이체출금",
+        "code_english": "Transfer Out",
+        "description": "",
+        "sort_order": 4
+      },
+      {
+        "code_value": "INT",
+        "code_name": "이자지급",
+        "code_english": "Interest",
+        "description": "",
+        "sort_order": 5
+      },
+      {
+        "code_value": "FEE",
+        "code_name": "수수료",
+        "code_english": "Fee",
+        "description": "",
+        "sort_order": 6
+      }
+    ]
+  },
+  {
+    "group_name": "예금상품유형코드",
+    "group_english": "Deposit Product Type Code",
+    "description": "수신 상품 유형.",
+    "values": [
+      {
+        "code_value": "DEMAND",
+        "code_name": "요구불예금",
+        "code_english": "Demand Deposit",
+        "description": "보통 · 저축예금",
+        "sort_order": 1
+      },
+      {
+        "code_value": "TIME",
+        "code_name": "정기예금",
+        "code_english": "Time Deposit",
+        "description": "",
+        "sort_order": 2
+      },
+      {
+        "code_value": "SAVING",
+        "code_name": "정기적금",
+        "code_english": "Installment Savings",
+        "description": "",
+        "sort_order": 3
+      },
+      {
+        "code_value": "HOUSING",
+        "code_name": "주택청약종합저축",
+        "code_english": "Housing Subscription",
+        "description": "",
+        "sort_order": 4
+      }
+    ]
+  },
+  {
+    "group_name": "상환방식코드",
+    "group_english": "Repayment Method Code",
+    "description": "대출 상환 방식.",
+    "values": [
+      {
+        "code_value": "EQ_PI",
+        "code_name": "원리금균등분할",
+        "code_english": "Equal Principal and Interest",
+        "description": "",
+        "sort_order": 1
+      },
+      {
+        "code_value": "EQ_P",
+        "code_name": "원금균등분할",
+        "code_english": "Equal Principal",
+        "description": "",
+        "sort_order": 2
+      },
+      {
+        "code_value": "BULLET",
+        "code_name": "만기일시상환",
+        "code_english": "Bullet",
+        "description": "",
+        "sort_order": 3
+      }
+    ]
+  },
+  {
+    "group_name": "담보유형코드",
+    "group_english": "Collateral Type Code",
+    "description": "대출 담보 유형.",
+    "values": [
+      {
+        "code_value": "NONE",
+        "code_name": "신용(무담보)",
+        "code_english": "Unsecured",
+        "description": "",
+        "sort_order": 1
+      },
+      {
+        "code_value": "APT",
+        "code_name": "아파트",
+        "code_english": "Apartment",
+        "description": "",
+        "sort_order": 2
+      },
+      {
+        "code_value": "REAL_ESTATE",
+        "code_name": "기타 부동산",
+        "code_english": "Other Real Estate",
+        "description": "",
+        "sort_order": 3
+      },
+      {
+        "code_value": "DEPOSIT",
+        "code_name": "예 · 적금",
+        "code_english": "Deposit",
+        "description": "",
+        "sort_order": 4
+      },
+      {
+        "code_value": "GUARANTEE",
+        "code_name": "보증서",
+        "code_english": "Guarantee Certificate",
+        "description": "",
+        "sort_order": 5
+      }
+    ]
+  },
+  {
+    "group_name": "카드승인상태코드",
+    "group_english": "Card Authorization Status Code",
+    "description": "카드 승인 결과.",
+    "values": [
+      {
+        "code_value": "APPROVED",
+        "code_name": "승인",
+        "code_english": "Approved",
+        "description": "",
+        "sort_order": 1
+      },
+      {
+        "code_value": "DECLINED",
+        "code_name": "거절",
+        "code_english": "Declined",
+        "description": "한도 초과 · 정지 카드 등",
+        "sort_order": 2
+      },
+      {
+        "code_value": "CANCELLED",
+        "code_name": "승인취소",
+        "code_english": "Cancelled",
+        "description": "",
+        "sort_order": 3
+      },
+      {
+        "code_value": "PARTIAL_CANCELLED",
+        "code_name": "부분취소",
+        "code_english": "Partially Cancelled",
+        "description": "",
+        "sort_order": 4
+      }
+    ]
+  },
+  {
+    "group_name": "카드종류코드",
+    "group_english": "Card Kind Code",
+    "description": "카드 종류.",
+    "values": [
+      {
+        "code_value": "CREDIT",
+        "code_name": "신용카드",
+        "code_english": "Credit",
+        "description": "",
+        "sort_order": 1
+      },
+      {
+        "code_value": "CHECK",
+        "code_name": "체크카드",
+        "code_english": "Debit",
+        "description": "",
+        "sort_order": 2
+      },
+      {
+        "code_value": "PREPAID",
+        "code_name": "선불카드",
+        "code_english": "Prepaid",
+        "description": "",
+        "sort_order": 3
+      }
+    ]
+  },
+  {
+    "group_name": "가맹점업종코드",
+    "group_english": "Merchant Category Code",
+    "description": "가맹점 업종(ISO 18245 MCC 중 주요 업종).",
+    "values": [
+      {
+        "code_value": "5411",
+        "code_name": "식료품점 · 슈퍼마켓",
+        "code_english": "Grocery Stores, Supermarkets",
+        "description": "",
+        "sort_order": 1
+      },
+      {
+        "code_value": "5812",
+        "code_name": "일반음식점",
+        "code_english": "Eating Places, Restaurants",
+        "description": "",
+        "sort_order": 2
+      },
+      {
+        "code_value": "5814",
+        "code_name": "패스트푸드",
+        "code_english": "Fast Food Restaurants",
+        "description": "",
+        "sort_order": 3
+      },
+      {
+        "code_value": "5541",
+        "code_name": "주유소",
+        "code_english": "Service Stations",
+        "description": "",
+        "sort_order": 4
+      },
+      {
+        "code_value": "5311",
+        "code_name": "백화점",
+        "code_english": "Department Stores",
+        "description": "",
+        "sort_order": 5
+      },
+      {
+        "code_value": "5912",
+        "code_name": "약국",
+        "code_english": "Drug Stores and Pharmacies",
+        "description": "",
+        "sort_order": 6
+      },
+      {
+        "code_value": "4111",
+        "code_name": "대중교통",
+        "code_english": "Commuter Transport",
+        "description": "",
+        "sort_order": 7
+      },
+      {
+        "code_value": "4814",
+        "code_name": "통신 서비스",
+        "code_english": "Telecommunication Services",
+        "description": "",
+        "sort_order": 8
+      }
+    ]
+  },
+  {
+    "group_name": "신용등급코드",
+    "group_english": "Credit Grade Code",
+    "description": "내부 신용 등급(1 이 가장 좋음).",
+    "values": [
+      {
+        "code_value": "01",
+        "code_name": "1등급",
+        "code_english": "Grade 1",
+        "description": "",
+        "sort_order": 1
+      },
+      {
+        "code_value": "02",
+        "code_name": "2등급",
+        "code_english": "Grade 2",
+        "description": "",
+        "sort_order": 2
+      },
+      {
+        "code_value": "03",
+        "code_name": "3등급",
+        "code_english": "Grade 3",
+        "description": "",
+        "sort_order": 3
+      },
+      {
+        "code_value": "04",
+        "code_name": "4등급",
+        "code_english": "Grade 4",
+        "description": "",
+        "sort_order": 4
+      },
+      {
+        "code_value": "05",
+        "code_name": "5등급",
+        "code_english": "Grade 5",
+        "description": "",
+        "sort_order": 5
+      },
+      {
+        "code_value": "06",
+        "code_name": "6등급",
+        "code_english": "Grade 6",
+        "description": "",
+        "sort_order": 6
+      },
+      {
+        "code_value": "07",
+        "code_name": "7등급",
+        "code_english": "Grade 7",
+        "description": "",
+        "sort_order": 7
+      },
+      {
+        "code_value": "08",
+        "code_name": "8등급",
+        "code_english": "Grade 8",
+        "description": "",
+        "sort_order": 8
+      },
+      {
+        "code_value": "09",
+        "code_name": "9등급",
+        "code_english": "Grade 9",
+        "description": "",
+        "sort_order": 9
+      },
+      {
+        "code_value": "10",
+        "code_name": "10등급",
+        "code_english": "Grade 10",
+        "description": "",
+        "sort_order": 10
+      }
+    ]
+  },
+  {
+    "group_name": "은행코드",
+    "group_english": "Bank Code",
+    "description": "금융결제원 표준 은행코드(주요 은행).",
+    "values": [
+      {
+        "code_value": "002",
+        "code_name": "KDB산업은행",
+        "code_english": "Korea Development Bank",
+        "description": "",
+        "sort_order": 1
+      },
+      {
+        "code_value": "003",
+        "code_name": "IBK기업은행",
+        "code_english": "Industrial Bank of Korea",
+        "description": "",
+        "sort_order": 2
+      },
+      {
+        "code_value": "004",
+        "code_name": "KB국민은행",
+        "code_english": "Kookmin Bank",
+        "description": "",
+        "sort_order": 3
+      },
+      {
+        "code_value": "007",
+        "code_name": "Sh수협은행",
+        "code_english": "Suhyup Bank",
+        "description": "",
+        "sort_order": 4
+      },
+      {
+        "code_value": "011",
+        "code_name": "NH농협은행",
+        "code_english": "Nonghyup Bank",
+        "description": "",
+        "sort_order": 5
+      },
+      {
+        "code_value": "020",
+        "code_name": "우리은행",
+        "code_english": "Woori Bank",
+        "description": "",
+        "sort_order": 6
+      },
+      {
+        "code_value": "023",
+        "code_name": "SC제일은행",
+        "code_english": "Standard Chartered Bank Korea",
+        "description": "",
+        "sort_order": 7
+      },
+      {
+        "code_value": "027",
+        "code_name": "한국씨티은행",
+        "code_english": "Citibank Korea",
+        "description": "",
+        "sort_order": 8
+      },
+      {
+        "code_value": "031",
+        "code_name": "iM뱅크",
+        "code_english": "iM Bank",
+        "description": "옛 대구은행",
+        "sort_order": 9
+      },
+      {
+        "code_value": "032",
+        "code_name": "부산은행",
+        "code_english": "Busan Bank",
+        "description": "",
+        "sort_order": 10
+      },
+      {
+        "code_value": "034",
+        "code_name": "광주은행",
+        "code_english": "Kwangju Bank",
+        "description": "",
+        "sort_order": 11
+      },
+      {
+        "code_value": "035",
+        "code_name": "제주은행",
+        "code_english": "Jeju Bank",
+        "description": "",
+        "sort_order": 12
+      },
+      {
+        "code_value": "037",
+        "code_name": "전북은행",
+        "code_english": "Jeonbuk Bank",
+        "description": "",
+        "sort_order": 13
+      },
+      {
+        "code_value": "039",
+        "code_name": "경남은행",
+        "code_english": "Kyongnam Bank",
+        "description": "",
+        "sort_order": 14
+      },
+      {
+        "code_value": "081",
+        "code_name": "하나은행",
+        "code_english": "Hana Bank",
+        "description": "",
+        "sort_order": 15
+      },
+      {
+        "code_value": "088",
+        "code_name": "신한은행",
+        "code_english": "Shinhan Bank",
+        "description": "",
+        "sort_order": 16
+      },
+      {
+        "code_value": "089",
+        "code_name": "케이뱅크",
+        "code_english": "K Bank",
+        "description": "",
+        "sort_order": 17
+      },
+      {
+        "code_value": "090",
+        "code_name": "카카오뱅크",
+        "code_english": "Kakao Bank",
+        "description": "",
+        "sort_order": 18
+      },
+      {
+        "code_value": "092",
+        "code_name": "토스뱅크",
+        "code_english": "Toss Bank",
+        "description": "",
+        "sort_order": 19
+      }
+    ]
+  }
+]

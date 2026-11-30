@@ -1,0 +1,10 @@
+-e ../argus-sql-parse
+-e ../argus-relationship-analyzer
+-e ../argus-catalog-sqlglot-impala
+fastapi>=0.100
+uvicorn>=0.23
+pydantic>=2.0
+sqlalchemy>=2.0
+psycopg2-binary>=2.9
+pymysql>=1.1
+requests>=2.31

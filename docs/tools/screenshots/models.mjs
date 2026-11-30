@@ -59,7 +59,7 @@ try {
     await purgeMlflow(BERT, IRIS);
 
     // MLflow 모델 목록 — 시드 모델 3개
-    await goto(page, '/dashboard/models?tab=models');
+    await goto(page, '/console/models?tab=models');
     await shot(page, 'models-registry/list');
 
     // 등록 방법 안내 — 검색 결과가 없을 때 나오는 "등록 방법 보기"
@@ -80,20 +80,20 @@ try {
     });
 
     // 로컬 반입으로 만든 MLflow 모델의 버전 탭
-    await goto(page, `/dashboard/models/${BERT}?tab=versions`);
+    await goto(page, `/console/models/${BERT}?tab=versions`);
     await shot(page, 'models-import/local-import-versions');
 
     // 등록 실패 버전 — v2 를 저장소 장애 사유로 실패 마감
     await call('POST', `/models/${BERT}/versions`, { model_name: BERT });
     await call('PATCH', `/models/${BERT}/versions/2/finalize`, { status: 'FAILED_REGISTRATION', status_message: OUTAGE });
-    await goto(page, `/dashboard/models/${BERT}?tab=versions`);
+    await goto(page, `/console/models/${BERT}?tab=versions`);
     await shot(page, 'models-registry/failed-version');
 
     // 삭제 대화상자 — 목록에서 한 모델을 골라 "1개 삭제"
     await call('POST', '/models', { name: IRIS, description: '붓꽃 품종 분류 모델 — scikit-learn RandomForest', owner: 'admin' });
     await call('POST', `/models/${IRIS}/versions`, { model_name: IRIS, source: 'mlflow', run_id: '3c9d1e7a5b2f0005' });
     await call('PATCH', `/models/${IRIS}/versions/1/finalize`, { status: 'READY' });
-    await goto(page, '/dashboard/models?tab=models');
+    await goto(page, '/console/models?tab=models');
     const row = page.locator('tr', { hasText: IRIS });
     await row.getByRole('checkbox').click();
     await page.getByRole('button', { name: '1개 삭제' }).click();
@@ -121,7 +121,7 @@ try {
     await clearLineage();
 
     // 운영 스테이지로 변경 확인 — 운영 중인 v2 가 있는 모델에서 v1 을 운영으로 고른다(취소로 닫아 바꾸지 않는다)
-    await goto(page, `/dashboard/models/${FILM}?tab=versions`);
+    await goto(page, `/console/models/${FILM}?tab=versions`);
     await page.getByRole('combobox', { name: 'v1 스테이지' }).click();
     await page.getByRole('option', { name: '운영', exact: true }).click();
     await settle(page);
@@ -129,11 +129,11 @@ try {
     await dialog(page).getByRole('button', { name: '취소' }).click();
 
     // 성능 탭 — 버전별 지표와 최고 · 변화 표시
-    await goto(page, `/dashboard/models/${FILM}?tab=performance`);
+    await goto(page, `/console/models/${FILM}?tab=performance`);
     await shot(page, 'models-stage-metrics/performance');
 
     // 데이터셋 연결 대화상자 — 데이터셋을 고르고 관계 · 버전 · 설명을 적은 상태
-    await goto(page, `/dashboard/models/${FILM}?tab=lineage`);
+    await goto(page, `/console/models/${FILM}?tab=lineage`);
     await page.getByRole('button', { name: '데이터셋 연결' }).first().click();
     await page.getByPlaceholder('데이터셋 이름 검색…').fill('sakila.rental');
     await settle(page);
@@ -157,7 +157,7 @@ try {
     await quiet('DELETE', `/oci-models/${HF_NAME}`);
 
     // OCI 모델 허브 — 모델 카드 목록(시드 모델 3개)
-    await goto(page, '/dashboard/oci-hub?tab=models');
+    await goto(page, '/console/oci-hub?tab=models');
     await shot(page, 'models-oci-hub/model-list');
 
     // 모델 가져오기 방법 안내 — 가이드 ▼ → 모델 올리기
@@ -215,12 +215,12 @@ try {
       });
 
       // 버전 탭 — 가져오는 중 · 실패 · 준비됨 버전과 행별 삭제 버튼
-      await goto(page, `/dashboard/oci-hub/${HF_NAME}?tab=versions`);
+      await goto(page, `/console/oci-hub/${HF_NAME}?tab=versions`);
       await shot(page, 'models-oci-hub/versions');
 
       // 버전 삭제 확인 — 실패한 v3 의 삭제(취소로 닫는다)
       withImporting = false;
-      await goto(page, `/dashboard/oci-hub/${HF_NAME}?tab=versions`);
+      await goto(page, `/console/oci-hub/${HF_NAME}?tab=versions`);
       await page.locator('tr', { hasText: 'v3' }).getByRole('button', { name: '삭제' }).click();
       await settle(page);
       await shot(page, 'models-oci-hub/version-delete-confirm');
@@ -233,7 +233,7 @@ try {
     // 저장소 연결 실패 배너 — OCI 모델 파일 화면의 목록 요청이 503 일 때
     const listUrl = /\/browse\/list\?/;
     await page.route(listUrl, (route) => route.fulfill({ status: 503, json: { detail: OUTAGE } }));
-    await goto(page, '/dashboard/oci-files');
+    await goto(page, '/console/oci-files');
     await settle(page, 1500);
     await noToast(page);
     await shot(page, 'models-oci-hub/storage-outage-banner');

@@ -13,9 +13,13 @@ from app import __version__
 from app.core.config_loader import load_config
 
 _CONFIG_DIR = Path(os.environ.get("ARGUS_CATALOG_SERVER_CONFIG_DIR", "/etc/argus-catalog-server"))
-_yaml_path: Path = _CONFIG_DIR / "config.yml"
-_properties_path: Path = _CONFIG_DIR / "config.properties"
-_raw: dict = load_config(config_dir=_CONFIG_DIR)
+# `--config-yaml`·`--config-properties` 로 받은 경로 — 다중 워커(uvicorn --workers)의 자식 프로세스는 모듈을 새로
+# import 하므로, 부모(run)가 이 환경변수로 경로를 넘겨 같은 설정을 읽게 한다.
+_ENV_YAML = os.environ.get("ARGUS_CATALOG_SERVER_CONFIG_YAML") or None
+_ENV_PROPERTIES = os.environ.get("ARGUS_CATALOG_SERVER_CONFIG_PROPERTIES") or None
+_yaml_path: Path = Path(_ENV_YAML) if _ENV_YAML else _CONFIG_DIR / "config.yml"
+_properties_path: Path = Path(_ENV_PROPERTIES) if _ENV_PROPERTIES else _CONFIG_DIR / "config.properties"
+_raw: dict = load_config(config_dir=_CONFIG_DIR, yaml_path=_ENV_YAML, properties_path=_ENV_PROPERTIES)
 
 
 def _get(section: str, key: str, default=None):
@@ -70,6 +74,10 @@ class Settings:
 
         self.host: str = _get("server", "host", "0.0.0.0")
         self.port: int = int(_get("server", "port", 4600))
+        # 프로세스 역할 — all: API + 백그라운드 작업(기본, 단일 설치) · api: API 만 · worker: 백그라운드 작업만(HTTP 없음)
+        self.role: str = str(os.environ.get("ARGUS_CATALOG_ROLE") or _get("server", "role", "all")).strip().lower()
+        # API 프로세스 수(uvicorn --workers). 2 이상이면 role 은 api 로 두고 worker 를 따로 띄우길 권한다.
+        self.workers: int = int(_get("server", "workers", 1))
 
         self.log_level: str = _get("logging", "level", "INFO")
         self.log_dir: Path = Path(_get("logging", "dir", "logs"))
@@ -94,8 +102,11 @@ class Settings:
         self.db_name: str = _get("database", "name", "argus_catalog")
         self.db_username: str = _get("database", "username", "argus")
         self.db_password: str = _get("database", "password", "argus")
-        self.db_pool_size: int = int(_get_nested("database", "pool", "size", 5))
-        self.db_pool_max_overflow: int = int(_get_nested("database", "pool", "max_overflow", 10))
+        # 풀 크기는 프로세스마다 — 프로세스 수 × (size + max_overflow) 가 DB max_connections 를 넘지 않게 잡는다.
+        self.db_pool_size: int = int(_get_nested("database", "pool", "size", 20))
+        self.db_pool_max_overflow: int = int(_get_nested("database", "pool", "max_overflow", 20))
+        # 풀이 다 찼을 때 연결을 기다리는 최대 시간(초) — 넘으면 요청이 실패한다.
+        self.db_pool_timeout: int = int(_get_nested("database", "pool", "timeout", 10))
         self.db_pool_recycle: int = int(_get_nested("database", "pool", "recycle", 3600))
         self.db_echo: bool = _to_bool(_get("database", "echo", False))
 
@@ -143,6 +154,8 @@ class Settings:
         self.api_outbound_denied_hosts: list[str] = _csv_list(_get("api_outbound", "denied_hosts", ""))
         # API Try-it 호출 기록(관측 탭) 보관 기간(일). 0 이하면 지우지 않음.
         self.api_invocation_retention_days: int = int(_get("api_observability", "retention_days", 180))
+        # API 스펙(원문·URL) 크기 상한(바이트). 넘으면 413. 0 이하면 제한 없음.
+        self.api_max_spec_bytes: int = int(_get("apis", "max_spec_bytes", 10 * 1024 * 1024))
 
         # 외부 API 캐시
         self.cache_max_size: int = int(_get_nested("external", "cache", "max_size", 1000))
@@ -269,6 +282,15 @@ class Settings:
         # "*" 를 주면 발견된 플러그인을 모두 로드한다(개발용). 코어 동작에는 영향이 없다.
         self.enabled_plugins: list[str] = _csv_list(_get("plugins", "enabled", []))
 
+        # AI 에이전트 미터링 — 관측 캐시 컬럼(usage_count·p95·오류율·평판 등) 갱신 간격(초)
+        self.agent_metering_refresh_seconds: int = int(_get_nested("agents", "metering", "refresh_seconds", 15))
+        # 에이전트 텔레메트리 수집(invocations·hook-events) 호출자별 초당 허용 건수 — 0 이면 제한 없음.
+        # 프로세스마다 따로 센다(프로세스 N 개면 실제 한도는 N 배).
+        self.agent_telemetry_rate_per_second: float = float(
+            _get_nested("agents", "telemetry_rate_limit", "per_second", 0) or 0)
+        # 순간 허용량(토큰 버킷 크기) — 0 이면 per_second 의 2배
+        self.agent_telemetry_rate_burst: int = int(_get_nested("agents", "telemetry_rate_limit", "burst", 0) or 0)
+
 
 def init_settings(
     yaml_path: str | None = None,
@@ -290,6 +312,11 @@ def init_settings(
         properties_path=properties_path,
     )
     settings.__init__()
+    # DB 엔진은 database 모듈을 import 할 때 만들어진다 — 이미 만들어졌으면 새 설정으로 다시 만든다.
+    import sys
+    database = sys.modules.get("app.core.database")
+    if database is not None:
+        database.rebuild_engine()
 
 
 settings = Settings()

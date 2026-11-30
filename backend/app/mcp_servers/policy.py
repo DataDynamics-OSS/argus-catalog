@@ -159,8 +159,7 @@ async def _bundle_state(session: AsyncSession, dep: McpDeployment) -> dict:
     """정책 화면용 번들 상태 — 현재 ETag, 마지막 pull 기록, 적용 상태, 연결 에이전트 수."""
     from app.mcp_servers import bundle as bundle_mod
 
-    b = await bundle_mod.build_bundle(session, dep)
-    etag = bundle_mod.bundle_etag(b)
+    b, etag = await bundle_mod.cached_bundle(session, dep)
     return {
         "has_service_token": bool(dep.ingest_token_hash), "bundle_etag": etag,
         "policy_pulled_at": dep.policy_pulled_at, "policy_pulled_version": dep.policy_pulled_version,
@@ -529,9 +528,7 @@ async def compute_findings(session: AsyncSession, dep: McpDeployment) -> dict[st
     for w in dep.security_warnings or []:
         add("security_warning", normalize.stable_hash(w)[:16], "high", f"보안 경고: {w}", {"warning": w})
 
-    if (dep.health_fail_count or 0) >= UNHEALTHY_THRESHOLD:
-        add("unhealthy", "health", "medium", f"헬스 체크 {dep.health_fail_count}회 연속 실패",
-            {"fail_count": dep.health_fail_count, "health_status": dep.health_status})
+    found.update(_health_findings(dep))
 
     since = _now() - AUDIT_VIOLATION_WINDOW
     for tool_name, decision, cnt, last_ts in (
@@ -545,47 +542,196 @@ async def compute_findings(session: AsyncSession, dep: McpDeployment) -> dict[st
             .group_by(McpAuditEvent.tool_name, McpAuditEvent.policy_decision)
         )
     ).all():
-        sev = "critical" if decision == "blocked" else "high"
-        what = "차단 도구 호출" if decision == "blocked" else "승인 범위 밖 리소스 접근"
-        add("audit_policy_violation", f"{tool_name}:{decision}", sev,
-            f"{what} — {tool_name} {cnt}건 (최근 7일)",
-            {"tool": tool_name, "decision": decision, "count": cnt,
-             "last_ts": last_ts.isoformat() if last_ts else None,
-             "group_risk": group_risk.get(tool_group.get(tool_name))})
+        found.update(_audit_violation_finding(tool_name, decision, cnt, last_ts.isoformat() if last_ts else None,
+                                              group_risk.get(tool_group.get(tool_name))))
 
-    if dep.policy_mode == "enforce":
-        from app.mcp_servers import bundle as bundle_mod
-
-        etag = bundle_mod.bundle_etag(await bundle_mod.build_bundle(session, dep))
-        reason = bundle_mod.not_applied_reason(dep, etag)
-        if reason:
-            state, text = reason
-            add("policy_not_applied", "bundle", "high", text,
-                {"state": state, "policy_version": dep.policy_version,
-                 "pulled_version": dep.policy_pulled_version,
-                 "pulled_at": dep.policy_pulled_at.isoformat() if dep.policy_pulled_at else None,
-                 "instance": dep.policy_pull_instance})
+    found.update(await _policy_applied_findings(session, dep))
     return found
 
 
+def _finding(kind: str, subject: str, severity: str, title: str, detail: dict | None = None) -> dict[str, dict]:
+    """finding 한 건 {fingerprint: 내용} — ``compute_findings`` 의 ``add`` 와 같은 형식."""
+    return {f"{kind}:{subject}"[:300]: {"kind": kind, "subject": subject[:500], "severity": _sev(severity),
+                                         "title": title[:500], "detail": detail}}
+
+
+def _audit_violation_finding(tool_name: str, decision: str, cnt: int, last_ts: str | None,
+                             group_risk: str | None) -> dict[str, dict]:
+    """감사 위반(audit_policy_violation) finding 한 건 — 도구 × 판정(deny/blocked)별, 최근 7일 건수."""
+    sev = "critical" if decision == "blocked" else "high"
+    what = "차단 도구 호출" if decision == "blocked" else "승인 범위 밖 리소스 접근"
+    return _finding("audit_policy_violation", f"{tool_name}:{decision}", sev,
+                    f"{what} — {tool_name} {cnt}건 (최근 7일)",
+                    {"tool": tool_name, "decision": decision, "count": cnt, "last_ts": last_ts,
+                     "group_risk": group_risk})
+
+
+def _as_aware(value: Any) -> datetime | None:
+    """ISO 문자열·datetime → 시간대 있는 datetime(시간대 없으면 UTC). 해석하지 못하면 None."""
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+    if not isinstance(value, datetime):
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+async def record_audit_violations(session: AsyncSession, dep: McpDeployment,
+                                  hits: dict[tuple[str, str], tuple[int, datetime]],
+                                  group_risk: dict[str, str | None]) -> list[McpDeploymentFinding]:
+    """감사 수집 배치의 위반만 finding 에 더한다(DEF-MCP-003 — 7일치 감사 이벤트를 다시 집계하지 않음, commit 은 호출자).
+
+    ``hits``: {(도구, deny|blocked): (이번 배치 건수, 마지막 시각)}. 열린 finding 이면 건수를 더하고 마지막 시각을 넓히며,
+    없거나 해소된 finding 이면 이번 배치 건수로 새로 연다(재오픈 포함 — 알림 발행). 7일 창에서 빠진 호출은
+    다음 전체 재계산(일일 작업·수집·정책 저장)이 정확한 건수로 바로잡는다.
+    """
+    if not hits:
+        return []
+    wanted: dict[str, tuple[str, str, int, datetime]] = {}
+    for (tool, decision), (cnt, last_ts) in hits.items():
+        wanted[f"audit_policy_violation:{tool}:{decision}"[:300]] = (tool, decision, cnt, last_ts)
+    rows = {f.fingerprint: f for f in (await session.execute(
+        select(McpDeploymentFinding).where(McpDeploymentFinding.deployment_id == dep.id,
+                                           McpDeploymentFinding.fingerprint.in_(list(wanted)))
+    )).scalars().all()}
+    now = _now()
+    opened: list[McpDeploymentFinding] = []
+    for fp, (tool, decision, cnt, last_ts) in wanted.items():
+        row = rows.get(fp)
+        if row is None:
+            f = _audit_violation_finding(tool, decision, cnt, last_ts.isoformat(), group_risk.get(tool))[fp]
+            row, inserted = await _open_new(session, dep, fp, f, now)
+            if inserted or row is None:
+                if inserted:
+                    opened.append(row)
+                continue
+        prev_cnt, prev_last = 0, None
+        if row.status != "resolved" and isinstance(row.detail, dict):
+            prev_cnt = int(row.detail.get("count") or 0)
+            prev_last = _as_aware(row.detail.get("last_ts"))
+        last = max(x for x in (prev_last, _as_aware(last_ts)) if x is not None)
+        f = _audit_violation_finding(tool, decision, prev_cnt + cnt, last.isoformat(), group_risk.get(tool))[fp]
+        if row.status == "resolved":
+            row.status = "open"
+            row.resolved_at = None
+            row.acknowledged_by = row.acknowledged_at = row.ack_note = None
+            opened.append(row)
+        row.severity, row.title, row.detail, row.subject = f["severity"], f["title"], f["detail"], f["subject"]
+        row.last_seen_at = now
+    await session.flush()
+    logger.debug("MCP 감사 위반 finding 갱신: deployment=%s keys=%d opened=%d", dep.name, len(wanted), len(opened))
+    if opened:
+        await _emit_alerts(session, dep, opened)
+        logger.info("MCP finding 오픈: %s %s", dep.name, [f.fingerprint for f in opened])
+    return opened
+
+
+def _health_findings(dep: McpDeployment) -> dict[str, dict]:
+    """연속 헬스 실패(unhealthy) finding — DB 조회 없음."""
+    if dep.status == "retired" or (dep.health_fail_count or 0) < UNHEALTHY_THRESHOLD:
+        return {}
+    return _finding("unhealthy", "health", "medium", f"헬스 체크 {dep.health_fail_count}회 연속 실패",
+                    {"fail_count": dep.health_fail_count, "health_status": dep.health_status})
+
+
+async def _policy_applied_findings(session: AsyncSession, dep: McpDeployment) -> dict[str, dict]:
+    """enforce 배포의 정책 번들 미적용(policy_not_applied) finding — ETag 는 번들 캐시로 얻는다(DEF-MCP-002)."""
+    if dep.status == "retired" or dep.policy_mode != "enforce":
+        return {}
+    from app.mcp_servers import bundle as bundle_mod
+
+    _, etag = await bundle_mod.cached_bundle(session, dep)
+    reason = bundle_mod.not_applied_reason(dep, etag)
+    if not reason:
+        return {}
+    state, text = reason
+    return _finding("policy_not_applied", "bundle", "high", text,
+                    {"state": state, "policy_version": dep.policy_version,
+                     "pulled_version": dep.policy_pulled_version,
+                     "pulled_at": dep.policy_pulled_at.isoformat() if dep.policy_pulled_at else None,
+                     "instance": dep.policy_pull_instance})
+
+
+def insert_ignore(session: AsyncSession, table):
+    """유일 키가 겹치는 행은 건너뛰는 INSERT 문(값은 ``.values`` 로) — 동시 요청이 같은 행을 넣어도 실패하지 않게.
+
+    PostgreSQL·SQLite 는 ``ON CONFLICT DO NOTHING``, MariaDB/MySQL 은 ``INSERT IGNORE``. ``rowcount`` 는 실제로 넣은 행 수.
+    """
+    dialect = session.bind.dialect.name
+    if dialect in ("mysql", "mariadb"):
+        from sqlalchemy.dialects.mysql import insert as my_insert
+
+        return my_insert(table).prefix_with("IGNORE")
+    if dialect == "sqlite":
+        from sqlalchemy.dialects.sqlite import insert as lite_insert
+
+        return lite_insert(table).on_conflict_do_nothing()
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+    return pg_insert(table).on_conflict_do_nothing()
+
+
+async def _open_new(session: AsyncSession, dep: McpDeployment, fp: str, f: dict,
+                    now: datetime) -> tuple[McpDeploymentFinding | None, bool]:
+    """새 finding 행을 넣는다 → (행, 이 호출이 넣었는지). 동시에 다른 요청이 먼저 넣었으면 그 행을 돌려준다."""
+    res = await session.execute(insert_ignore(session, McpDeploymentFinding.__table__).values(
+        deployment_id=dep.id, fingerprint=fp, status="open", first_seen_at=now, last_seen_at=now, **f))
+    row = (await session.execute(
+        select(McpDeploymentFinding).where(McpDeploymentFinding.deployment_id == dep.id,
+                                           McpDeploymentFinding.fingerprint == fp)
+    )).scalars().first()
+    return row, bool(res.rowcount)
+
+
 async def evaluate_findings(session: AsyncSession, dep: McpDeployment) -> list[McpDeploymentFinding]:
-    """finding 을 계산해 DB 와 동기화하고, 새로 열린 finding 은 알림을 발행한다 (commit 은 호출자)."""
+    """finding 을 계산해 DB 와 동기화하고, 새로 열린 finding 은 알림을 발행한다 (commit 은 호출자).
+
+    전체 재계산 시각(``findings_evaluated_at``)을 남긴다 — 일일 작업은 하루 안에 재계산한 배포를 건너뛴다.
+    """
     current = await compute_findings(session, dep)
-    rows = {
-        f.fingerprint: f for f in (
-            await session.execute(select(McpDeploymentFinding).where(McpDeploymentFinding.deployment_id == dep.id))
-        ).scalars().all()
-    }
+    opened = await _reconcile(session, dep, current)
+    dep.findings_evaluated_at = _now()
+    return opened
+
+
+async def evaluate_health_finding(session: AsyncSession, dep: McpDeployment) -> list[McpDeploymentFinding]:
+    """헬스 체크 뒤 unhealthy finding 만 맞춘다(DEF-MCP-003 — 전체 재계산 없이, commit 은 호출자)."""
+    return await _reconcile(session, dep, _health_findings(dep), kinds={"unhealthy"})
+
+
+async def evaluate_policy_applied(session: AsyncSession, dep: McpDeployment) -> list[McpDeploymentFinding]:
+    """정책 번들 적용 상태(policy_not_applied) finding 만 맞춘다 — 정기 enforce 점검·번들 pull 뒤(commit 은 호출자)."""
+    expired = sa_inspect(dep).expired_attributes
+    if expired:
+        await session.refresh(dep, list(expired))
+    return await _reconcile(session, dep, await _policy_applied_findings(session, dep), kinds={"policy_not_applied"})
+
+
+async def _reconcile(session: AsyncSession, dep: McpDeployment, current: dict[str, dict], *,
+                     kinds: set[str] | None = None) -> list[McpDeploymentFinding]:
+    """계산한 finding(``current``)과 DB 행을 맞춘다 — 새로 열기·재오픈·갱신·자동 해소. 열린 finding 은 알림 발행.
+
+    ``kinds`` 를 주면 그 종류의 행만 보고 해소한다(부분 재계산). 새 행은 겹치면 건너뛰는 INSERT 로 넣어
+    같은 배포를 동시에 재계산해도 유일 키 위반으로 실패하지 않는다.
+    """
+    q = select(McpDeploymentFinding).where(McpDeploymentFinding.deployment_id == dep.id)
+    if kinds is not None:
+        q = q.where(McpDeploymentFinding.kind.in_(sorted(kinds)))
+    rows = {f.fingerprint: f for f in (await session.execute(q)).scalars().all()}
     now = _now()
     opened: list[McpDeploymentFinding] = []
     for fp, f in current.items():
         row = rows.get(fp)
         if row is None:
-            row = McpDeploymentFinding(deployment_id=dep.id, fingerprint=fp, status="open",
-                                       first_seen_at=now, last_seen_at=now, **f)
-            session.add(row)
-            opened.append(row)
-            continue
+            row, inserted = await _open_new(session, dep, fp, f, now)
+            if inserted:
+                opened.append(row)
+                continue
+            if row is None:
+                continue
+            rows[fp] = row
         if row.status == "resolved":
             row.status = "open"
             row.resolved_at = None
@@ -600,8 +746,8 @@ async def evaluate_findings(session: AsyncSession, dep: McpDeployment) -> list[M
             row.resolved_at = now
             resolved += 1
     await session.flush()
-    logger.debug("MCP finding 평가: deployment=%s current=%d opened=%d resolved=%d",
-                 dep.name, len(current), len(opened), resolved)
+    logger.debug("MCP finding 평가: deployment=%s kinds=%s current=%d opened=%d resolved=%d",
+                 dep.name, sorted(kinds) if kinds else "all", len(current), len(opened), resolved)
     if resolved:
         logger.info("MCP finding 자동 해소: deployment=%s count=%d", dep.name, resolved)
     if opened:

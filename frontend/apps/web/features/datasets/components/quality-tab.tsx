@@ -38,12 +38,13 @@ import { usePermissions } from "@/features/permissions/use-permissions"
 import { useAuth } from "@/features/auth"
 import { MONACO_FONT_SIZE } from "@/lib/monaco"
 import {
-  codeGroupExpected, codeGroupRef, DATE_FORMAT_CHOICES, isBinaryColumnType, listedDateFormat, ruleListMeta,
+  codeGroupRef, DATE_FORMAT_CHOICES, isBinaryColumnType, listedDateFormat, ruleListMeta,
 } from "@/features/datasets/quality-rules"
 import {
   categoryOfRule, checkTypeLabel, domainForCategory, pathSkipReason, ruleCategories, skippedOnPath,
 } from "@/features/quality/check-types"
 import { QualityCategorySelect, QualityCheckTypeSelect } from "@/features/quality/components/quality-category-select"
+import { QualityCodeGroupSelect } from "@/features/quality/components/code-group-select"
 import { typeForCategory } from "@/features/quality/definitions"
 import {
   fetchQualityCodeGroups, loadQualityIndicators, type QualityCodeGroupOption, type QualityIndicator,
@@ -61,6 +62,8 @@ const BASE = "/api/v1/quality"
 // 평가 시맨틱은 서버(app/quality/service.py:_evaluate_rule) 기준.
 /** 기대값이 값 목록인 유형 — 배지 입력(TODO-143) */
 const LIST_CHECK_TYPES = new Set(["ACCEPTED_VALUES", "DUMMY_VALUE", "COMPOSITE_UNIQUE"])
+/** 날짜 형식 선택 상자의 "기관 표준 형식" — 기대값을 비워 저장한다 */
+const STANDARD_DATE_FORMAT = "__standard__"
 
 const CHECK_TYPE_META: Record<string, { desc: string; expectedHint: string | null; usesThreshold: boolean }> = {
   NOT_NULL: {
@@ -114,8 +117,18 @@ const CHECK_TYPE_META: Record<string, { desc: string; expectedHint: string | nul
     usesThreshold: false,
   },
   DATE_FORMAT: {
-    desc: "문자·숫자로 저장한 날짜가 정한 형식이고 달력에 있는 날짜여야 합니다(2월 30일·13월은 오류, NULL 은 세지 않음). 형식은 목록에서 고르거나 직접 적습니다. 날짜·시각 타입 컬럼은 항상 통과합니다. 정밀 진단에서만 평가됩니다.",
+    desc: "문자·숫자로 저장한 날짜가 정한 형식이고 달력에 있는 날짜여야 합니다(2월 30일·13월은 오류, NULL 은 세지 않음). 형식은 목록에서 고르거나 직접 적고, 비우면 기관 표준 날짜 형식(설정 › 데이터 품질, 기본 YYYYMMDD)을 씁니다. 날짜·시각 타입 컬럼은 항상 통과합니다. 정밀 진단에서만 평가됩니다.",
     expectedHint: "예: YYYY/MM/DD",
+    usesThreshold: false,
+  },
+  DATE_RANGE: {
+    desc: "날짜가 정한 범위 안에 있어야 합니다(예: 1900년 전 · 미래 날짜는 오류, NULL 과 날짜로 읽을 수 없는 값은 세지 않음). 기대값에 '<하한> ~ <상한>' 을 적습니다 — 경계는 YYYY-MM-DD, TODAY(진단하는 날, 원천 데이터 시간대), TODAY-365 · TODAY+30 이고 한쪽은 비워도 됩니다. 문자·숫자로 저장한 날짜는 끝에 날짜 형식을 붙이고, 붙이지 않으면 기관 표준 날짜 형식을 씁니다. 날짜·시각 타입 컬럼은 형식이 필요 없습니다. 정밀 진단에서만 평가됩니다.",
+    expectedHint: "예: 1900-01-01 ~ TODAY 또는 2000-01-01 ~ TODAY YYYY-MM-DD",
+    usesThreshold: false,
+  },
+  NUMERIC: {
+    desc: "문자로 저장한 수량 · 금액 · 율 컬럼의 값이 숫자여야 합니다(예: 12 · -3.5 · .5 는 정상, 1,000 · 12원 · 빈 문자열은 오류, NULL 은 세지 않음). 숫자 타입 컬럼은 항상 통과합니다. 기대값·임계값은 사용하지 않습니다. 정밀 진단에서만 평가됩니다.",
+    expectedHint: null,
     usesThreshold: false,
   },
   COLUMN_COMPARE: {
@@ -134,13 +147,13 @@ const CHECK_TYPE_META: Record<string, { desc: string; expectedHint: string | nul
     usesThreshold: false,
   },
   LOGICAL: {
-    desc: "조건이 참인 행은 결론도 참이어야 합니다. 기대값에 'IF <조건> THEN <조건>' 을 적습니다. 조건은 '컬럼 연산자 값(또는 컬럼)', '컬럼 IS [NOT] NULL', '컬럼 [NOT] IN (값, …)' 을 AND·OR 로 잇습니다(괄호는 쓰지 않음). 날짜 · 시각 컬럼과 비교할 값은 DATE '2024-01-31' · TIMESTAMP '2024-01-31 09:00:00' 처럼 적습니다. 컬럼은 선택하지 않습니다. 정밀 진단에서만 평가됩니다.",
+    desc: "조건이 참인 행은 결론도 참이어야 합니다. 기대값에 'IF <조건> THEN <조건>' 을 적습니다. 조건은 '컬럼 연산자 값(또는 컬럼)', '컬럼 IS [NOT] NULL', '컬럼 [NOT] IN (값, …)' 을 AND·OR 로 잇고, 괄호로 묶을 수 있습니다(예: (a = 'Y' OR b = 'Y') AND c IS NULL — 괄호가 없으면 AND 를 먼저 묶습니다). 날짜 · 시각 컬럼과 비교할 값은 DATE '2024-01-31' · TIMESTAMP '2024-01-31 09:00:00' 처럼 적습니다. 컬럼은 선택하지 않습니다. 정밀 진단에서만 평가됩니다.",
     expectedHint: "예: IF cancel_yn = 'Y' THEN cancel_ymd IS NOT NULL",
     usesThreshold: false,
   },
   FORMULA: {
-    desc: "이 컬럼의 값이 계산식의 결과와 같아야 합니다. 기대값에 컬럼 이름·숫자·사칙연산·괄호로 식을 적고, 끝에 '~ 0.01' 처럼 허용 오차를 붙일 수 있습니다. 어느 한쪽이 NULL 인 행은 세지 않습니다. 정밀 진단에서만 평가됩니다.",
-    expectedHint: "예: supply_amt + vat_amt",
+    desc: "이 컬럼의 값이 계산식의 결과와 같아야 합니다. 기대값에 컬럼 이름·숫자·사칙연산·괄호와 함수 ROUND(x[, 자릿수]) · TRUNC(x[, 자릿수]) · FLOOR(x) · CEIL(x) · ABS(x) 로 식을 적고(ROUND 는 반올림, TRUNC 는 버림), 끝에 '~ 0.01' 처럼 허용 오차를 붙일 수 있습니다. 어느 한쪽이 NULL 인 행은 세지 않습니다. 정밀 진단에서만 평가됩니다.",
+    expectedHint: "예: ROUND(supply_amt * 0.1)",
     usesThreshold: false,
   },
   FUNCTION: {
@@ -166,6 +179,11 @@ const CHECK_TYPE_META: Record<string, { desc: string; expectedHint: string | nul
   COMPOSITE_UNIQUE: {
     desc: "여러 컬럼을 묶은 키(예: 기준일자 + 지역코드)가 겹치는 행이 없어야 합니다 — AI-Ready 품질 지표 '유일성 › 데이터 유일성'. 키 컬럼을 둘 이상 고릅니다(컬럼 칸은 쓰지 않는 테이블 수준 규칙). 키가 겹치는 행은 모두 오류로 세고, 겹치지 않는 행의 비율이 임계값(%) 이상이면 통과합니다(100 = 겹치는 키 없음). 키 컬럼 가운데 하나라도 NULL 인 행은 세지 않습니다. 정밀 진단에서만 평가됩니다.",
     expectedHint: "키 컬럼 이름 입력 후 Enter",
+    usesThreshold: true,
+  },
+  CROSS_DUPLICATE: {
+    desc: "다른 테이블에 이미 있는 값이 이 컬럼에 또 들어 있는지 봅니다 — 진단 기준 '중복데이터'의 테이블 사이 같은 데이터 비교. 기대값에 '비교할 데이터셋 URN(또는 ID)#컬럼'을 적습니다. 비교 테이블에도 있는 값의 행이 오류이고, 겹치지 않는 행의 비율이 임계값(%) 이상이면 통과합니다(100 = 겹치는 값 없음). NULL 은 세지 않습니다. 참조관계와 같이 Trino 로 진단하면 비교 데이터셋도 같은 Trino 에, 원천 직접 진단이면 같은 원본 데이터 소스에 있어야 합니다. 정밀 진단에서만 평가됩니다.",
+    expectedHint: "예: commerce.commerce.members_archive.dataset#member_id",
     usesThreshold: true,
   },
   REFERENTIAL: {
@@ -199,7 +217,7 @@ type QualityResult = {
 
 // 정밀 진단 — 실행은 품질 워커가 하고 화면은 실행 행을 폴링해 상태를 보여 준다
 type EngineStatus = {
-  available: boolean; reason: string | null; engine: string
+  available: boolean; reason: string | null; engine: string | null
   /** 이 경로가 평가하는 규칙 유형 */
   check_types: string[]
   engine_datasource_name: string | null; engine_table: string | null; workers_alive: number
@@ -226,12 +244,15 @@ type UpstreamQuality = {
 type RuleRecommendation = {
   rule_name: string; check_type: string; column_name: string | null
   expected_value: string | null; threshold: number; severity: string; reason: string
+  /** 같은 유형을 나눠 갖는 분류의 도메인(여부 · 시간순서 · 금액 …) — 규칙을 만들 때 함께 보낸다 */
+  domain?: string | null
+  indicator_name?: string | null
 }
 type ScoreHistoryItem = { id: number; score: number; passed_rules: number; failed_rules: number; total_rules: number; scored_at: string }
 
 type ColumnProfile = {
   column_name: string; column_type: string; total_count: number
-  null_count: number; null_percent: number; unique_count: number; unique_percent: number
+  null_count: number; null_percent: number; unique_count: number | null; unique_percent: number | null
   min_value: string | null; max_value: string | null; mean_value: number | null
   top_values?: { value: string; count: number }[] | null
 }
@@ -575,6 +596,8 @@ export function QualityTab({ datasetId, columns = [], canManage = false, manual 
   const runActive = isActiveRun(latestRun)
   // 규칙이 없으면 정밀 진단 단추를 끄고 이유를 보인다(DEF-157) — 서버도 409 로 거절한다
   const hasActiveRules = rules.some((r) => r.is_active === "true")
+  // 이 경로가 평가하는 활성 규칙이 있는가 — 모두 경로에서 빠지는 유형이면(예: 원천 직접 + 커스텀 SQL 만) 실행해도 409(DEF-DQ-003)
+  const hasEvaluableRules = rules.some((r) => r.is_active === "true" && !skippedOnPath(r.check_type, engine?.check_types))
   const profileRun = latestRun?.kind === "PROFILE"
 
   // 규칙 대화상자의 분류 — 서버 분류 전체와 "분류 없음"(정밀 진단 대상이 아닌 유형)
@@ -720,7 +743,7 @@ export function QualityTab({ datasetId, columns = [], canManage = false, manual 
           body: JSON.stringify({
             dataset_id: datasetId, rule_name: r.rule_name, check_type: r.check_type,
             column_name: r.column_name, expected_value: r.expected_value,
-            threshold: r.threshold, severity: r.severity,
+            threshold: r.threshold, severity: r.severity, domain: r.domain ?? null,
           }),
         })
         if (!resp.ok) await throwOnError(resp, `추천 규칙(${r.rule_name})을 생성하지 못했습니다.`)
@@ -836,19 +859,22 @@ export function QualityTab({ datasetId, columns = [], canManage = false, manual 
               {/* 주기 진단은 관리 › 데이터 품질 › 품질 진단 작업에서 — 작업 하나가 데이터셋 하나를 진단한다.
                   그 메뉴를 열 수 있는 사람(관리자 · quality.manage)에게만 링크를 보인다(DEF-158) */}
               {canUseFeature("quality.manage") && (
-                <a href="/dashboard/quality-runs?tab=jobs" className="hover:text-foreground hover:underline"
+                <a href="/console/quality-runs?tab=jobs" className="hover:text-foreground hover:underline"
                   title="정해진 주기로 진단하려면 관리 › 데이터 품질 › 품질 진단 작업에 이 데이터셋을 대상으로 작업을 등록합니다.">
                   주기 진단 설정 →
                 </a>
               )}
             </div>
             <div className="flex items-center gap-2">
-              <ActionTip title={engine?.engine === "DIRECT" ? "정밀 진단 — 원천 DB 를 직접 읽어 전체 데이터를 평가" : "정밀 진단 — 원본 전체 데이터를 Trino 로 평가"}
+              {/* 경로를 쓸 수 없으면 경로 이름 없이 사유만 — 예전엔 "Trino 로 평가" 가 나왔다(DEF-DQ-002) */}
+              <ActionTip title={!engine?.available ? "정밀 진단" : engine.engine === "DIRECT" ? "정밀 진단 — 원천 DB 를 직접 읽어 전체 데이터를 평가" : "정밀 진단 — 원본 전체 데이터를 Trino 로 평가"}
                 blocked={runBlocked ?? (engine == null ? "정밀 진단 경로를 확인하는 중입니다."
                   : !engine.available ? (engine.reason ?? "이 데이터셋은 정밀 진단할 수 없습니다.")
-                  : !hasActiveRules ? "활성 규칙이 없습니다. 규칙을 추가하거나 품질 지표를 할당하세요." : null)}
-                lines={[
-                  engine?.engine === "DIRECT"
+                  : !hasActiveRules ? "활성 규칙이 없습니다. 규칙을 추가하거나 품질 지표를 할당하세요."
+                  : !hasEvaluableRules ? `활성 규칙이 모두 이 데이터셋의 정밀 진단 경로(${engine.engine === "DIRECT" ? "원천 직접" : "Trino"})에서 평가하지 않는 유형입니다 — 규칙 목록의 "정밀 진단 제외" 를 확인하세요.`
+                  : null)}
+                lines={!engine?.available ? [] : [
+                  engine.engine === "DIRECT"
                     ? "카탈로그에 Trino 가 연결돼 있지 않아 품질 워커가 원천 DB 를 직접 읽어(읽기 전용) 규칙마다 진단 건수 · 오류 건수 · 오류율을 남깁니다. Trino 함수 · 커스텀 SQL 규칙은 Trino 연결이 필요해 건너뜁니다."
                     : "테이블의 모든 행을 Trino 로 집계해 규칙마다 진단 건수 · 오류 건수 · 오류율을 남깁니다. 커스텀 Python 규칙은 원본 DB 를 직접 읽을 수 있으면 함께 평가하고, 아니면 건너뜁니다.",
                   "실행은 품질 워커가 대기열에서 가져가 하며, 테이블 크기에 따라 수 분이 걸릴 수 있습니다. 진행 상황은 아래 상태 카드에 나옵니다.",
@@ -858,7 +884,7 @@ export function QualityTab({ datasetId, columns = [], canManage = false, manual 
                     ? [`지금 실행 중인 품질 워커가 없어 요청하면 대기열에서 기다립니다 — ${noWorkerHint(isAdmin)}`] : []),
                 ]}>
                 <Button variant="outline" size="sm" onClick={requestRun}
-                  disabled={!canRun || !engine?.available || !hasActiveRules || requestingRun || runActive}>
+                  disabled={!canRun || !engine?.available || !hasActiveRules || !hasEvaluableRules || requestingRun || runActive}>
                   <Play className="h-3.5 w-3.5 mr-1" />
                   {runActive ? (profileRun ? "프로파일 중…" : "진단 중…") : "정밀 진단"}
                 </Button>
@@ -1140,7 +1166,8 @@ export function QualityTab({ datasetId, columns = [], canManage = false, manual 
                     <TableCell className={`text-sm ${cp.null_percent > 5 ? "text-red-500 font-medium" : ""}`}>
                       {cp.null_percent}%
                     </TableCell>
-                    <TableCell className="text-sm">{cp.unique_percent}%</TableCell>
+                    {/* 세지 않은 컬럼(LOB · XML 등)은 "—" — 0% 로 보이면 모두 중복처럼 읽힌다(DEF-DQ-005) */}
+                    <TableCell className="text-sm">{cp.unique_percent == null ? <span className="text-muted-foreground" title="이 타입은 고유값을 세지 않습니다">—</span> : `${cp.unique_percent}%`}</TableCell>
                     {isBinaryColumnType(cp.column_type) ? (
                       <TableCell colSpan={4} className="text-sm italic">
                         바이너리 — 통계 생략
@@ -1236,8 +1263,9 @@ export function QualityTab({ datasetId, columns = [], canManage = false, manual 
                     시계열 공백). 정밀 진단으로 평가합니다.</li>
                   <li><b>DIVERSITY / COMPOSITE_UNIQUE</b> — AI-Ready 품질 지표: 범주 · 라벨 컬럼의 쏠림(가장 많은 값의 비율 상한), 여러 컬럼을 묶은
                     키의 중복. 허용 값(ACCEPTED_VALUES)은 데이터 표준의 코드 그룹을 고를 수 있습니다. 정밀 진단으로 평가합니다.</li>
-                  <li><b>DATE_FORMAT / COLUMN_COMPARE / REFERENTIAL</b> — 날짜 형식, 컬럼 간 순서(시작일 ≤ 종료일), 참조관계.
-                    <b>정밀 진단</b>으로 평가합니다(참조관계는 Trino 경로면 같은 Trino, 원천 직접 경로면 같은 원본 데이터 소스의 데이터셋만).</li>
+                  <li><b>DATE_FORMAT / COLUMN_COMPARE / REFERENTIAL / CROSS_DUPLICATE</b> — 날짜 형식, 컬럼 간 순서(시작일 ≤ 종료일), 참조관계,
+                    테이블 간 중복(다른 테이블에도 있는 값). <b>정밀 진단</b>으로 평가합니다(참조관계 · 테이블 간 중복은 Trino 경로면 같은 Trino,
+                    원천 직접 경로면 같은 원본 데이터 소스의 데이터셋만).</li>
                   <li><b>FRESHNESS</b> — 최신 데이터가 지정 기간 안에 적재되었어야 함 (적재·수정 시각 컬럼의 최댓값 기준 — 컬럼 필수)</li>
                   <li><b>ACCEPTED_VALUES / REGEX</b> — 허용 값 목록·패턴 검사.</li>
                   <li><b>CUSTOM_SQL</b> — 직접 작성한 SELECT 쿼리로 평가 (조인·집계 등 교차 검증).
@@ -1313,6 +1341,7 @@ def rental_duration_outlier(df, params):
                     />
                     <div className="min-w-0 flex-1 text-sm">
                       <div className="flex flex-wrap items-center gap-2">
+                        {r.indicator_name && <Badge variant="secondary" title="이 규칙의 진단 기준">{r.indicator_name}</Badge>}
                         <Badge variant="outline" title={r.check_type}>{checkTypeLabel(r.check_type)}</Badge>
                         <span className="font-medium">{r.rule_name}</span>
                         {r.column_name && <span className="font-mono text-xs">{r.column_name}</span>}
@@ -1428,13 +1457,15 @@ def rental_duration_outlier(df, params):
                 <div className="space-y-1.5">
                   <Select disabled={editingLinked != null}
                     value={dateCustom || (expectedValue.trim() !== "" && !listedDateFormat(expectedValue))
-                      ? "__custom__" : (listedDateFormat(expectedValue) ?? "")}
+                      ? "__custom__" : (listedDateFormat(expectedValue) ?? STANDARD_DATE_FORMAT)}
                     onValueChange={(v) => {
                       if (v === "__custom__") setDateCustom(true)
-                      else { setDateCustom(false); setExpectedValue(v) }
+                      else { setDateCustom(false); setExpectedValue(v === STANDARD_DATE_FORMAT ? "" : v) }
                     }}>
                     <SelectTrigger className="h-9"><SelectValue placeholder="날짜 형식 선택" /></SelectTrigger>
                     <SelectContent>
+                      {/* 비워 두면 진단할 때 설정 › 데이터 품질의 기관 표준 날짜 형식을 쓴다 */}
+                      <SelectItem value={STANDARD_DATE_FORMAT}>기관 표준 날짜 형식 (설정 › 데이터 품질)</SelectItem>
                       {DATE_FORMAT_CHOICES.map((c) => (
                         <SelectItem key={c.value} value={c.value}>
                           <span className="font-mono">{c.value}</span>
@@ -1468,38 +1499,16 @@ def rental_duration_outlier(df, params):
                     </SelectContent>
                   </Select>
                   {codeGroupMode ? (
-                    <>
-                      <Select disabled={editingLinked != null || codeGroups === null}
-                        value={codeGroupRef(expectedValue) != null ? String(codeGroupRef(expectedValue)) : ""}
-                        onValueChange={(v) => setExpectedValue(codeGroupExpected(Number(v)))}>
-                        <SelectTrigger className="h-9">
-                          <SelectValue placeholder={codeGroups === null ? "코드 그룹을 불러오는 중…" : "코드 그룹 선택"} />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {codeGroupRef(expectedValue) != null && !codeGroups?.some((g) => g.id === codeGroupRef(expectedValue)) && (
-                            <SelectItem value={String(codeGroupRef(expectedValue))}>
-                              #{codeGroupRef(expectedValue)} (찾을 수 없는 코드 그룹)
-                            </SelectItem>
-                          )}
-                          {(codeGroups ?? []).map((g) => (
-                            <SelectItem key={g.id} value={String(g.id)}>
-                              {g.dictionary_name ? `${g.dictionary_name} › ` : ""}{g.name}
-                              <span className="text-muted-foreground"> — 코드 값 {g.value_count}개
-                                {g.sample_values.length > 0 ? ` (${g.sample_values.join(" · ")}${g.value_count > g.sample_values.length ? " …" : ""})` : ""}
-                              </span>
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <p className="text-xs">
-                        {codeGroups !== null && codeGroups.length === 0
-                          ? "데이터 표준에 코드 그룹이 없습니다 — 데이터 표준 화면에서 코드 그룹과 코드 값을 먼저 만드세요."
-                          : "진단할 때마다 그 그룹의 사용 중인 코드 값을 허용 값으로 씁니다 — 코드 값을 고치면 다음 진단부터 반영됩니다."}
-                      </p>
-                    </>
+                    <QualityCodeGroupSelect groups={codeGroups} expected={expectedValue} onChange={setExpectedValue}
+                      disabled={editingLinked != null} />
                   ) : (
-                    <TagInput mono value={decodeList(expectedValue)} onChange={(v) => setExpectedValue(encodeList(v) ?? "")}
-                      placeholder={CHECK_TYPE_META[checkType]?.expectedHint ?? undefined} disabled={editingLinked != null} />
+                    <>
+                      <TagInput mono value={decodeList(expectedValue)} onChange={(v) => setExpectedValue(encodeList(v) ?? "")}
+                        placeholder={CHECK_TYPE_META[checkType]?.expectedHint ?? undefined} disabled={editingLinked != null} />
+                      {currentCategory?.domain === "YN" && (
+                        <p className="text-xs">여부(YN) 규칙은 값을 비워 두면 진단할 때 기관 공통 여부 값(설정 › 데이터 품질, 기본 Y · N)을 씁니다.</p>
+                      )}
+                    </>
                   )}
                 </div>
               ) : checkType === "COMPOSITE_UNIQUE" && columns.length > 0 ? (
@@ -1574,7 +1583,7 @@ def rental_duration_outlier(df, params):
         description={sqlRule?.definition_name ? `품질 지표 '${sqlRule.definition_name}' 를 할당한 규칙` : undefined}
         request={sqlRule ? {
           check_type: sqlRule.check_type, expected_value: sqlRule.expected_value, column_name: sqlRule.column_name,
-          threshold: sqlRule.threshold, dataset_id: datasetId,
+          threshold: sqlRule.threshold, dataset_id: datasetId, domain: sqlRule.domain,
         } : null}
         onClose={() => setSqlRule(null)}
       />

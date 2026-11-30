@@ -1,0 +1,143 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>io.datadynamics.argus.catalog.collector</groupId>
+    <artifactId>starrocks-audit-plugin</artifactId>
+    <version>1.0.0</version>
+    <packaging>jar</packaging>
+    <name>StarRocks Query Audit Plugin</name>
+    <description>StarRocks AuditPlugin that captures query events and sends them to Argus Catalog via HTTP</description>
+
+    <url>https://github.com/DataDynamics-OSS/argus-catalog</url>
+    <organization>
+        <name>Data Dynamics Inc.</name>
+        <url>https://www.data-dynamics.io/</url>
+    </organization>
+    <licenses>
+        <license>
+            <name>Apache License, Version 2.0</name>
+            <url>https://www.apache.org/licenses/LICENSE-2.0.txt</url>
+            <distribution>repo</distribution>
+        </license>
+    </licenses>
+
+    <properties>
+        <maven.compiler.target>11</maven.compiler.target>
+        <maven.compiler.source>11</maven.compiler.source>
+        <starrocks.version>3.3.0</starrocks.version>
+        <!-- StarRocks FE 는 Maven Central 에 배포되지 않는다. 대상 FE 의 fe/lib 에서 jar 를 가져와 컴파일한다.
+             - StarRocks 3.x : fe/lib/starrocks-fe.jar 에 플러그인 API 가 들어 있다(기본 프로필).
+                 lib/starrocks-fe.jar 에 두거나 -Dstarrocks.fe.jar=<경로> 로 지정.
+             - StarRocks 4.x : starrocks-fe.jar 는 클래스 없는 매니페스트 jar 이고 API 가
+                 fe-core-<ver>.jar(AuditPlugin·AuditEvent·PluginException) + fe-spi-<ver>.jar 로 나뉜다.
+                 -Dstarrocks.fe.core.jar=<fe-core 경로> -Dstarrocks.fe.spi.jar=<fe-spi 경로> 를 주면
+                 starrocks-4 프로필이 켜진다. -->
+        <starrocks.fe.jar>${project.basedir}/lib/starrocks-fe.jar</starrocks.fe.jar>
+    </properties>
+
+    <build>
+        <defaultGoal>clean install</defaultGoal>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>3.14.0</version>
+                <configuration>
+                    <source>${maven.compiler.source}</source>
+                    <target>${maven.compiler.target}</target>
+                </configuration>
+            </plugin>
+
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-assembly-plugin</artifactId>
+                <version>3.7.1</version>
+                <executions>
+                    <!-- 1) 플러그인 클래스 + Jackson 을 묶은 fat jar -->
+                    <execution>
+                        <id>jar-with-dependencies</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>single</goal>
+                        </goals>
+                        <configuration>
+                            <descriptorRefs>
+                                <descriptorRef>jar-with-dependencies</descriptorRef>
+                            </descriptorRefs>
+                        </configuration>
+                    </execution>
+                    <!-- 2) INSTALL PLUGIN 용 평면 ZIP(fat jar + plugin.properties + plugin.conf 가 ZIP 루트).
+                         같은 phase 에서 선언 순서대로 실행되므로 1) 의 jar 를 집어 넣을 수 있다.
+                         산출물: target/starrocks-audit-plugin-<version>-plugin.zip -->
+                    <execution>
+                        <id>plugin-zip</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>single</goal>
+                        </goals>
+                        <configuration>
+                            <descriptors>
+                                <descriptor>src/assembly/plugin-zip.xml</descriptor>
+                            </descriptors>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+
+    <dependencies>
+        <!-- Jackson for JSON serialization -->
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+            <version>2.18.2</version>
+        </dependency>
+    </dependencies>
+
+    <!-- StarRocks FE 라이브러리(실행 시 FE 가 제공) — FE 버전에 따라 jar 구성이 다르다(위 properties 주석) -->
+    <profiles>
+        <profile>
+            <id>starrocks-3</id>
+            <activation>
+                <property>
+                    <name>!starrocks.fe.core.jar</name>
+                </property>
+            </activation>
+            <dependencies>
+                <dependency>
+                    <groupId>com.starrocks</groupId>
+                    <artifactId>starrocks-fe</artifactId>
+                    <version>${starrocks.version}</version>
+                    <scope>system</scope>
+                    <systemPath>${starrocks.fe.jar}</systemPath>
+                </dependency>
+            </dependencies>
+        </profile>
+        <profile>
+            <id>starrocks-4</id>
+            <activation>
+                <property>
+                    <name>starrocks.fe.core.jar</name>
+                </property>
+            </activation>
+            <dependencies>
+                <dependency>
+                    <groupId>com.starrocks</groupId>
+                    <artifactId>fe-core</artifactId>
+                    <version>${starrocks.version}</version>
+                    <scope>system</scope>
+                    <systemPath>${starrocks.fe.core.jar}</systemPath>
+                </dependency>
+                <dependency>
+                    <groupId>com.starrocks</groupId>
+                    <artifactId>fe-spi</artifactId>
+                    <version>${starrocks.version}</version>
+                    <scope>system</scope>
+                    <systemPath>${starrocks.fe.spi.jar}</systemPath>
+                </dependency>
+            </dependencies>
+        </profile>
+    </profiles>
+</project>

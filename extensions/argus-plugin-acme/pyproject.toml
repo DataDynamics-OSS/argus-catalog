@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "argus-plugin-acme"
+version = "1.0.0"
+description = "Example customer (ACME) plugin for Argus Catalog — adds custom screens/APIs without touching core"
+license = {text = "Apache-2.0"}
+authors = [{name = "Data Dynamics Inc."}]
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.100",
+]
+
+# 코어가 발견하는 확장 지점. 이 그룹에 등록하면 backend/app/plugins.py 가 자동 로드한다.
+# 값은 "<모듈>:<속성>" 이며, 속성은 `router` (FastAPI APIRouter)를 가진 객체여야 한다.
+[project.entry-points."argus.plugins"]
+acme = "argus_plugin_acme:plugin"
+
+[tool.setuptools.packages.find]
+where = ["src"]

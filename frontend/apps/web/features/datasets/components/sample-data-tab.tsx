@@ -5,7 +5,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Papa from "papaparse"
-import { Loader2, RefreshCw, Save, Trash2, Upload } from "lucide-react"
+import Link from "next/link"
+import { Loader2, RefreshCw, Save, ShieldAlert, Trash2, Upload } from "lucide-react"
+import { requestFormHref } from "@/features/access/labels"
 import { errorMessage, notifyError, toast } from "@/lib/notify"
 import { throwOnError } from "@/features/auth/auth-fetch"
 
@@ -117,6 +119,9 @@ export function SampleDataTab({ datasetId, isSynced = false, canEdit = false }: 
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [hasSample, setHasSample] = useState<boolean | null>(null)
+  // 이용 권한 통제(TODO-083 1-c) — 권한이 없으면 신청 안내, 마스킹 권한이면 가린 컬럼 안내
+  const [needAccess, setNeedAccess] = useState<string | null>(null)
+  const [maskedColumns, setMaskedColumns] = useState<string[]>([])
 
   // Upload state
   const [uploading, setUploading] = useState(false)
@@ -217,8 +222,18 @@ export function SampleDataTab({ datasetId, isSynced = false, canEdit = false }: 
     setParquetColumns([])
     setParquetRows([])
     setSampleFormat(null)
+    setNeedAccess(null)
+    setMaskedColumns([])
     try {
       const res = await fetchSampleData(datasetId)
+      if (res.status === 403) {
+        const body = await res.clone().json().catch(() => null) as { detail?: string; access_request?: boolean } | null
+        if (body?.access_request) {
+          setNeedAccess(body.detail ?? "이 데이터셋의 실데이터를 보려면 이용 권한이 필요합니다.")
+          setHasSample(null)
+          return
+        }
+      }
       if (res.status === 404) {
         setHasSample(false)
         rawBufferRef.current = null
@@ -235,6 +250,7 @@ export function SampleDataTab({ datasetId, isSynced = false, canEdit = false }: 
           setSampleFormat("parquet")
           setParquetColumns(data.columns || [])
           setParquetRows(data.rows || [])
+          setMaskedColumns(data.masked_columns || [])
           setHasSample(true)
           return
         }
@@ -437,6 +453,11 @@ export function SampleDataTab({ datasetId, isSynced = false, canEdit = false }: 
           Parquet · {parquetRows.length} rows · {parquetColumns.length} columns
         </span>
       </div>
+      {maskedColumns.length > 0 && (
+        <p className="text-xs text-muted-foreground">
+          마스킹 조회 권한이라 {maskedColumns.join(", ")} 컬럼 값은 ***로 가렸습니다.
+        </p>
+      )}
       <SampleGrid columns={parquetColumns} rows={parquetRows} />
     </div>
   )
@@ -673,6 +694,15 @@ export function SampleDataTab({ datasetId, isSynced = false, canEdit = false }: 
         className="hidden"
         onChange={handleFileSelect}
       />
+      {needAccess && (
+        <div className="flex flex-col items-center gap-3 rounded-md border border-dashed p-8 text-center text-sm">
+          <ShieldAlert className="h-8 w-8 text-muted-foreground" aria-hidden />
+          <p>{needAccess}</p>
+          <Button asChild size="sm">
+            <Link href={requestFormHref(datasetId)}>이용 신청</Link>
+          </Button>
+        </div>
+      )}
       {/* 박스는 샘플 표 하나 — 바깥 카드 없음 */}
       <div className="overflow-hidden rounded-md border">
         {/* Parquet view: no toolbar */}

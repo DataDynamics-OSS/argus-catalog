@@ -1,0 +1,106 @@
+= SQL 리니지 파서
+
+Query Service · Metadata Sync · Relationship Analyzer 는 SQL 에서 리니지와 JOIN 키를 뽑을 때 같은 파서 라이브러리를 씁니다.
+DB 나 설정에 의존하지 않는 순수 Python 라이브러리이며, 직접 불러 쓸 수도 있습니다.
+
+[cols="2,4"]
+|===
+| 패키지 | 역할
+
+| `argus-sql-parse` (모듈 `argus_sql_parse`)
+| https://github.com/tobymao/sqlglot[sqlglot] 기반. 컬럼 리니지(`INSERT/CREATE … SELECT` 의 원본 → 대상 컬럼)와 JOIN 키(명시·암묵)를 추출합니다.
+  dialect: `hive` · `trino` · `starrocks` · `impala`
+
+| `argus-catalog-sqlglot-impala` (모듈 `sqlglot_impala`)
+| Impala 전용 구문 전처리. 힌트(`/* +SHUFFLE */`, `[NOSHUFFLE]`), `STRAIGHT_JOIN`, `UPSERT → INSERT` 변환,
+  `COMPUTE STATS`·`INVALIDATE METADATA`·`REFRESH` 같은 관리 문장 건너뛰기를 맡습니다. `argus-sql-parse` 가 impala dialect 일 때 이 전처리를 씁니다
+|===
+
+== 설치
+
+두 패키지 모두 PyPI 에 없는 로컬 패키지입니다.
+
+[source,bash]
+----
+cd extensions
+.venv/bin/python -m pip install -e ./argus-catalog-sqlglot-impala -e ./argus-sql-parse
+----
+
+== 컬럼 리니지
+
+[source,python]
+----
+from argus_sql_parse import HiveLineageParser
+
+parser = HiveLineageParser()
+result = parser.parse(
+    "INSERT INTO summary SELECT c.name, sum(o.amount) FROM orders o JOIN customers c ON o.cid = c.id GROUP BY c.name",
+    dialect="hive",
+    target_schema={"default.summary": ["customer_name", "total"]},
+)
+for e in result.column_lineages:
+    print(e.source.table, e.source.column, "->", e.target.table, e.target.column, e.transform_type)
+# customers name   -> summary customer_name DIRECT
+# orders    amount -> summary total         AGGREGATION
+# customers id     -> orders  cid           JOIN_KEY
+----
+
+`parse(sql, dialect="hive", target_schema=None)` 는 `QueryLineageResult`(`joins`, `column_lineages`)를 돌려주고,
+파싱할 수 없으면 `None` 을 돌려줍니다.
+
+`target_schema`::
+출력 테이블의 실제 컬럼 순서입니다(`{"db.table": ["c1", "c2", …]}`, 파티션 컬럼 제외). 컬럼 목록 없는
+`INSERT INTO t SELECT …` 는 SELECT 식이 *위치* 로 대상 컬럼에 들어가므로, 이 값이 있으면 위치로 매핑합니다.
+동적 파티션 키는 그 뒤에 이어 붙습니다. 이 값이 없으면 SELECT 식의 이름으로 추정하므로 이름이 다르면 틀릴 수 있습니다.
+Hive Query Hook 이 보내는 `outputColumns` 가 이 값으로 쓰입니다.
+
+`transform_type`::
+`DIRECT` · `CAST` · `EXPRESSION` · `AGGREGATION` 등 데이터 흐름 유형과, 조인 키를 뜻하는 `JOIN_KEY`(명시) · `IMPLICIT_JOIN`(암묵)이 있습니다.
+
+== JOIN 키
+
+[source,python]
+----
+from argus_sql_parse import extract_join_key_pairs
+
+extract_join_key_pairs("SELECT * FROM orders o JOIN customers c ON o.customer_id = c.id", platform="trino")
+# [{'a_table': 'customers', 'a_col': 'id', 'b_table': 'orders', 'b_col': 'customer_id', 'kind': 'explicit'}]
+
+extract_join_key_pairs("SELECT * FROM a, b WHERE a.x = b.y", platform="hive")
+# [{'a_table': 'a', 'a_col': 'x', 'b_table': 'b', 'b_col': 'y', 'kind': 'implicit'}]
+----
+
+쌍의 순서(어느 쪽이 `a`)는 정규화되어 정해지므로 SQL 에 쓴 순서와 다를 수 있습니다.
+
+== 내부 테이블 거르기
+
+Hive 는 `INSERT … VALUES` 와 FROM 없는 SELECT 의 입력으로 가짜 테이블 `_dummy_database._dummy_table` 을 보고합니다.
+리니지에 이 테이블이 들어가지 않도록 다음 함수를 씁니다.
+
+[source,python]
+----
+from argus_sql_parse import drop_internal_tables, is_internal_table
+
+drop_internal_tables(["_dummy_database._dummy_table", "db.orders"])   # ['db.orders']
+is_internal_table("_dummy_database._dummy_table")                     # True
+----
+
+== 엔진 고유 구문 처리
+
+sqlglot 은 모르는 토큰 하나만 있어도 문장 전체를 파싱하지 못합니다. 그래서 `parse()` 는 다음 순서로 최대한 구조를 살립니다.
+
+. *dialect 별 전처리* — impala 는 `sqlglot_impala` 전처리를 쓰고, 그 밖의 dialect 는 비표준 조인 힌트만 지웁니다.
+. *단계별 폴백* — 지정한 dialect → `hive` → 오류 무시 모드(`ErrorLevel.IGNORE`) 순으로 다시 시도합니다.
+
+== API 요약
+
+[cols="2,3"]
+|===
+| 심볼 | 설명
+
+| `HiveLineageParser().parse(sql, dialect, target_schema=None)` | 컬럼 리니지·조인 정보 (`QueryLineageResult`)
+| `extract_join_key_pairs(sql, platform)` | JOIN 키 컬럼 쌍 목록 (`a_table`·`a_col`·`b_table`·`b_col`·`kind`)
+| `drop_internal_tables(names)` / `is_internal_table(name)` | Hive 내부 가짜 테이블 거르기
+| `pick_edge(edges, source_table, target_table)` | 테이블 이름으로 리니지 엣지 후보 고르기 (서비스 내부용)
+| `QueryLineageResult` / `ColumnLineageEntry` / `ColumnRef` / `JoinInfo` | 결과 데이터 타입
+|===

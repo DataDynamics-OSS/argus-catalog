@@ -203,10 +203,13 @@ curl -s http://127.0.0.1:8930/health      # {"status": "ok", "model": "qwen2.5:7
 | `get_erd` | FK 조인 경로 — 여러 테이블 SQL 의 조인 근거
 | `get_quality` | 품질 점수 · 실패 규칙 · 위반 샘플
 | `get_quality_rule_recommendations` | 프로파일 기반 품질 규칙 후보
-| `get_lineage` | 원천 · 영향 범위와 업스트림 품질 경고
-| `get_glossary_term` | 비즈니스 용어 정의
+| `get_lineage` | 원천 · 영향 범위와 품질 경고 — 단계(`depth` 1~3) · 방향(`direction`) 지정
+| `get_glossary_term` | 비즈니스 용어 정의 (통합 검색 API 로 찾음)
+| `get_dataset_owners` | 데이터셋 소유자 · 스튜어드 · 연락처
+| `get_change_requests` | 아직 끝나지 않은 변경 요청(데이터셋별 · 전체)
+| `get_recent_alerts` | 최근 알림(데이터셋 · 상태로 거름)
 | `get_standard_compliance` | 표준 용어 준수율 · 비준수 컬럼
-| `validate_sql` | 작성한 SQL 의 SELECT 단일 문장 검증 (SQL 은 실행하지 않음)
+| `validate_sql` | 작성한 SQL 의 SELECT 단일 문장 검증 + 테이블 · 컬럼 카탈로그 대조 (SQL 은 실행하지 않음)
 |===
 
 *셀프-텔레메트리* — assistant 는 첫 채팅 때 자신을 xref:governance/ai-agent-catalog.adoc[AI Agent 카탈로그] 에
@@ -247,7 +250,7 @@ set -a; . /etc/argus-catalog-ai-service/ai-service.env; set +a
 +
 [source,bash]
 ----
-argus-catalog-ai enrich describe --urn sakila-mysql.sakila.film.dataset
+argus-catalog-ai enrich describe --urn urn:argus:dataset:sakila-mysql:sakila.film
 argus-catalog-ai enrich all --datasource-id sakila-mysql
 argus-catalog-ai enrich worker --datasource-id sakila-mysql --once   # 1회만 (cron 용)
 ----

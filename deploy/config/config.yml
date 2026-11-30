@@ -5,6 +5,10 @@ app:
 server:
   host: ${server.host:0.0.0.0}
   port: ${server.port:4600}
+  # all: API + 백그라운드 작업(기본) · api: API 만 · worker: 백그라운드 작업만(HTTP 없음)
+  role: ${server.role:all}
+  # API 프로세스 수 — 2 이상이면 role=api 로 두고 worker 를 따로 띄운다
+  workers: ${server.workers:1}
 
 logging:
   level: ${log.level:INFO}
@@ -39,8 +43,9 @@ database:
   username: ${db.username:argus}
   password: ${db.password:argus}
   pool:
-    size: ${db.pool.size:5}
-    max_overflow: ${db.pool.max_overflow:10}
+    size: ${db.pool.size:20}
+    max_overflow: ${db.pool.max_overflow:20}
+    timeout: ${db.pool.timeout:10}
     recycle: ${db.pool.recycle:3600}
   echo: ${db.echo:false}
 
@@ -74,3 +79,14 @@ temporal:
   target: ${temporal.target:temporal:7233}
   namespace: ${temporal.namespace:default}
   task_queue: ${temporal.task_queue:change-mgmt}
+
+# AI 에이전트 실행 환경 연동.
+# metering.refresh_seconds: 에이전트 관측 캐시(호출 수·p95·오류율·평판) 갱신 간격(초). 미터링 화면은 늘 최신이다.
+# telemetry_rate_limit: 호출 기록·훅 이벤트 수집의 호출자(API 키·사용자)별 초당 허용 건수(0=제한 없음) · 순간 허용량.
+#   프로세스마다 따로 센다 — 정책 받기(GET /policy)는 제한하지 않는다.
+agents:
+  metering:
+    refresh_seconds: ${agents.metering.refresh_seconds:15}
+  telemetry_rate_limit:
+    per_second: ${agents.telemetry_rate_limit.per_second:0}
+    burst: ${agents.telemetry_rate_limit.burst:0}

@@ -23,7 +23,7 @@ export const pluginFeatures: FeatureEntry[] = plugins.flatMap((p) => p.features 
 /** 사이드바에 병합할 플러그인 메뉴 그룹들. */
 export const pluginMenus: MenuGroup[] = plugins.flatMap((p) => p.menu ?? [])
 
-/** slug → 화면 컴포넌트. 호스트 라우트(/dashboard/x/[...slug])가 조회한다. */
+/** slug → 화면 컴포넌트. 호스트 라우트(/console/x/[...slug])가 조회한다. */
 export const pluginScreens: Record<string, ComponentType> = Object.fromEntries(
   plugins.flatMap((p) => (p.screens ?? []).map((s) => [s.slug, s.component] as const)),
 )

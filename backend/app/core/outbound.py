@@ -133,15 +133,29 @@ async def _resolve(host: str, port: int) -> list[IPAddress]:
     return ips
 
 
+# 내부 인프라 (IP, 포트) 해석 결과 캐시 — 호출마다 인프라 호스트 4~5개를 DNS 로 다시 찾지 않게 짧게 기억한다.
+# 키는 인프라 엔드포인트 목록이라 설정이 바뀌면 바로 다시 해석한다.
+_INFRA_TTL_SECONDS = 60.0
+_infra_cache: tuple[float, tuple[tuple[str, int], ...], set[tuple[IPAddress, int]]] | None = None
+
+
 async def _infra_targets() -> set[tuple[IPAddress, int]]:
-    """내부 인프라 엔드포인트를 해석한 (IP, 포트) 집합 — 호출마다 다시 해석한다."""
+    """내부 인프라 엔드포인트를 해석한 (IP, 포트) 집합 — ``_INFRA_TTL_SECONDS`` 동안 재사용한다."""
+    global _infra_cache
+    endpoints = tuple(_infra_endpoints())
+    now = asyncio.get_running_loop().time()
+    cached = _infra_cache
+    if cached is not None and cached[1] == endpoints and now - cached[0] < _INFRA_TTL_SECONDS:
+        return cached[2]
     targets: set[tuple[IPAddress, int]] = set()
-    for host, port in _infra_endpoints():
+    for host, port in endpoints:
         try:
             for ip in await _resolve(host, port):
                 targets.add((ip, port))
         except OutboundResolveError:
             continue  # 해석 안 되는 인프라 호스트는 비교 대상에서 제외
+    _infra_cache = (now, endpoints, targets)
+    logger.debug("내부 인프라 대상 해석: %d개", len(targets))
     return targets
 
 

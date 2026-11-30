@@ -133,7 +133,7 @@ export function ApisFavorites() {
           <Star className="h-8 w-8 text-muted-foreground" />
           <p className="text-sm text-muted-foreground">즐겨찾기한 엔드포인트가 없습니다.</p>
           <p className="text-xs">API 상세 → 엔드포인트 행 오른쪽의 ★ 아이콘을 눌러 추가하세요.</p>
-          <Link href="/dashboard/apis" className="text-xs text-primary hover:underline">API 목록으로 이동</Link>
+          <Link href="/console/apis" className="text-xs text-primary hover:underline">API 목록으로 이동</Link>
         </div>
       </div>
     )
@@ -225,7 +225,7 @@ export function ApisFavorites() {
               >
                 {open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
               </button></Tip>
-              <Link href={`/dashboard/apis?api=${encodeURIComponent(g.apiName)}`} className="text-sm font-semibold hover:underline" title="API 상세 열기">
+              <Link href={`/console/apis?api=${encodeURIComponent(g.apiName)}`} className="text-sm font-semibold hover:underline" title="API 상세 열기">
                 {g.displayName || g.apiName}
               </Link>
               {g.displayName && <span className="font-mono text-xs">{g.apiName}</span>}

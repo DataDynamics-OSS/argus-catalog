@@ -1,0 +1,12 @@
+# argus-catalog-query-service 실행 의존성(pyproject.toml 의 dependencies)입니다.
+# 아래 3개는 PyPI 에 없는 모노레포 패키지로, build.sh 가 ../../ 의 소스에서 wheel 을 만듭니다.
+argus-catalog-sqlglot-impala
+argus-sql-parse
+argus-relationship-analyzer
+fastapi>=0.100
+uvicorn>=0.23
+pydantic>=2.0
+sqlalchemy>=2.0
+psycopg2-binary>=2.9
+pymysql>=1.1
+requests>=2.31

@@ -26,6 +26,13 @@ const nextConfig = {
   async redirects() {
     return [
       { source: "/manual", destination: "/manual/argus-catalog/index.html", permanent: false },
+      // 화면 영역(TODO-UI-025): 사용자 포털 /portal, 관리 콘솔 /console. 루트는 누구든 포털로 보내고,
+      // 로그인 직후 첫 화면만 역할로 고른다(lib/portal-entry.ts). 정책이 바뀔 수 있어 루트는 임시(307) 리다이렉트.
+      { source: "/", destination: "/portal", permanent: false },
+      // 옛 주소 — 저장된 알림 링크(notifications.link) · 북마크 · 문서 · 브랜드 링크가 /dashboard · /hub 를 담고 있다.
+      // query 는 Next 가 그대로 붙인다. 플러그인 화면 /dashboard/x/... 도 여기서 함께 옮겨진다.
+      { source: "/dashboard/:path*", destination: "/console/:path*", permanent: true },
+      { source: "/hub/:path*", destination: "/portal/:path*", permanent: true },
     ]
   },
   async headers() {

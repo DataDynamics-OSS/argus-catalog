@@ -12,16 +12,18 @@ Argus Forge ``Audit`` JSONL 한 줄을 그대로 받는다::
 - 같은 줄은 해시로 중복 제거한다(shipper 재전송 안전).
 - 도구 → 그룹·위험도를 붙이고, 도구의 ``resource_types`` 기준으로 ``args`` 에서 리소스 값을
   추출해 **승인 정책**(없으면 관측 범위)으로 판정한다. 위반은 finding(audit_policy_violation)이 된다.
-- 보존 기간(배포별 ``audit_retention_days``, 기본 180일)이 지난 이벤트는 수집 시 정리한다.
+- 보존 기간(배포별 ``audit_retention_days``, 기본 180일)이 지난 이벤트는 받지 않고, 쌓인 것은 일일 작업이 나눠 지운다.
 - 인자 값은 서버가 이미 마스킹(``***``)해서 보낸다. 카탈로그도 비밀값 키를 한 번 더 가린다.
 """
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
 import secrets
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -49,7 +51,9 @@ from app.mcp_servers.schemas import (
 logger = logging.getLogger(__name__)
 
 TOKEN_PREFIX = "mcpi_"  # 수집 토큰 접두어 — 다른 종류 토큰과 구분
-MAX_EVENTS = 20_000  # 한 번의 수집 요청에서 받는 최대 이벤트 수
+MAX_EVENTS = 5_000  # 한 번의 수집 요청에서 받는 최대 이벤트 수(DEF-MCP-004 — 2만 → 5천)
+INSERT_CHUNK = 1000  # 한 번에 executemany 로 넣는 감사 이벤트 수
+GLOBAL_COUNT_CAP = 10_000  # 전체 배포 감사 이벤트 목록의 total 상한(넘으면 total_capped)
 # 인자 키에 이 단어가 들어가면 값을 ``***`` 로 가린다(부분 일치·대소문자 무시)
 SECRET_WORDS = ("password", "secret", "token", "authorization", "credential", "key")
 
@@ -235,78 +239,49 @@ def _parse_lines(req: AuditIngestRequest) -> tuple[list[dict], int]:
 # ---------------------------------------------------------------------------
 
 
-async def ingest(session: AsyncSession, dep: McpDeployment, req: AuditIngestRequest, via: str) -> AuditIngestResult:
-    """감사 이벤트를 파싱·중복 제거·정책 판정해 저장하고, 보존 기간이 지난 이벤트를 정리한 뒤 커밋한다.
+@dataclass(frozen=True)
+class _ToolInfo:
+    """판정에 필요한 도구 값만 — 스레드에서 읽으므로 ORM 객체 대신 넘긴다."""
 
-    - ``via``: 수집 경로 표시(토큰 수집·화면 업로드 등) — 이벤트의 ``received_via`` 에 저장.
-    - 판정 기준은 승인 범위, 승인 범위가 없으면 관측 범위.
-    - 도구·시각이 없거나 보존 기간 밖인 줄은 invalid 로 세고 건너뛴다.
-    - 위반(deny/blocked, 서버 enforce 거부 제외)이 있으면 finding 을 다시 평가한다.
+    id: int
+    group_id: int | None
+    risk: str | None
+    mutating: bool
+    resource_types: list | None
 
-    Raises:
-        ValueError: 이벤트가 ``MAX_EVENTS`` 를 넘을 때.
+
+def _prepare_events(req: AuditIngestRequest, retention_from: datetime) -> tuple[list[tuple[str, dict]], int, int]:
+    """파싱 + 도구·시각 확인 + 해시 (순수 함수 — ``asyncio.to_thread`` 에서 돈다).
+
+    반환: ([(해시, 이벤트)], 받은 건수, 무효 건수). 이벤트에는 ``_tool`` · ``_ts`` 를 붙인다.
     """
-    from app.mcp_servers.policy import evaluate_findings, evaluate_tool_call
-
     raw, invalid = _parse_lines(req)
-    logger.debug("MCP 감사 이벤트 파싱: deployment=%s via=%s parsed=%d invalid=%d", dep.name, via, len(raw), invalid)
     if len(raw) > MAX_EVENTS:
-        logger.warning("MCP 감사 이벤트 수집 거부(건수 초과): deployment=%s received=%d max=%d",
-                       dep.name, len(raw), MAX_EVENTS)
-        raise ValueError(f"한 번에 최대 {MAX_EVENTS}건까지 받을 수 있습니다 (받은 {len(raw)}건)")
-
-    groups = dict((await session.execute(
-        select(McpServerToolGroup.id, McpServerToolGroup.key).where(McpServerToolGroup.mcp_server_id == dep.mcp_server_id)
-    )).all())
-    tools = {
-        t.name: t for t in (
-            await session.execute(select(McpServerTool).where(McpServerTool.mcp_server_id == dep.mcp_server_id))
-        ).scalars().all()
-    }
-    blocked = {
-        tid for (tid,) in (
-            await session.execute(
-                select(McpDeploymentToolState.tool_id).where(McpDeploymentToolState.deployment_id == dep.id,
-                                                             McpDeploymentToolState.approved_blocked.is_(True))
-            )
-        ).all()
-    }
-    from app.mcp_servers.policy import _scope_rows
-
-    approved = [ResourceScopeResponse.model_validate(s) for s in await _scope_rows(session, dep.id, "approved")]
-    scopes = approved or [ResourceScopeResponse.model_validate(s) for s in await _scope_rows(session, dep.id, "observed")]
-    retention_from = _now() - timedelta(days=dep.audit_retention_days or 180)
-    logger.debug("MCP 감사 판정 기준: deployment=%s scope_layer=%s scopes=%d tools=%d blocked=%d",
-                 dep.name, "approved" if approved else "observed", len(scopes), len(tools), len(blocked))
-
+        return [], len(raw), invalid
     prepared: list[tuple[str, dict]] = []
     for e in raw:
         tool_name = e.get("tool") or e.get("tool_name")
         ts = _parse_ts(e.get("ts") or e.get("timestamp"))
-        if not tool_name or ts is None:
+        if not tool_name or ts is None or ts < retention_from:
             invalid += 1
             continue
-        if ts < retention_from:
-            invalid += 1
-            continue
-        h = normalize.stable_hash(e)
-        prepared.append((h, {**e, "_tool": str(tool_name)[:200], "_ts": ts}))
-    hashes = [h for h, _ in prepared]
-    existing: set[str] = set()
-    for i in range(0, len(hashes), 500):
-        chunk = hashes[i:i + 500]
-        existing |= set((await session.execute(
-            select(McpAuditEvent.event_hash).where(McpAuditEvent.deployment_id == dep.id,
-                                                   McpAuditEvent.event_hash.in_(chunk))
-        )).scalars().all())
+        prepared.append((normalize.stable_hash(e), {**e, "_tool": str(tool_name)[:200], "_ts": ts}))
+    return prepared, len(raw), invalid
 
-    inserted = duplicates = violations = 0
-    seen: set[str] = set()
-    for h, e in prepared:
-        if h in existing or h in seen:
-            duplicates += 1
-            continue
-        seen.add(h)
+
+def _build_rows(events: list[tuple[str, dict]], *, dep_id: int, via: str, tools: dict[str, _ToolInfo],
+                groups: dict[int, str], blocked: set[int], scopes: list[ResourceScopeResponse],
+                ) -> tuple[list[dict], dict[tuple[str, str], tuple[int, datetime]]]:
+    """마스킹·리소스 추출·정책 판정으로 INSERT 행을 만든다 (순수 함수 — 스레드에서 돈다).
+
+    반환: (행 dict 목록, 위반 집계 {(도구, deny|blocked): (건수, 마지막 시각)}). 서버가 enforce 로 거부한 호출은
+    위반이 아니라 집행 결과라 집계에서 뺀다.
+    """
+    from app.mcp_servers.policy import evaluate_tool_call
+
+    rows: list[dict] = []
+    hits: dict[tuple[str, str], list] = {}
+    for h, e in events:
         tool = tools.get(e["_tool"])
         group_key = groups.get(tool.group_id) if tool else None
         args = _mask(e.get("args")) if isinstance(e.get("args"), dict) else None
@@ -322,32 +297,135 @@ async def ingest(session: AsyncSession, dep: McpDeployment, req: AuditIngestRequ
         if server_decision:
             reason = f"서버가 거부(enforce): {e.get('reason') or '카탈로그 정책'} · 카탈로그 판정: {reason}"
         elif decision in ("deny", "blocked"):
-            violations += 1
+            acc = hits.setdefault((e["_tool"], decision), [0, e["_ts"]])
+            acc[0] += 1
+            acc[1] = max(acc[1], e["_ts"])
         agent = e.get("agent")
-        session.add(McpAuditEvent(
-            deployment_id=dep.id, ts=e["_ts"], session_id=str(e.get("session") or "")[:200] or None,
-            tool_name=e["_tool"], tool_id=tool.id if tool else None, group_key=group_key,
-            risk=tool.risk if tool else None, user_name=str(e.get("user") or "")[:200] or None, args=args,
-            ok=bool(e.get("ok", True)), error=str(e["error"])[:500] if e.get("error") else None,
-            result_id=str(e["id"])[:300] if e.get("id") is not None else None, resources=resources or None,
-            policy_decision=decision, policy_reason=reason[:500], event_hash=h, received_via=via,
-            agent_name=str(agent)[:300] if isinstance(agent, str) and agent else None, server_decision=server_decision,
-        ))
-        inserted += 1
-    purged = (await session.execute(
-        delete(McpAuditEvent).where(McpAuditEvent.deployment_id == dep.id, McpAuditEvent.ts < retention_from)
-    )).rowcount or 0
-    await session.flush()
-    if violations:
-        await evaluate_findings(session, dep)
+        rows.append({
+            "deployment_id": dep_id, "ts": e["_ts"], "session_id": str(e.get("session") or "")[:200] or None,
+            "tool_name": e["_tool"], "tool_id": tool.id if tool else None, "group_key": group_key,
+            "risk": tool.risk if tool else None, "user_name": str(e.get("user") or "")[:200] or None, "args": args,
+            "ok": bool(e.get("ok", True)), "error": str(e["error"])[:500] if e.get("error") else None,
+            "result_id": str(e["id"])[:300] if e.get("id") is not None else None, "resources": resources or None,
+            "policy_decision": decision, "policy_reason": reason[:500], "event_hash": h, "received_via": via,
+            "agent_name": str(agent)[:300] if isinstance(agent, str) and agent else None,
+            "server_decision": server_decision,
+        })
+    return rows, {k: (v[0], v[1]) for k, v in hits.items()}
+
+
+async def ingest(session: AsyncSession, dep: McpDeployment, req: AuditIngestRequest, via: str) -> AuditIngestResult:
+    """감사 이벤트를 파싱·중복 제거·정책 판정해 저장하고 커밋한다.
+
+    - ``via``: 수집 경로 표시(토큰 수집·화면 업로드 등) — 이벤트의 ``received_via`` 에 저장.
+    - 판정 기준은 승인 범위, 승인 범위가 없으면 관측 범위.
+    - 도구·시각이 없거나 보존 기간 밖인 줄은 invalid 로 세고 건너뛴다.
+    - 위반(deny/blocked, 서버 enforce 거부 제외)은 이 배치의 도구·판정별 건수만 finding 에 더한다(DEF-MCP-003).
+    - 파싱·해시·마스킹·판정은 스레드에서 하고, 행은 ``INSERT_CHUNK`` 건씩 executemany 로 넣는다(DEF-MCP-004).
+      같은 이벤트를 동시에 넣어도 겹치는 행은 건너뛴다(중복으로 센다).
+    - 보존 기간 정리는 하지 않는다 — 일일 작업이 나눠 지운다(``purged`` 는 늘 0).
+
+    Raises:
+        ValueError: 이벤트가 ``MAX_EVENTS`` 를 넘을 때.
+    """
+    from app.mcp_servers.policy import _scope_rows, insert_ignore, record_audit_violations
+
+    retention_from = _now() - timedelta(days=dep.audit_retention_days or 180)
+    prepared, received, invalid = await asyncio.to_thread(_prepare_events, req, retention_from)
+    logger.debug("MCP 감사 이벤트 파싱: deployment=%s via=%s parsed=%d invalid=%d", dep.name, via, received, invalid)
+    if received > MAX_EVENTS:
+        logger.warning("MCP 감사 이벤트 수집 거부(건수 초과): deployment=%s received=%d max=%d",
+                       dep.name, received, MAX_EVENTS)
+        raise ValueError(f"한 번에 최대 {MAX_EVENTS}건까지 받을 수 있습니다 (받은 {received}건)")
+
+    group_rows = (await session.execute(
+        select(McpServerToolGroup.id, McpServerToolGroup.key, McpServerToolGroup.default_risk)
+        .where(McpServerToolGroup.mcp_server_id == dep.mcp_server_id)
+    )).all()
+    groups = {gid: key for gid, key, _ in group_rows}
+    group_default_risk = {gid: risk for gid, _, risk in group_rows}
+    tools: dict[str, _ToolInfo] = {}
+    group_risk: dict[str, str | None] = {}
+    for tid, name, gid, risk, mutating, resource_types, removed_at in (await session.execute(
+        select(McpServerTool.id, McpServerTool.name, McpServerTool.group_id, McpServerTool.risk,
+               McpServerTool.mutating, McpServerTool.resource_types, McpServerTool.removed_at)
+        .where(McpServerTool.mcp_server_id == dep.mcp_server_id)
+    )).all():
+        tools[name] = _ToolInfo(id=tid, group_id=gid, risk=risk, mutating=bool(mutating), resource_types=resource_types)
+        if removed_at is None:
+            group_risk[name] = group_default_risk.get(gid)
+    blocked = {
+        tid for (tid,) in (
+            await session.execute(
+                select(McpDeploymentToolState.tool_id).where(McpDeploymentToolState.deployment_id == dep.id,
+                                                             McpDeploymentToolState.approved_blocked.is_(True))
+            )
+        ).all()
+    }
+    approved = [ResourceScopeResponse.model_validate(s) for s in await _scope_rows(session, dep.id, "approved")]
+    scopes = approved or [ResourceScopeResponse.model_validate(s) for s in await _scope_rows(session, dep.id, "observed")]
+    logger.debug("MCP 감사 판정 기준: deployment=%s scope_layer=%s scopes=%d tools=%d blocked=%d",
+                 dep.name, "approved" if approved else "observed", len(scopes), len(tools), len(blocked))
+
+    hashes = [h for h, _ in prepared]
+    existing: set[str] = set()
+    for i in range(0, len(hashes), 500):
+        chunk = hashes[i:i + 500]
+        existing |= set((await session.execute(
+            select(McpAuditEvent.event_hash).where(McpAuditEvent.deployment_id == dep.id,
+                                                   McpAuditEvent.event_hash.in_(chunk))
+        )).scalars().all())
+    fresh: list[tuple[str, dict]] = []
+    seen: set[str] = set()
+    for h, e in prepared:
+        if h in existing or h in seen:
+            continue
+        seen.add(h)
+        fresh.append((h, e))
+    duplicates = len(prepared) - len(fresh)
+
+    rows, hits = await asyncio.to_thread(_build_rows, fresh, dep_id=dep.id, via=via, tools=tools, groups=groups,
+                                         blocked=blocked, scopes=scopes)
+    violations = sum(c for c, _ in hits.values())
+    inserted = 0
+    for i in range(0, len(rows), INSERT_CHUNK):
+        chunk = rows[i:i + INSERT_CHUNK]
+        # executemany — 문장이 고정이라 컴파일 캐시를 탄다(행 수만큼 바인드를 만드는 다중 VALUES 는 요청마다 다시 컴파일돼 CPU 를 많이 씀)
+        res = await session.execute(insert_ignore(session, McpAuditEvent.__table__), chunk)
+        n = res.rowcount if res.rowcount is not None and res.rowcount >= 0 else len(chunk)
+        inserted += n
+    # 동시 수집이 먼저 넣은 행은 건너뛰었으므로 중복으로 센다
+    duplicates += len(rows) - inserted
+    if hits:
+        await record_audit_violations(session, dep, hits, group_risk)
     await session.commit()
-    logger.info("MCP 감사 이벤트 수집: %s via=%s inserted=%d dup=%d invalid=%d violations=%d purged=%d",
-                dep.name, via, inserted, duplicates, invalid, violations, purged)
+    logger.info("MCP 감사 이벤트 수집: %s via=%s inserted=%d dup=%d invalid=%d violations=%d",
+                dep.name, via, inserted, duplicates, invalid, violations)
     if invalid:
         logger.warning("MCP 감사 이벤트 일부 무시(형식 오류·시각 누락·보존 기간 밖): deployment=%s invalid=%d",
                        dep.name, invalid)
-    return AuditIngestResult(received=len(raw), inserted=inserted, duplicates=duplicates, invalid=invalid,
-                             violations=violations, purged=purged)
+    return AuditIngestResult(received=received, inserted=inserted, duplicates=duplicates, invalid=invalid,
+                             violations=violations, purged=0)
+
+
+async def purge_expired(session: AsyncSession, dep_id: int, cutoff: datetime, *, batch: int = 5000) -> int:
+    """보존 기간이 지난 감사 이벤트를 ``batch`` 건씩 지우고 묶음마다 커밋한다(일일 작업 — DEF-MCP-004).
+
+    id 를 먼저 골라 지운다(MariaDB 는 ``IN (SELECT … LIMIT)`` 을 지원하지 않는다). 반환: 지운 건수.
+    """
+    total = 0
+    while True:
+        ids = list((await session.execute(
+            select(McpAuditEvent.id).where(McpAuditEvent.deployment_id == dep_id, McpAuditEvent.ts < cutoff)
+            .limit(batch)
+        )).scalars().all())
+        if not ids:
+            break
+        total += (await session.execute(delete(McpAuditEvent).where(McpAuditEvent.id.in_(ids)))).rowcount or 0
+        await session.commit()
+        if len(ids) < batch:
+            break
+    return total
 
 
 # ---------------------------------------------------------------------------
@@ -389,7 +467,15 @@ async def list_events(session: AsyncSession, dep: McpDeployment | None, *, tool:
         like = like_contains(resource)
         q = q.where(or_(McpAuditEvent.policy_reason.ilike(like, escape=LIKE_ESCAPE), McpAuditEvent.result_id.ilike(like, escape=LIKE_ESCAPE),
                         func.cast(McpAuditEvent.resources, _text_type()).ilike(like, escape=LIKE_ESCAPE)))
-    total = await session.scalar(select(func.count()).select_from(q.subquery())) or 0
+    capped = False
+    if dep is None:
+        # 전체 배포 목록은 수백만 행일 수 있어 COUNT 를 상한까지만 센다(DEF-MCP-006) — 넘으면 total=상한, total_capped
+        total = await session.scalar(select(func.count()).select_from(
+            q.with_only_columns(McpAuditEvent.id).limit(GLOBAL_COUNT_CAP + 1).subquery())) or 0
+        if total > GLOBAL_COUNT_CAP:
+            total, capped = GLOBAL_COUNT_CAP, True
+    else:
+        total = await session.scalar(select(func.count()).select_from(q.subquery())) or 0
     rows = (
         await session.execute(
             q.order_by(McpAuditEvent.ts.desc(), McpAuditEvent.id.desc()).offset((page - 1) * page_size).limit(page_size)
@@ -400,7 +486,7 @@ async def list_events(session: AsyncSession, dep: McpDeployment | None, *, tool:
         r = AuditEventResponse.model_validate(ev)
         r.deployment_name = dname
         items.append(r)
-    return PaginatedAuditEvents(items=items, total=total, page=page, page_size=page_size)
+    return PaginatedAuditEvents(items=items, total=total, page=page, page_size=page_size, total_capped=capped)
 
 
 def _text_type():

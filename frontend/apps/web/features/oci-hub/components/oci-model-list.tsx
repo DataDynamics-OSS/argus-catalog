@@ -50,7 +50,7 @@ import { SearchInput } from "@/components/search-input"
 const PAGE_SIZE = 12
 
 export function ociDetailHref(name: string): string {
-  return `/dashboard/oci-hub/${encodeURIComponent(name)}`
+  return `/console/oci-hub/${encodeURIComponent(name)}`
 }
 
 /**

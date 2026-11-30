@@ -3,6 +3,7 @@ import type { StatusTone } from "@workspace/ui/components/status-badge"
 import { parseServerTime } from "@/features/datasources/sync-format"
 import type {
   QualityIndicator,
+  QualityJob,
   QualityJobRunStatus,
   QualityJobSchedule,
   QualityJobTarget,
@@ -96,8 +97,54 @@ export const QUALITY_JOB_RUN_STATUS_TONE: Record<QualityJobRunStatus, StatusTone
 /** 요일 — 서버의 0(월)~6(일) 순서 */
 export const WEEKDAYS = ["월", "화", "수", "목", "금", "토", "일"] as const
 
-/** 주기를 한 줄로 — "매주 월요일 06:00", "6시간마다", "수동 실행". */
+/** 작업 주기의 기본 시간대 — 서버 기본값과 같다 */
+export const DEFAULT_JOB_TIMEZONE = "Asia/Seoul"
+
+/** 작업 등록 화면의 시간대 선택지 — 자주 쓰는 것. 지금 작업의 시간대 · 브라우저 시간대는 ``timezoneChoices`` 가 더한다 */
+export const JOB_TIMEZONES = [
+  "Asia/Seoul", "UTC", "Asia/Tokyo", "Asia/Shanghai", "Asia/Singapore", "Asia/Ho_Chi_Minh", "Asia/Kolkata",
+  "Europe/London", "Europe/Paris", "America/New_York", "America/Chicago", "America/Los_Angeles", "Australia/Sydney",
+] as const
+
+/** 시간대 선택지 — 기본 목록에 지금 값과 브라우저 시간대를 (없으면) 앞에 더한다. 중복 없이. */
+export function timezoneChoices(current?: string | null, browser?: string | null): string[] {
+  const out: string[] = []
+  for (const tz of [current, browser, ...JOB_TIMEZONES]) if (tz && !out.includes(tz)) out.push(tz)
+  return out
+}
+
+/** 브라우저의 시간대(IANA) — 알 수 없으면 null. */
+export function browserTimezone(): string | null {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || null
+  } catch {
+    return null
+  }
+}
+
+/** ISO 시각을 그 시간대의 "YYYY-MM-DD HH:MM" 으로 — 다음 실행 시각을 작업 시간대로 보일 때. 모르는 시간대면 null. */
+export function fmtInZone(iso: string | null | undefined, tz: string): string | null {
+  if (!iso) return null
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return null
+  try {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
+      timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+    }).formatToParts(d).map((p) => [p.type, p.value]))
+    return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`
+  } catch {
+    return null
+  }
+}
+
+/** 주기를 한 줄로 — "매주 월요일 06:00", "6시간마다", "수동 실행". 시각이 있는 주기는 기본(Asia/Seoul)이 아닌 시간대를 덧붙인다. */
 export function describeSchedule(job: QualityJobSchedule): string {
+  const text = scheduleWords(job)
+  const timed = job.schedule_type === "DAILY" || job.schedule_type === "WEEKLY" || job.schedule_type === "MONTHLY"
+  return timed && job.timezone && job.timezone !== DEFAULT_JOB_TIMEZONE ? `${text} (${job.timezone})` : text
+}
+
+function scheduleWords(job: QualityJobSchedule): string {
   const time = job.schedule_time ?? ""
   switch (job.schedule_type) {
     case "HOURLY":
@@ -128,30 +175,32 @@ export function describeIndicators(keys: string[], indicators: QualityIndicator[
   return keys.map((k) => names.get(k) ?? k).join(", ")
 }
 
+/** 품질 지표를 고르지 않은 작업 · 실행의 진단 범위 — 데이터셋의 활성 규칙 전부(직접 만든 규칙 포함, TODO-148) */
+export const ALL_RULES_LABEL = "활성 규칙 전부(직접 만든 규칙 포함)"
+
 /**
- * 무엇을 측정했는지 한 줄로 — 고른 품질 지표(미리 정의한 지표)의 이름. 고르지 않았으면 "전체".
- * 품질 지표 선택이 생기기 전에 분류로 고른 작업·실행은 "분류: …" 로 보여 준다.
+ * 무엇을 측정했는지 한 줄로 — 고른 품질 지표(미리 정의한 지표)의 이름. 고르지 않았으면 활성 규칙 전부.
+ * 품질 지표 선택이 생기기 전에 분류로 고른 작업·실행은 "진단 기준: …" 로 보여 준다.
  */
 export function describeMeasured(
   item: { definitions?: string[]; indicators: string[] }, indicators: QualityIndicator[],
 ): string {
   if (item.definitions && item.definitions.length > 0) return item.definitions.join(", ")
   if (item.indicators.length > 0) return `진단 기준: ${describeIndicators(item.indicators, indicators)}`
-  return "전체"
+  return ALL_RULES_LABEL
 }
 
-/** 대상의 종류 이름 */
-export const QUALITY_TARGET_TYPE_LABEL: Record<QualityJobTarget["type"], string> = {
-  catalog: "카탈로그",
-  schema: "스키마",
-  dataset: "데이터셋",
+/** 누가 · 어떻게 실행했는지 — "수동 · alice", "예약". 탭마다 표기가 달랐던 것을 하나로(TODO-094). */
+export function triggerText(triggerType: string, requestedBy?: string | null): string {
+  if (triggerType === "MANUAL") return requestedBy ? `수동 · ${requestedBy}` : "수동"
+  return QUALITY_TRIGGER_LABEL[triggerType] ?? triggerType
 }
 
-/** 같은 대상인지 비교하는 키 */
-export function targetKey(t: QualityJobTarget): string {
-  if (t.type === "dataset") return `dataset:${t.dataset_id}`
-  return t.type === "schema" ? `schema:${t.catalog_id}:${t.schema_name}` : `catalog:${t.catalog_id}`
-}
+/** 목록에 "더 보기" 로 불러올 수 있는 최대 줄 수(목록 API 의 limit 상한) — 넘으면 조건으로 좁히라고 알린다 */
+export const LIST_MAX_ROWS = 200
+
+/** 값이 없는 칸 — 탭마다 빈 칸 · "-" 가 섞였던 것을 "-" 로(TODO-094) */
+export const EMPTY_CELL = "-"
 
 /** 작업 실행이 걸린(또는 지금까지 걸린) 초. */
 export function jobRunElapsedSeconds(
@@ -166,7 +215,10 @@ export function errorRateOf(checked: number | null | undefined, errors: number |
   return Math.round(((errors ?? 0) / checked) * 1_000_000) / 10_000
 }
 
-/** 막대 길이(%) — 가장 큰 오류율을 100 으로. 값이 있으면 최소 2% 는 보이게 한다. */
+/**
+ * 막대 길이(%) — 그 표에서 가장 큰 오류율(``max``)을 100 으로. 값이 있으면 최소 2% 는 보이게 한다.
+ * 기준이 표마다 다르므로 화면은 막대 옆에 기준(가장 큰 값)을 함께 적는다(TODO-093).
+ */
 export function rateBarPercent(rate: number | null, max: number): number {
   if (!rate || max <= 0) return 0
   return Math.max(2, Math.min(100, (rate / max) * 100))
@@ -214,3 +266,33 @@ export function scheduleProblem(input: {
   if (input.type === "HOURLY" && !whole(input.intervalHours, 1, 168)) return "간격은 1 ~ 168 시간 사이의 정수로 넣으세요."
   return null
 }
+
+// --- 작업 목록 거르기 ---
+
+/** 작업 목록 거르기 — 사용 여부 · 마지막 실행 결과 */
+export const JOB_FILTERS = [
+  { value: "all", label: "모든 작업" },
+  { value: "enabled", label: "사용 중" },
+  { value: "disabled", label: "사용 안 함" },
+  { value: "problem", label: "마지막 실행 실패 · 일부 실패" },
+  { value: "running", label: "실행 중" },
+] as const
+export type JobFilter = (typeof JOB_FILTERS)[number]["value"]
+
+/** 작업 목록의 이름 검색 · 거르기 — 화면 안에서(작업 수는 많지 않다) */
+export function filterJobs(jobs: QualityJob[], term: string, filter: JobFilter): QualityJob[] {
+  const q = term.trim().toLowerCase()
+  return jobs.filter((j) => {
+    if (q && !`${j.name} ${j.description ?? ""} ${j.targets.map((t) => t.label ?? "").join(" ")}`.toLowerCase().includes(q)) {
+      return false
+    }
+    switch (filter) {
+      case "enabled": return j.enabled
+      case "disabled": return !j.enabled
+      case "problem": return j.last_run?.status === "FAILED" || j.last_run?.status === "PARTIAL"
+      case "running": return j.last_run?.status === "RUNNING"
+      default: return true
+    }
+  })
+}
+

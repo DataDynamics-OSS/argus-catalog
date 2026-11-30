@@ -313,7 +313,7 @@ export function ServerCard({ server: s, onOpen }: { server: McpServerSummary; on
       identifier={named ? s.name : null}
       onOpen={onOpen}
       menuLabel={`${title} 메뉴`}
-      menu={<LinkMenuItems href={`/dashboard/mcp-servers?server=${encodeURIComponent(s.name)}`} urn={s.urn} />}
+      menu={<LinkMenuItems href={`/console/mcp-servers?server=${encodeURIComponent(s.name)}`} urn={s.urn} />}
       footer={
         <>
           <span className="tabular-nums">
@@ -592,7 +592,7 @@ export function DeploymentCard({ deployment: d, onOpen }: { deployment: McpDeplo
       identifier={d.display_name ? d.name : null}
       onOpen={onOpen}
       menuLabel={`${title} 메뉴`}
-      menu={<LinkMenuItems href={`/dashboard/mcp-servers?deployment=${encodeURIComponent(d.name)}`} urn={d.urn} />}
+      menu={<LinkMenuItems href={`/console/mcp-servers?deployment=${encodeURIComponent(d.name)}`} urn={d.urn} />}
       footer={
         <>
           <span className="tabular-nums">노출 도구 {d.exposed_tool_count} · 에이전트 {d.agent_count}</span>

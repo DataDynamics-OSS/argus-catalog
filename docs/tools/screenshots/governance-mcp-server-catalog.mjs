@@ -137,8 +137,8 @@ async function enforce(t) {
     error: 'blocked by catalog policy', decision: 'denied', reason: "tool 'delete_topic' is blocked" }] });
 }
 
-const depUrl = `/dashboard/mcp-servers?deployment=${DEPLOY}`;
-const srvUrl = name => `/dashboard/mcp-servers?server=${name}`;
+const depUrl = `/console/mcp-servers?deployment=${DEPLOY}`;
+const srvUrl = name => `/console/mcp-servers?server=${name}`;
 async function tab(page, name) {
   await page.getByRole('tab', { name }).click();
   await settle(page);
@@ -191,12 +191,12 @@ try {
   /* ───────── 목록 ───────── */
   if (want('server-list')) {
     // MCP Server 목록(서버 정의 탭)과 지표 카드
-    await goto(page, '/dashboard/mcp-servers');
+    await goto(page, '/console/mcp-servers');
     await shot(page, `${AREA}/server-list`);
   }
   if (want('import-menu')) {
     // 가져오기 메뉴(관리자) 펼침
-    await goto(page, '/dashboard/mcp-servers');
+    await goto(page, '/console/mcp-servers');
     await page.getByRole('button', { name: '가져오기' }).click();
     await page.waitForTimeout(400);
     await shot(page, `${AREA}/import-menu`);
@@ -204,7 +204,7 @@ try {
   }
   if (want('register-dialog')) {
     // MCP 서버 정의 등록 대화상자
-    await goto(page, '/dashboard/mcp-servers');
+    await goto(page, '/console/mcp-servers');
     await page.getByRole('button', { name: '서버 등록' }).click();
     const d = dialog(page);
     await d.getByPlaceholder('예: github-mcp, hive-mcp').fill('slack-mcp');
@@ -216,7 +216,7 @@ try {
   }
   if (want('mcp-json-import')) {
     // server.json · mcp.json 가져오기 — mcp.json 을 붙여 넣고 미리보기
-    await goto(page, '/dashboard/mcp-servers');
+    await goto(page, '/console/mcp-servers');
     await page.getByRole('button', { name: '가져오기' }).click();
     await page.getByRole('menuitem', { name: /server\.json/ }).click();
     const d = dialog(page);
@@ -229,14 +229,14 @@ try {
   }
   if (want('control-overview')) {
     // 통제 현황 탭(전체)
-    await goto(page, '/dashboard/mcp-servers');
+    await goto(page, '/console/mcp-servers');
     await tab(page, /통제 현황/);
     await settle(page, 800);
     await tallShot(page, `${AREA}/control-overview`);
   }
   if (want('unregistered')) {
     // 미등록 연결 탭
-    await goto(page, '/dashboard/mcp-servers');
+    await goto(page, '/console/mcp-servers');
     await tab(page, /미등록 연결/);
     await shot(page, `${AREA}/unregistered`);
   }

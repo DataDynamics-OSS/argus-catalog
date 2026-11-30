@@ -14,7 +14,7 @@ import { formatBytes } from "@/components/model-hub/format"
 import { fetchModelStats, type ModelStats } from "../api"
 import { errorMessage } from "@/lib/notify"
 
-const href = (name: string) => `/dashboard/models/${encodeURIComponent(name)}`
+const href = (name: string) => `/console/models/${encodeURIComponent(name)}`
 
 // 버전 상태 코드 → 라벨·색 (도넛 차트)
 const VERSION_STATUS: Record<string, { label: string; color: string }> = {

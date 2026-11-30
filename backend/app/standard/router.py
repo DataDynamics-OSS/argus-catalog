@@ -309,7 +309,7 @@ async def get_code_group(group_id: int, session: AsyncSession = Depends(get_sess
 
 @router.get("/code-groups/{group_id}/usage", response_model=StandardUsage)
 async def get_code_group_usage(group_id: int, session: AsyncSession = Depends(get_session)):
-    """이 코드 그룹을 쓰는 도메인과 코드 값 수 — 삭제 전 영향 확인용."""
+    """이 코드 그룹을 쓰는 도메인 · 품질 지표 · 품질 규칙과 코드 값 수 — 삭제 전 영향 확인용."""
     result = await service.code_group_usage(session, group_id)
     if result is None:
         raise _not_found("코드 그룹", "get_code_group_usage", group_id)
@@ -333,7 +333,8 @@ async def update_code_group(group_id: int, data: CodeGroupUpdate, current: Token
 @router.delete("/code-groups/{group_id}", status_code=204)
 async def delete_code_group(group_id: int, current: TokenUser = Depends(_standards_editor),
                             session: AsyncSession = Depends(get_session)):
-    """코드 그룹 삭제. 코드 값은 함께 삭제되고, 이 그룹을 쓰던 도메인은 연결이 해제된다."""
+    """코드 그룹 삭제. 코드 값은 함께 삭제되고, 이 그룹을 쓰던 도메인은 연결이 해제된다.
+    이 그룹을 허용 값으로 가리키던 품질 지표 · 규칙은 그대로 남아 다음 진단에서 실패한다 — 화면은 사용처(``/usage``)로 먼저 알린다."""
     if not await service.delete_code_group(session, group_id, current.username):
         raise _not_found("코드 그룹", "delete_code_group", group_id)
     await session.commit()

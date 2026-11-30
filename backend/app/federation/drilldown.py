@@ -87,14 +87,16 @@ async def build_lineage_graph(
     미러 리니지를 같은 URN 키로 합쳐 cross-instance 데이터 흐름을 만든다.
     """
     from app.catalog.models import DatasetLineage
+
+    # federated_urn 으로 들어와도 그래프 키는 plain URN(remote_urn)
+    from app.core.urn import split_federated_key
     from app.federation.models import FederationLineage
     from app.federation.schemas import (
         FederatedLineageEdge,
         FederatedLineageGraph,
     )
-
-    # federated_urn 으로 들어와도 그래프 키는 plain URN(remote_urn)
-    root = root_urn.split("::", 1)[1] if "::" in root_urn else root_urn
+    parts = split_federated_key(root_urn)
+    root = parts[1] if parts else root_urn
 
     # frontier 에 닿는 엣지만 단계별로 조회한다(요청마다 전체 엣지를 적재하던 방식 대체).
     src = aliased(Dataset)

@@ -103,7 +103,7 @@ peer 에서 바뀐 내용이 가져온 데이터셋에 반영되지 않습니다
 .원격 자산을 로컬 데이터셋으로 가져오기
 image::diagrams/federation-import-01.png[원격 자산을 로컬 데이터셋으로 가져오기,role="diagram"]
 
-* **URN** — `federation-<id>.{식별 키}.{원격 경로}.dataset` 형태로 새로 발급되어 peer 사이에 충돌하지 않습니다.
+* **URN** — 가져온 데이터셋 전용 카탈로그(`federation-imports`) 아래 `urn:argus:dataset:federation-imports:{식별 키}.{원격 경로}` 로 새로 발급되어 peer 사이에 충돌하지 않습니다.
 * **중복 차단** — 같은 federated URN 을 다시 가져오면 `409` 로 거절합니다.
 * **에코 방지** — 가져온 데이터셋(Federation Imports)은 이 인스턴스의 export 대상에서 항상 빠집니다.
 * **API** — `POST /api/v1/federation/datasets/import` 에 `{"federated_urn": "<식별 키>::<원격 URN>"}` 을 보냅니다.

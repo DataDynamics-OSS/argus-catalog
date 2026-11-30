@@ -4,18 +4,15 @@ import { avroName, avroNamespace, descriptionToAvroDoc, fieldTypeToAvro, generat
 import type { SchemaField } from "./data/schema"
 
 describe("pathFromUrn", () => {
-  it("현재 URN({ds}.{path}.dataset)에서 path 를 뽑는다 (DS-T15 — 이전엔 마지막 테이블 토큰이 잘림)", () => {
-    expect(pathFromUrn("sakila-mysql.sakila.film.dataset")).toBe("sakila.film")
-    expect(pathFromUrn("postgresql-1a.it_ds.orders.dataset")).toBe("it_ds.orders")
-    expect(pathFromUrn("pg-1.db.schema.table.dataset")).toBe("db.schema.table")
+  it("데이터셋 URN(urn:argus:dataset:{키}:{경로})에서 경로를 뽑는다 (DS-T15)", () => {
+    expect(pathFromUrn("urn:argus:dataset:sakila-mysql:sakila.film")).toBe("sakila.film")
+    expect(pathFromUrn("urn:argus:dataset:pg-1:db.schema.table")).toBe("db.schema.table")
+    expect(pathFromUrn("urn:argus:dataset:lake:a%2Eb.t")).toBe("a.b.t")
   })
 
-  it("구 URN 의 환경 suffix 는 뗀다", () => {
-    expect(pathFromUrn("sakila-mysql.sakila.film.DEV.dataset")).toBe("sakila.film")
-  })
-
-  it("형식이 다르면 원문, 빈 값은 빈 문자열", () => {
-    expect(pathFromUrn("no.such")).toBe("no.such")
+  it("데이터셋 URN 이 아니면 원문, 빈 값은 빈 문자열", () => {
+    expect(pathFromUrn("sakila-mysql.sakila.film.dataset")).toBe("sakila-mysql.sakila.film.dataset")
+    expect(pathFromUrn("urn:argus:model:a.b")).toBe("urn:argus:model:a.b")
     expect(pathFromUrn(null)).toBe("")
   })
 })
@@ -200,7 +197,7 @@ describe("fieldTypeToAvro — Avro 타입 표 (DEF-190 · DEF-193)", () => {
 describe("generateAvroSchema", () => {
   it("record 이름은 path 의 . 을 _ 로", () => {
     const fields = [{ field_path: "order_id", field_type: "INTEGER", nullable: "false" }] as unknown as SchemaField[]
-    const avro = JSON.parse(generateAvroSchema(pathFromUrn("pg-1.it_ds.orders.dataset"), "pg-1", fields))
+    const avro = JSON.parse(generateAvroSchema(pathFromUrn("urn:argus:dataset:pg-1:it_ds.orders"), "pg-1", fields))
     expect(avro.name).toBe("it_ds_orders")
     expect(avro.namespace).toBe("pg_1")
     expect(avro.fields[0]).toEqual({ name: "order_id", type: "int" })

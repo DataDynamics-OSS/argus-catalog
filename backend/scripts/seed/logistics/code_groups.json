@@ -1,0 +1,401 @@
+[
+  {
+    "group_name": "배송상태코드",
+    "group_english": "Delivery Status Code",
+    "description": "택배 화물의 배송 단계.",
+    "values": [
+      {
+        "code_value": "ACCEPTED",
+        "code_name": "접수",
+        "code_english": "Accepted",
+        "description": "",
+        "sort_order": 1
+      },
+      {
+        "code_value": "PICKED_UP",
+        "code_name": "집하",
+        "code_english": "Picked Up",
+        "description": "",
+        "sort_order": 2
+      },
+      {
+        "code_value": "IN_TRANSIT",
+        "code_name": "간선이동",
+        "code_english": "In Transit",
+        "description": "",
+        "sort_order": 3
+      },
+      {
+        "code_value": "AT_HUB",
+        "code_name": "허브도착",
+        "code_english": "Arrived at Hub",
+        "description": "",
+        "sort_order": 4
+      },
+      {
+        "code_value": "OUT_FOR_DELIVERY",
+        "code_name": "배송출발",
+        "code_english": "Out for Delivery",
+        "description": "",
+        "sort_order": 5
+      },
+      {
+        "code_value": "DELIVERED",
+        "code_name": "배송완료",
+        "code_english": "Delivered",
+        "description": "",
+        "sort_order": 6
+      },
+      {
+        "code_value": "FAILED",
+        "code_name": "배송실패",
+        "code_english": "Delivery Failed",
+        "description": "",
+        "sort_order": 7
+      },
+      {
+        "code_value": "RETURNED",
+        "code_name": "반송",
+        "code_english": "Returned to Sender",
+        "description": "",
+        "sort_order": 8
+      }
+    ]
+  },
+  {
+    "group_name": "스캔이벤트코드",
+    "group_english": "Scan Event Code",
+    "description": "터미널 · 기사 단말의 스캔 이벤트.",
+    "values": [
+      {
+        "code_value": "PU",
+        "code_name": "집하스캔",
+        "code_english": "Pickup Scan",
+        "description": "",
+        "sort_order": 1
+      },
+      {
+        "code_value": "HI",
+        "code_name": "허브입고스캔",
+        "code_english": "Hub Inbound Scan",
+        "description": "",
+        "sort_order": 2
+      },
+      {
+        "code_value": "HO",
+        "code_name": "허브출고스캔",
+        "code_english": "Hub Outbound Scan",
+        "description": "",
+        "sort_order": 3
+      },
+      {
+        "code_value": "OD",
+        "code_name": "배송출발스캔",
+        "code_english": "Out for Delivery Scan",
+        "description": "",
+        "sort_order": 4
+      },
+      {
+        "code_value": "DL",
+        "code_name": "배송완료스캔",
+        "code_english": "Delivered Scan",
+        "description": "",
+        "sort_order": 5
+      },
+      {
+        "code_value": "EX",
+        "code_name": "예외스캔",
+        "code_english": "Exception Scan",
+        "description": "부재 · 주소불명 등",
+        "sort_order": 6
+      }
+    ]
+  },
+  {
+    "group_name": "운송유형코드",
+    "group_english": "Transport Type Code",
+    "description": "운송 방식.",
+    "values": [
+      {
+        "code_value": "PARCEL",
+        "code_name": "택배",
+        "code_english": "Parcel",
+        "description": "",
+        "sort_order": 1
+      },
+      {
+        "code_value": "FTL",
+        "code_name": "차량단위 운송",
+        "code_english": "Full Truck Load",
+        "description": "",
+        "sort_order": 2
+      },
+      {
+        "code_value": "LTL",
+        "code_name": "혼적 운송",
+        "code_english": "Less than Truck Load",
+        "description": "",
+        "sort_order": 3
+      },
+      {
+        "code_value": "QUICK",
+        "code_name": "퀵서비스",
+        "code_english": "Courier",
+        "description": "",
+        "sort_order": 4
+      }
+    ]
+  },
+  {
+    "group_name": "차량유형코드",
+    "group_english": "Vehicle Type Code",
+    "description": "화물차 톤급 · 적재함 형태.",
+    "values": [
+      {
+        "code_value": "VAN_1T",
+        "code_name": "1톤 탑차",
+        "code_english": "1t Box Van",
+        "description": "",
+        "sort_order": 1
+      },
+      {
+        "code_value": "TRK_2_5T",
+        "code_name": "2.5톤 카고",
+        "code_english": "2.5t Cargo",
+        "description": "",
+        "sort_order": 2
+      },
+      {
+        "code_value": "TRK_5T",
+        "code_name": "5톤 카고",
+        "code_english": "5t Cargo",
+        "description": "",
+        "sort_order": 3
+      },
+      {
+        "code_value": "WING_11T",
+        "code_name": "11톤 윙바디",
+        "code_english": "11t Wing Body",
+        "description": "",
+        "sort_order": 4
+      },
+      {
+        "code_value": "TRAILER_25T",
+        "code_name": "25톤 트레일러",
+        "code_english": "25t Trailer",
+        "description": "",
+        "sort_order": 5
+      },
+      {
+        "code_value": "REEFER_5T",
+        "code_name": "5톤 냉동탑차",
+        "code_english": "5t Reefer",
+        "description": "",
+        "sort_order": 6
+      }
+    ]
+  },
+  {
+    "group_name": "온도대코드",
+    "group_english": "Temperature Zone Code",
+    "description": "보관 · 운송 온도대.",
+    "values": [
+      {
+        "code_value": "AMBIENT",
+        "code_name": "상온",
+        "code_english": "Ambient",
+        "description": "15~25℃",
+        "sort_order": 1
+      },
+      {
+        "code_value": "CHILLED",
+        "code_name": "냉장",
+        "code_english": "Chilled",
+        "description": "0~10℃",
+        "sort_order": 2
+      },
+      {
+        "code_value": "FROZEN",
+        "code_name": "냉동",
+        "code_english": "Frozen",
+        "description": "-18℃ 이하",
+        "sort_order": 3
+      }
+    ]
+  },
+  {
+    "group_name": "입고유형코드",
+    "group_english": "Inbound Type Code",
+    "description": "창고 입고 유형.",
+    "values": [
+      {
+        "code_value": "PO",
+        "code_name": "발주입고",
+        "code_english": "Purchase Order",
+        "description": "",
+        "sort_order": 1
+      },
+      {
+        "code_value": "RETURN",
+        "code_name": "반품입고",
+        "code_english": "Customer Return",
+        "description": "",
+        "sort_order": 2
+      },
+      {
+        "code_value": "TRANSFER",
+        "code_name": "이동입고",
+        "code_english": "Transfer In",
+        "description": "",
+        "sort_order": 3
+      }
+    ]
+  },
+  {
+    "group_name": "출고유형코드",
+    "group_english": "Outbound Type Code",
+    "description": "창고 출고 유형.",
+    "values": [
+      {
+        "code_value": "SALES",
+        "code_name": "판매출고",
+        "code_english": "Sales Order",
+        "description": "",
+        "sort_order": 1
+      },
+      {
+        "code_value": "TRANSFER",
+        "code_name": "이동출고",
+        "code_english": "Transfer Out",
+        "description": "",
+        "sort_order": 2
+      },
+      {
+        "code_value": "RTV",
+        "code_name": "반품출고",
+        "code_english": "Return to Vendor",
+        "description": "",
+        "sort_order": 3
+      },
+      {
+        "code_value": "DISPOSAL",
+        "code_name": "폐기출고",
+        "code_english": "Disposal",
+        "description": "",
+        "sort_order": 4
+      }
+    ]
+  },
+  {
+    "group_name": "반송사유코드",
+    "group_english": "Return to Sender Reason Code",
+    "description": "배송하지 못해 반송한 사유.",
+    "values": [
+      {
+        "code_value": "ADDR_ERR",
+        "code_name": "주소불명",
+        "code_english": "Address Error",
+        "description": "",
+        "sort_order": 1
+      },
+      {
+        "code_value": "ABSENT",
+        "code_name": "수취인부재",
+        "code_english": "Recipient Absent",
+        "description": "",
+        "sort_order": 2
+      },
+      {
+        "code_value": "REFUSED",
+        "code_name": "수취거절",
+        "code_english": "Refused",
+        "description": "",
+        "sort_order": 3
+      },
+      {
+        "code_value": "DAMAGED",
+        "code_name": "파손",
+        "code_english": "Damaged",
+        "description": "",
+        "sort_order": 4
+      }
+    ]
+  },
+  {
+    "group_name": "창고유형코드",
+    "group_english": "Warehouse Type Code",
+    "description": "물류 거점 유형.",
+    "values": [
+      {
+        "code_value": "FC",
+        "code_name": "풀필먼트센터",
+        "code_english": "Fulfillment Center",
+        "description": "",
+        "sort_order": 1
+      },
+      {
+        "code_value": "DC",
+        "code_name": "배송센터",
+        "code_english": "Distribution Center",
+        "description": "",
+        "sort_order": 2
+      },
+      {
+        "code_value": "HUB",
+        "code_name": "허브터미널",
+        "code_english": "Hub Terminal",
+        "description": "",
+        "sort_order": 3
+      },
+      {
+        "code_value": "SUB",
+        "code_name": "서브터미널",
+        "code_english": "Sub Terminal",
+        "description": "",
+        "sort_order": 4
+      }
+    ]
+  },
+  {
+    "group_name": "택배사코드",
+    "group_english": "Parcel Carrier Code",
+    "description": "택배사 구분 코드(배송 조회 서비스에서 널리 쓰는 2자리 택배사 코드).",
+    "values": [
+      {
+        "code_value": "01",
+        "code_name": "우체국택배",
+        "code_english": "Korea Post",
+        "description": "",
+        "sort_order": 1
+      },
+      {
+        "code_value": "04",
+        "code_name": "CJ대한통운",
+        "code_english": "CJ Logistics",
+        "description": "",
+        "sort_order": 2
+      },
+      {
+        "code_value": "05",
+        "code_name": "한진택배",
+        "code_english": "Hanjin",
+        "description": "",
+        "sort_order": 3
+      },
+      {
+        "code_value": "06",
+        "code_name": "로젠택배",
+        "code_english": "Logen",
+        "description": "",
+        "sort_order": 4
+      },
+      {
+        "code_value": "08",
+        "code_name": "롯데택배",
+        "code_english": "Lotte Global Logistics",
+        "description": "",
+        "sort_order": 5
+      }
+    ]
+  }
+]

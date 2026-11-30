@@ -21,7 +21,7 @@ target_dataset_id 는 NULL 로 둔다. 카탈로그 lineage API 는 이 dataset_
 데이터셋, 이미 채워진 쪽은 건드리지 않는다(first-wins).
 
 수동 데이터셋 원천 매핑(TODO-CAT-001): 데이터 소스 X 의 경로 P 에 매핑된 수동 데이터셋은 X 의 SYNC 카탈로그에
-있는 ``{X}.{P}`` 데이터셋처럼 해석 대상에 넣는다(``_mapped_rows``). 매핑된 테이블은 수집이 데이터셋을 만들지
+있는 ``qualified_name`` P 데이터셋처럼 해석 대상에 넣는다(``_mapped_rows``). 매핑된 테이블은 수집이 데이터셋을 만들지
 않으므로, 엔진 쿼리의 그 테이블은 수동 데이터셋에 붙는다.
 """
 
@@ -228,13 +228,12 @@ async def _all_datasets(session: AsyncSession) -> list:
 
 
 async def _mapped_rows(session: AsyncSession, catalog_ids: list[int] | None, dataset_id: int | None = None) -> list:
-    """원천 매핑된 수동 데이터셋 → (dataset_id, ``{데이터 소스 식별자}.{경로}``, 그 데이터 소스의 SYNC 카탈로그).
+    """원천 매핑된 수동 데이터셋 → (dataset_id, 원천 경로, 그 데이터 소스의 SYNC 카탈로그).
 
     매핑 테이블이 아직 없는 설치(DDL 미적용)에서는 빈 목록.
     """
-    sql = ("SELECT m.dataset_id, d.datasource_id, m.remote_path, c.catalog_id "
+    sql = ("SELECT m.dataset_id, m.remote_path, c.catalog_id "
            "FROM catalog_dataset_source_maps m "
-           "JOIN catalog_datasources d ON d.id = m.datasource_id "
            "LEFT JOIN catalog_catalog_connections c ON c.datasource_id = m.datasource_id AND c.role = 'SYNC'")
     conds, params = [], {}
     if catalog_ids is not None:
@@ -255,7 +254,7 @@ async def _mapped_rows(session: AsyncSession, catalog_ids: list[int] | None, dat
     except Exception as e:  # noqa: BLE001 — 매핑 테이블이 없는 이전 스키마
         logger.debug("원천 매핑 조회 생략: %s", e)
         return []
-    return [(did, f"{key}.{path}", cid) for did, key, path, cid in rows]
+    return [(did, path, cid) for did, path, cid in rows]
 
 
 async def resolve_lineage_for_mapping(session: AsyncSession, dataset_id: int) -> int:

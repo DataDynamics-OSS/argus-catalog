@@ -11,7 +11,7 @@
  *   PLAYWRIGHT_DIR=... CHROMIUM_PATH=... node docs/tools/screenshots/demo-quality.mjs     # ONLY=runs,report 처럼 일부만
  *
  * governance-alerts/detail-quality(품질 진단 실패 알림 상세)는 데모에 알림이 한 건도 없어 담지 못했다 —
- * 데모에 '품질 진단 실패' 알림 규칙을 두고 진단이 실패하면 /dashboard/alerts?alert=<id> 를 열어 찍으면 된다.
+ * 데모에 '품질 진단 실패' 알림 규칙을 두고 진단이 실패하면 /console/alerts?alert=<id> 를 열어 찍으면 된다.
  */
 import { open, goto, settle, shot, apiToken, api, UI } from './lib.mjs';
 
@@ -28,7 +28,7 @@ if (!dataset) throw new Error(`데이터셋 없음: ${DATASET}`);
 
 /** 데이터셋 상세의 품질 탭을 연다. */
 async function qualityTab(p) {
-  await goto(p, `/dashboard/datasets/${dataset.id}?tab=quality`);
+  await goto(p, `/console/datasets/${dataset.id}?tab=quality`);
   await p.getByText('품질 점수').first().waitFor({ timeout: 15000 });
   await settle(p, 800);
 }
@@ -45,7 +45,7 @@ async function scrollTop(p, locator, offset = 80) {
 }
 /** 관리 > 데이터 품질의 탭을 연다. */
 async function adminTab(p, name) {
-  await goto(p, '/dashboard/quality-runs');
+  await goto(p, '/console/quality-runs');
   await p.getByRole('tab', { name, exact: true }).click();
   await settle(p, 1000);
 }
@@ -73,7 +73,7 @@ try {
   // 기본 기간(최근 24시간)에는 그 진단이 없고, 다른 데이터 소스의 진단이 많으면 첫 페이지 밖으로 밀린다 —
   // 전체 기간 · 그 데이터셋의 데이터 소스로 걸러 연다
   const detail = await api(token, 'GET', `/catalog/datasets/${dataset.id}`);
-  await goto(page, `/dashboard/quality-runs?period=all&datasource=${detail.datasource.id}`);
+  await goto(page, `/console/quality-runs?period=all&datasource=${detail.datasource.id}`);
   await page.getByRole('row').filter({ hasText: DATASET }).first().getByText('완료').click();
   await page.getByRole('dialog').waitFor();
   await settle(page, 800);

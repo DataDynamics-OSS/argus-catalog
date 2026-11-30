@@ -105,6 +105,7 @@ export function DatasetsProvider({
         categoryId: state.category ? Number(state.category) : undefined,
         orgId: state.org ? Number(state.org) : undefined,
         systemId: state.system ? Number(state.system) : undefined,
+        owner: state.owner || undefined,
         // 카드 보기면 컬럼 미리보기도 받는다(TODO-111)
         card,
       })

@@ -1,13 +1,15 @@
 import { describe, expect, it } from "vitest"
 
-import type { QualityIndicator } from "@/features/quality/api"
+import type { QualityDefinition, QualityIndicator } from "@/features/quality/api"
 import {
   copyName,
   criteriaText,
   definableCategories,
   definitionFormError,
   definitionPayload,
+  filterDefinitions,
   typeForCategory,
+  usesOrgDefault,
   type DefinitionForm,
 } from "@/features/quality/definitions"
 
@@ -50,7 +52,7 @@ describe("품질 지표 정의", () => {
     expect(definitionFormError(form())).toBeNull()
     expect(definitionFormError(form({ name: " " }))).toBe("이름을 적으세요.")
     expect(definitionFormError(form({ category: "" }))).toBe("진단 기준을 고르세요.")
-    expect(definitionFormError(form({ expected: " " }))).toContain("허용 값")
+    expect(definitionFormError(form({ category: "CODE", expected: " " }))).toContain("허용 값")
     expect(definitionFormError(form({ checkType: "MIN_VALUE", expected: "zero" }))).toBe("기준값은 숫자여야 합니다.")
     expect(definitionFormError(form({ checkType: "NOT_NULL", expected: "", threshold: "101" }))).toContain("임계값")
     expect(definitionFormError(form({ checkType: "WHITESPACE", expected: "" }))).toBeNull()
@@ -98,6 +100,27 @@ describe("품질 지표 정의", () => {
       .toMatchObject({ expected_value: null, threshold: 100 })
   })
 
+  it("날짜 형식 · 여부 허용 값은 비우면 기관 공통 기본값", () => {
+    expect(usesOrgDefault("DATE", "DATE_FORMAT")).toBe(true)
+    expect(usesOrgDefault("YN", "ACCEPTED_VALUES")).toBe(true)
+    expect(usesOrgDefault("CODE", "ACCEPTED_VALUES")).toBe(false)
+    expect(usesOrgDefault("DATE", "DATE_RANGE")).toBe(false)
+    expect(definitionFormError(form({ expected: "" }))).toBeNull()
+    expect(definitionFormError(form({ category: "DATE", checkType: "DATE_FORMAT", expected: "" }))).toBeNull()
+    expect(definitionFormError(form({ category: "DATE", checkType: "DATE_RANGE", expected: "" }))).toContain("날짜 범위")
+    expect(definitionPayload(form({ expected: " " })).expected_value).toBeNull()
+    const of = (check_type: string) => criteriaText({ check_type, expected_value: null, threshold: 100 })
+    expect(of("DATE_FORMAT")).toBe("날짜 형식 — 기관 표준 형식")
+    expect(of("ACCEPTED_VALUES")).toBe("허용 값 — 기관 공통 여부 값")
+  })
+
+  it("분류의 유형 가운데 미리 정의할 수 있는 것만 고르게 한다", () => {
+    const dup = { ...indicator("DUPLICATE", ["UNIQUE", "CROSS_DUPLICATE"]), definable_types: ["UNIQUE"] }
+    expect(definableCategories([dup])[0]!.check_types).toEqual(["UNIQUE"])
+    expect(definableCategories([indicator("YN", ["ACCEPTED_VALUES", "REGEX"])])[0]!.check_types)
+      .toEqual(["ACCEPTED_VALUES", "REGEX"])  // 예전 서버(definable_types 없음)는 그대로
+  })
+
   it("유형이 쓰지 않는 값은 보내지 않는다", () => {
     expect(definitionPayload(form({ name: " 여부 ", threshold: "50", description: " " }))).toEqual({
       name: "여부", category: "YN", check_type: "ACCEPTED_VALUES", expected_value: "Y,N", threshold: 100,
@@ -105,5 +128,19 @@ describe("품질 지표 정의", () => {
     })
     const required = definitionPayload(form({ checkType: "NOT_NULL", category: "REQUIRED", expected: "x", threshold: "95" }))
     expect([required.expected_value, required.threshold]).toEqual([null, 95])
+  })
+})
+
+describe("품질 지표 탭 거르기", () => {
+  const def = (id: number, name: string, category: string, description: string | null = null) =>
+    ({ id, name, category, description }) as QualityDefinition
+  const all = [def(1, "여부 Y/N", "CODE"), def(2, "우편번호", "FORMAT", "다섯 자리"), def(3, "필수값", "REQUIRED")]
+
+  it("이름 · 설명으로 찾고 분류로 거른다", () => {
+    expect(filterDefinitions(all, "", "all").map((d) => d.id)).toEqual([1, 2, 3])
+    expect(filterDefinitions(all, "y/n", "all").map((d) => d.id)).toEqual([1])
+    expect(filterDefinitions(all, "다섯", "all").map((d) => d.id)).toEqual([2])
+    expect(filterDefinitions(all, "", "REQUIRED").map((d) => d.id)).toEqual([3])
+    expect(filterDefinitions(all, "우편", "REQUIRED")).toEqual([])
   })
 })

@@ -89,7 +89,7 @@ class FederatedDataset(Base):
         nullable=False, index=True,
     )
     remote_urn = Column(String(500), nullable=False)        # peer 내부 URN
-    # 네임스페이스 URN: ``{instance_key}::{remote_urn}`` — 허브 안에서 전역 유일
+    # 페더레이션 참조 키 ``{instance_key}::{remote_urn}``(app.core.urn.federated_key) — 허브 안에서 전역 유일
     federated_urn = Column(String(600), nullable=False, unique=True)
     name = Column(String(255), nullable=False)              # 물리명(예: sakila.actor)
     display_name = Column(String(255))                      # 논리명(예: 배우) — 없으면 NULL
@@ -103,6 +103,9 @@ class FederatedDataset(Base):
     field_count = Column(Integer, nullable=False, default=0)
     # 미러 샘플 데이터 보유 여부(HARVEST 시 federation/samples 에 저장). 서빙·UI 판단용.
     has_sample = Column(Boolean, nullable=False, default=False)
+    # 배포본(dcat:distribution) 목록 JSON 배열 — peer 가 '배포본' 항목을 노출하고 허브가 표시할 때만(TODO-096).
+    # 항목은 로컬 배포본 칸(``ai_ready_export.DIST_FIELDS``)만, 검사를 통과한 것만. NULL=없음·비노출.
+    distributions = Column(Text)
     # 재임베딩 변경 감지용 원본 텍스트
     source_text = Column(Text)
     # peer 측 등록 시각(원본 데이터셋 created_at)

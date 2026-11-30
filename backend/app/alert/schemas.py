@@ -60,6 +60,8 @@ class RuleTriggerType(str, Enum):
     MCP_SECURITY_WARNING = "MCP_SECURITY_WARNING"  # MCP 서버 보안 경고
     SYNC_FAILED = "SYNC_FAILED"    # 수집 실행이 실패(또는 일부 실패)로 끝남
     SYNC_STALE = "SYNC_STALE"      # 수집 대상 데이터 소스가 정해진 시간 안에 성공한 수집이 없음
+    # 품질 진단 작업 실행이 실패(또는 일부 실패)로 끝나거나 오류율이 작업에 정한 임계를 넘음 — evaluate_quality_job_alerts
+    QUALITY_JOB_FAILED = "QUALITY_JOB_FAILED"
     # AI-Ready (app.catalog.ai_ready_alerts) — 데이터셋 범위
     AI_READY_UNMET = "AI_READY_UNMET"    # 공유 최소 요건 미충족 (주기 점검)
     REPORT_RECEIVED = "REPORT_RECEIVED"  # 오류 신고·개선 요청 접수 (댓글 저장 때)
@@ -165,7 +167,7 @@ def normalize_trigger_config(trigger_type: str, raw: str | dict | None) -> str:
         kinds = _str_list(cfg.get("kinds"), "kinds")
         if kinds:
             out["kinds"] = kinds
-    elif trigger_type == "SYNC_FAILED":
+    elif trigger_type in ("SYNC_FAILED", "QUALITY_JOB_FAILED"):
         ip = cfg.get("include_partial")
         if ip is not None:
             if not isinstance(ip, bool):

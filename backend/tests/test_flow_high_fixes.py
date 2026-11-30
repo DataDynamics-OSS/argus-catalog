@@ -125,7 +125,8 @@ async def _delete_blocked_while_running() -> None:
     engine, factory = await _make_db()
     async with engine.begin() as conn:
         await conn.run_sync(lambda sc: cm.Base.metadata.create_all(
-            sc, tables=[cm.DatasourceSyncRun.__table__, cm.DatasourceSyncSetting.__table__]))
+            sc, tables=[cm.DatasourceSyncRun.__table__, cm.DatasourceSyncSetting.__table__,
+                        cm.Catalog.__table__, cm.CatalogConnection.__table__]))
     now = datetime.now(timezone.utc)
     async with factory() as db:
         src = cm.Datasource(datasource_id="m-run", name="m-run", type="mysql")
@@ -174,7 +175,8 @@ async def _legacy_and_screen_sync_exclusive(monkeypatch) -> None:
     engine, factory = await _make_db()
     async with engine.begin() as conn:
         await conn.run_sync(lambda sc: cm.Base.metadata.create_all(
-            sc, tables=[cm.DatasourceSyncRun.__table__, cm.DatasourceSyncSetting.__table__]))
+            sc, tables=[cm.DatasourceSyncRun.__table__, cm.DatasourceSyncSetting.__table__,
+                        cm.Catalog.__table__, cm.CatalogConnection.__table__]))
 
     async def _cfg(*_a, **_k):
         return {}

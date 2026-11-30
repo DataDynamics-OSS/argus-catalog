@@ -43,6 +43,9 @@ from app.quality.models import (
     QualityRun,
     QualityScore,
 )
+from app.ratings.models import (
+    DatasetRating,  # noqa: F401 — _TABLES 의 catalog_dataset_rating 을 메타데이터에 올린다
+)
 from app.settings.models import CatalogConfiguration
 from app.standard.models import (
     StandardDictionary,
@@ -58,6 +61,7 @@ _TABLES = [
     "catalog_owners", "argus_data_pipeline", "argus_dataset_lineage", "catalog_taxonomies", "catalog_categories",
     "catalog_dataset_categories", "catalog_ai_ready_judgment", "catalog_dataset_distribution",
     "catalog_dataset_version", "catalog_glossary_terms", "catalog_dataset_glossary_terms", "catalog_dataset_properties",
+    "catalog_dataset_source_maps", "catalog_dataset_rating", "catalog_catalog_connections",
 ]
 
 
@@ -91,9 +95,9 @@ def env():
             src2 = cm.Datasource(datasource_id="ds-b", name="src B", type="mysql", origin="PROD")
             db.add_all([src, src2])
             await db.flush()
-            bare = cm.Dataset(urn="ds-a.db.bare", name="db.bare", datasource_id=src.id, status="active", created_by="alice")
-            other = cm.Dataset(urn="ds-b.db.other", name="db.other", datasource_id=src2.id, status="active", created_by="bob")
-            gone = cm.Dataset(urn="ds-b.db.gone", name="db.gone", datasource_id=src2.id, status="removed", created_by="bob")
+            bare = cm.Dataset(urn="urn:argus:dataset:ds-a:db.bare", name="db.bare", datasource_id=src.id, status="active", created_by="alice")
+            other = cm.Dataset(urn="urn:argus:dataset:ds-b:db.other", name="db.other", datasource_id=src2.id, status="active", created_by="bob")
+            gone = cm.Dataset(urn="urn:argus:dataset:ds-b:db.gone", name="db.gone", datasource_id=src2.id, status="removed", created_by="bob")
             db.add_all([bare, other, gone])
             await db.commit()
             return {"src": src.id, "src2": src2.id, "bare": bare.id, "other": other.id}
@@ -392,10 +396,10 @@ def test_manual_judgment_overrides_and_reverts(env):
 
 
 def test_split_path():
-    assert ai_ready_check.split_path("ds-a.sakila.film.dataset", "ds-a") == ("sakila", "film")
-    assert ai_ready_check.split_path("pg-1.shop.public.orders.dataset", "pg-1") == ("shop.public", "orders")
-    assert ai_ready_check.split_path("kafka-1.events.dataset", "kafka-1") == ("", "events")
-    assert ai_ready_check.split_path("other.db.t.dataset", None) == ("db", "t")
+    assert ai_ready_check.split_path("urn:argus:dataset:ds-a:sakila.film", "ds-a") == ("sakila", "film")
+    assert ai_ready_check.split_path("urn:argus:dataset:pg-1:shop.public.orders", "pg-1") == ("shop.public", "orders")
+    assert ai_ready_check.split_path("urn:argus:dataset:kafka-1:events", "kafka-1") == ("", "events")
+    assert ai_ready_check.split_path("urn:argus:dataset:other:db.t", None) == ("db", "t")
 
 
 def test_overview_scopes_and_filters(env):
@@ -483,7 +487,7 @@ def test_manual_dataset_creator_points_to_catalog_screen(env):
         m = cm.Datasource(datasource_id="cat-manual", name="엑셀 자료", type="manual", origin="PROD")
         db.add(m)
         await db.flush()
-        d = cm.Dataset(urn="cat-manual.x.dataset", name="x", datasource_id=m.id, status="active", created_by="alice")
+        d = cm.Dataset(urn="urn:argus:dataset:cat-manual:x", name="x", datasource_id=m.id, status="active", created_by="alice")
         db.add(d)
         await db.flush()
         made.update(src=m.id, ds=d.id)
@@ -502,3 +506,43 @@ def test_manual_dataset_creator_points_to_catalog_screen(env):
     run(_assign)
     ev = _items(c.get(f"{V1}/catalog/datasets/{made['ds']}/ai-ready/check").json())["C05"]["evidence"]
     assert "소관기관" not in ev, ev
+
+
+def test_unmapped_manual_dataset_marks_source_dependent_items(env):
+    """원천 매핑 전의 수동 데이터셋 — C14 · C17 · 결측률은 미흡이 아니라 '매핑 전 판정 불가', 매핑하면 C17 적정(TODO-CAT-006)."""
+    c, _who, ids, run = env
+    made: dict = {}
+
+    async def _mk(db):
+        m = cm.Datasource(datasource_id="cat-manual", name="엑셀 자료", type="manual", origin="PROD")
+        db.add(m)
+        await db.flush()
+        d = cm.Dataset(urn="urn:argus:dataset:cat-manual:x", name="x", datasource_id=m.id, status="active", created_by="alice")
+        db.add(d)
+        await db.flush()
+        made.update(src=m.id, ds=d.id)
+    run(_mk)
+
+    body = c.get(f"{V1}/catalog/datasets/{made['ds']}/ai-ready/check").json()
+    items = _items(body)
+    for key in ("C14", "C17"):
+        assert items[key]["status"] is None and items[key]["needs_source_map"] is True, items[key]
+        assert "원천 매핑 전에는 판정할 수 없습니다" in items[key]["evidence"] and "원천 매핑" in items[key]["evidence"]
+    assert items["C05"]["needs_source_map"] is False  # 원천과 무관한 항목은 그대로
+    miss = next(x for x in body["min_requirements"]["checks"] if x["key"] == "missing")
+    assert miss["met"] is None and miss["needs_source_map"] is True and "원천 매핑 전" in miss["detail"]
+
+    # 수집 데이터셋은 종전대로 미흡 · '프로파일이 없어'
+    other = c.get(f"{V1}/catalog/datasets/{ids['bare']}/ai-ready/check").json()
+    oi = _items(other)
+    assert oi["C14"]["status"] == "FAIL" and oi["C17"]["status"] == "FAIL" and oi["C14"]["needs_source_map"] is False
+    om = next(x for x in other["min_requirements"]["checks"] if x["key"] == "missing")
+    assert "needs_source_map" not in om and "프로파일이 없어" in om["detail"]
+
+    async def _map(db):
+        db.add(cm.DatasetSourceMap(dataset_id=made["ds"], datasource_id=ids["src"], remote_path="sales.orders"))
+    run(_map)
+    items = _items(c.get(f"{V1}/catalog/datasets/{made['ds']}/ai-ready/check").json())
+    # 매핑하면 원천 매핑이 수집 경로 — C17 적정, C14 는 진단 전이라 일반 미흡
+    assert items["C17"]["status"] == "PASS" and "원천 매핑 src A › sales.orders" in items["C17"]["evidence"], items["C17"]
+    assert items["C14"]["status"] == "FAIL" and items["C14"]["needs_source_map"] is False

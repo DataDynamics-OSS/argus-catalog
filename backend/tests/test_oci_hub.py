@@ -21,7 +21,7 @@ from unittest import mock
 import httpx
 import pytest
 from fastapi import FastAPI, HTTPException
-from sqlalchemy import event, select
+from sqlalchemy import event, func, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.ext.compiler import compiles
@@ -419,14 +419,18 @@ async def test_download_count_only_on_successful_issue(api, fake_store):
     assert (await api.req("GET", path, params={"filename": "../x"})).status_code == 400
     assert await count() == 0
 
+    # 파일 하나의 주소는 세지 않고, 버전 pull(파일 2개)은 한 번만 센다(DEF-MDL-003)
     assert (await api.as_(ADMIN).req("GET", path, params={"filename": "model.onnx"})).status_code == 200
-    assert (await api.req("GET", "/model-store/m/versions/1/download-urls")).status_code == 200
+    assert await count() == 0
+    assert (await api.as_(ADMIN).req("GET", "/model-store/m/versions/1/download-urls")).status_code == 200
     assert (await api.req("GET", "/model-store/m/versions/9/download-urls")).status_code == 404
-    assert await count() == 2
+    assert await count() == 1
 
     async with api.factory() as db:
         logs = (await db.execute(select(om.OciModelDownloadLog.download_type))).scalars().all()
-    assert sorted(logs) == ["download", "pull"]
+        mlflow_logs = (await db.execute(select(func.count()).select_from(mm.ModelDownloadLog))).scalar()
+    assert sorted(logs) == ["pull"]
+    assert mlflow_logs == 0  # OCI 모델의 pull 은 MLflow 다운로드 로그에 쓰지 않는다
 
 
 # ---------------------------------------------------------------------------
@@ -523,10 +527,26 @@ async def test_check_hf_repo_rejects_gated_repo_without_access(monkeypatch):
     assert FakeApi.checked == ["gated/llama"]
 
 
+async def _backdate_imports(db, seconds: int = 3600) -> None:
+    """importing 버전의 진행 표시(updated_at)를 과거로 돌린다 — 끊긴 가져오기 흉내."""
+    import datetime as dt
+
+    from sqlalchemy import update
+
+    from app.oci_hub.models import OciModelVersion
+
+    old = dt.datetime.now(dt.timezone.utc) - dt.timedelta(seconds=seconds)
+    await db.execute(update(OciModelVersion).where(OciModelVersion.status == "importing")
+                     .values(updated_at=old, created_at=old))
+    await db.commit()
+
+
 async def test_hf_import_next_version_skips_failed_numbers(api, fake_hf):
     await _import(api, "org/m")
     async with api.factory() as db:
-        assert await service.fail_stale_imports(db) == 1  # v1 → failed (서버 재시작 정리)
+        assert await service.fail_stale_imports(db) == 0  # 방금 시작(진행 표시가 살아 있음) — 건드리지 않음
+        await _backdate_imports(db)
+        assert await service.fail_stale_imports(db) == 1  # v1 → failed (진행 표시가 멈춘 가져오기 정리)
     r = await _import(api, "org/m")
     assert r.status_code == 202 and r.json()["version"] == 2
     versions = (await api.req("GET", "/oci-models/org-m/versions")).json()

@@ -127,8 +127,8 @@ async def _test_incremental_harvest() -> None:
     seen_after: list = []   # 각 호출에서 받은 updated_after 기록
 
     full_page = s.FederatedExportDatasetsResponse(
-        items=[_export_ds("mysql-1.orders.dataset", "orders"),
-               _export_ds("mysql-1.customers.dataset", "customers")],
+        items=[_export_ds("urn:argus:dataset:mysql-1:orders", "orders"),
+               _export_ds("urn:argus:dataset:mysql-1:customers", "customers")],
         total=2, limit=200, offset=0,
     )
 
@@ -182,7 +182,7 @@ async def _test_incremental_harvest() -> None:
         # 3차(full 강제): orders 만 응답 → customers prune
         seen_after.clear()
         one_page = s.FederatedExportDatasetsResponse(
-            items=[_export_ds("mysql-1.orders.dataset", "orders")],
+            items=[_export_ds("urn:argus:dataset:mysql-1:orders", "orders")],
             total=1, limit=200, offset=0,
         )
 

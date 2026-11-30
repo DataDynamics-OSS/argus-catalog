@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from "react"
 import Link from "next/link"
-import { History, Table2 } from "lucide-react"
+import { FileDown, History, Table2 } from "lucide-react"
 
 import { Badge } from "@workspace/ui/components/badge"
 import { StatusBadge } from "@workspace/ui/components/status-badge"
@@ -42,7 +42,8 @@ import {
   qualityPercent,
   checkResult,
 } from "@/features/quality/format"
-import { qualityRunsHref } from "@/features/quality/links"
+import { qualityJobRunsHref, qualityReportHref, qualityRunsHref } from "@/features/quality/links"
+import { downloadJobRunReport } from "@/features/quality/report-download"
 import { useLatest, usePolling } from "@/features/quality/use-polling"
 import { errorMessage, notifyError } from "@/lib/notify"
 
@@ -125,6 +126,18 @@ export function QualityRunDetailDialog({ runId, onOpenChange }: Props) {
     if (runId != null) await load(runId, true)
   }, POLL_MS)
 
+  const [downloading, setDownloading] = useState(false)
+  const downloadReport = async (jobRunId: number) => {
+    setDownloading(true)
+    try {
+      await downloadJobRunReport(jobRunId, "pdf")
+    } catch (e) {
+      notifyError(e, "보고서를 내려받지 못했습니다.")
+    } finally {
+      setDownloading(false)
+    }
+  }
+
   const failed = (message: string) => (
     <p className="flex flex-wrap items-center gap-2 text-sm text-destructive">
       불러오지 못했습니다: {message}
@@ -171,6 +184,14 @@ export function QualityRunDetailDialog({ runId, onOpenChange }: Props) {
                     onClick={() => onOpenChange(false)}>
                     <History className="mr-1 size-4" /> 이 데이터 소스의 전체 이력
                   </Link>
+                </Button>
+              )}
+              {/* 품질 진단 작업으로 돌린 실행이면 그 작업 실행의 리포트를 바로 받는다 */}
+              {run.job_run_id != null && !active && (
+                <Button variant="outline" size="sm" disabled={downloading}
+                  title={`이 실행이 속한 작업 실행(#${run.job_run_id})의 리포트`}
+                  onClick={() => void downloadReport(run.job_run_id!)}>
+                  <FileDown className="mr-1 size-4" /> 작업 리포트 PDF
                 </Button>
               )}
             </div>
@@ -224,7 +245,21 @@ export function QualityRunDetailDialog({ runId, onOpenChange }: Props) {
                   },
                   { key: "실행 방식", value: QUALITY_TRIGGER_LABEL[run.trigger_type] ?? run.trigger_type },
                   { key: "요청자", value: run.requested_by ?? "-" },
-                  run.job_name ? { key: "품질 진단 작업", value: run.job_name } : null,
+                  run.job_name ? {
+                    key: "품질 진단 작업",
+                    value: run.job_id != null ? (
+                      <span className="flex flex-wrap items-center gap-x-2">
+                        <Link href={qualityJobRunsHref(run.job_id)} className="hover:underline" title="이 작업의 작업 이력">
+                          {run.job_name}
+                        </Link>
+                        {run.job_run_id != null && (
+                          <Link href={qualityReportHref(run.job_id, run.job_run_id)} className="text-xs underline underline-offset-2">
+                            이 회차 리포트
+                          </Link>
+                        )}
+                      </span>
+                    ) : run.job_name,
+                  } : null,
                   { key: "종류", value: isProfileRun(run) ? "프로파일 (컬럼 통계 수집)" : "규칙 진단" },
                   { key: "품질 지표", value: isProfileRun(run) ? "-" : describeMeasured(run, indicators) },
                   { key: "접수 시각", value: fmtTime(run.queued_at) },
@@ -279,9 +314,10 @@ export function QualityRunDetailDialog({ runId, onOpenChange }: Props) {
                         <tr>
                           <th className="px-2 py-1.5">규칙</th>
                           <th className="px-2 py-1.5">진단 기준</th>
+                          <th className="px-2 py-1.5">품질 지표</th>
                           <th className="px-2 py-1.5">결과</th>
-                          <th className="px-2 py-1.5 text-right">진단</th>
-                          <th className="px-2 py-1.5 text-right">오류</th>
+                          <th className="px-2 py-1.5 text-right">진단 건수</th>
+                          <th className="px-2 py-1.5 text-right">오류 건수</th>
                           <th className="px-2 py-1.5 text-right">오류율</th>
                         </tr>
                       </thead>
@@ -292,7 +328,7 @@ export function QualityRunDetailDialog({ runId, onOpenChange }: Props) {
                             <tr key={r.id ?? r.rule_id} className="border-t align-top">
                               <td className="px-2 py-1.5">
                                 <div className="font-medium">{r.rule_name ?? `규칙 #${r.rule_id}`}</div>
-                                <div >
+                                <div>
                                   {r.check_type}{r.column_name ? ` · ${r.column_name}` : ""}
                                 </div>
                                 {r.passed === "false" && r.detail && (
@@ -300,6 +336,8 @@ export function QualityRunDetailDialog({ runId, onOpenChange }: Props) {
                                 )}
                               </td>
                               <td className="px-2 py-1.5">{indicators.find((i) => i.key === r.indicator)?.name ?? r.indicator ?? "-"}</td>
+                              {/* 리포트의 규칙별 결과와 같은 열 — 지표 없이 직접 만든 규칙은 그렇게 적는다(TODO-094) */}
+                              <td className="px-2 py-1.5">{r.definition_name ?? "직접 만든 규칙"}</td>
                               <td className="px-2 py-1.5">
                                 <StatusBadge {...checkResult(r.passed === "true")} />
                               </td>

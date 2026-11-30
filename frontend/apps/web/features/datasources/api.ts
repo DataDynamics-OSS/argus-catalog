@@ -19,6 +19,8 @@ export async function createDatasource(payload: {
   name: string
   type: string
   origin: string
+  /** 식별자(데이터셋 URN 범위). null 이면 서버가 이름에서 만든다 */
+  datasource_id?: string | null
 }): Promise<Datasource> {
   const res = await authFetch(`${BASE}/datasources`, {
     method: "POST",
@@ -142,8 +144,14 @@ export type SyncSettings = {
   executor: "BUILTIN" | "METADATA_SYNC" | null
   container_label: string
   supports_containers: boolean
+  /** 범위 · 예약 가운데 마지막 변경 */
   updated_by: string | null
   updated_at: string | null
+  /** 범위 · 예약을 따로 바꾼 사용자 · 시각(TODO-031). 도입 전 행은 범위 쪽이 마지막 변경, 예약 쪽은 null */
+  scope_updated_by?: string | null
+  scope_updated_at?: string | null
+  schedule_updated_by?: string | null
+  schedule_updated_at?: string | null
   removed_outside?: number | null
   nested_containers?: boolean
   /** 쿼리 엔진인데 카탈로그에 '수집'(SYNC)으로 연결되지 않음 — 수집하면 409(DEF-068) */
@@ -188,6 +196,8 @@ export type SyncRun = {
   datasource_name: string | null
   datasource_type: string | null
   trigger_type: string
+  /** "이번 한 번만" — 저장 범위가 아닌 요청 범위로 돈 수동 실행(TODO-031) */
+  scope_override?: boolean
   executor: string
   scope: SyncScope | null
   status: SyncRunStatus
@@ -195,6 +205,9 @@ export type SyncRun = {
   current_target: string | null
   progress_done: number
   progress_total: number | null
+  /** 대상 조회(LISTING) 단계 진행 — 컨테이너 단위(TODO-031). 모르면 null */
+  listing_done?: number | null
+  listing_total?: number | null
   created_count: number
   updated_count: number
   removed_count: number

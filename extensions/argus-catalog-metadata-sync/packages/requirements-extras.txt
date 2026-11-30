@@ -1,0 +1,7 @@
+# 선택 데이터소스 드라이버(pyproject.toml 의 optional-dependencies)입니다. ./build.sh --extras 로 받습니다.
+# 쓰는 데이터소스만 설치합니다: pip install --no-index --find-links packages oracledb
+oracledb>=2.0
+pymssql>=2.2
+trino>=0.327
+pyiceberg[pyarrow]>=0.7
+# kudu-python, kerberos 는 manylinux wheel 이 없어 서버에서 컴파일해야 하므로 여기에 넣지 않습니다

@@ -148,7 +148,7 @@ export function CommentSection({
       {/* Header */}
       <div className="flex items-center gap-2">
         <MessageSquare className="h-5 w-5 text-muted-foreground" />
-        <h3 className="text-base font-medium">
+        <h3 data-slot="detail-section-title" className="text-base font-medium">
           댓글 {total > 0 && <span >({total})</span>}
         </h3>
       </div>
@@ -161,7 +161,7 @@ export function CommentSection({
       )}
 
       {/* Editor */}
-      {canWrite && <CommentEditor onSubmit={handlePost} />}
+      {canWrite && <CommentEditor onSubmit={handlePost} mentions placeholder="댓글을 작성하세요… (@ 로 사용자를 언급하면 알림이 갑니다)" />}
 
       {/* Comment list */}
       {loading ? (

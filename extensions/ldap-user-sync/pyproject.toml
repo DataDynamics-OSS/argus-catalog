@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ldap-user-sync"
+version = "1.0.0"
+description = "OpenLDAP/Active Directory 사용자를 Argus Catalog 와 동기화하는 배치 CLI (추가/비활성화, 부서 포함)"
+license = {text = "Apache-2.0"}
+authors = [{name = "Data Dynamics Inc."}]
+requires-python = ">=3.10"
+dependencies = [
+    "ldap3>=2.9",
+    "requests>=2.31",
+    "PyYAML>=6.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0",
+    "ruff>=0.4",
+]
+
+[project.scripts]
+ldap-user-sync = "ldap_user_sync.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

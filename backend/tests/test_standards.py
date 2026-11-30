@@ -29,6 +29,7 @@ from sqlalchemy import event, func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import app.catalog.models as cm
+import app.quality.models  # noqa: F401 — 품질 테이블을 메타데이터에 올린다
 import app.standard.models as sm
 from app.permissions import router as perm
 from app.permissions.models import Permission
@@ -103,6 +104,9 @@ async def _make_session():
         sm.TermColumnMapping.__table__,
         sm.StandardChangeLog.__table__,
         Permission.__table__,
+        # 코드 그룹 사용처가 품질 지표 · 규칙의 코드 그룹 연결도 본다(TODO-160)
+        cm.Base.metadata.tables["catalog_quality_definition"],
+        cm.Base.metadata.tables["catalog_quality_rule"],
     ]
     pending, seen = list(tables), set()
     while pending:

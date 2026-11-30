@@ -145,6 +145,20 @@ function FixLink({ datasetId, itemKey }: { datasetId: number; itemKey: string })
   )
 }
 
+/** 원천 매핑 전이라 판정할 수 없는 항목의 안내 — 개요 탭의 원천 매핑으로(TODO-CAT-006). */
+function SourceMapLink({ onOpen }: { onOpen?: () => void }) {
+  return (
+    <div className="mt-1 text-xs">
+      <span className="text-amber-600">매핑 전에는 판정할 수 없음</span>
+      {onOpen && (
+        <button type="button" className="ml-2 inline-flex items-center gap-1 text-primary hover:underline" onClick={onOpen}>
+          원천 매핑 <ArrowRight className="h-3 w-3" />
+        </button>
+      )}
+    </div>
+  )
+}
+
 function formatTime(v: string | null): string {
   if (!v) return ""
   const d = new Date(v)
@@ -152,9 +166,11 @@ function formatTime(v: string | null): string {
 }
 
 export function AiReadyCheckTab({
-  datasetId, datasetName, canManage, canJudge = canManage, aiDraft,
+  datasetId, datasetName, canManage, canJudge = canManage, aiDraft, onOpenSourceMap,
 }: {
   datasetId: number; datasetName: string; canManage: boolean
+  /** 원천 매핑 전이라 판정할 수 없는 항목(C14 · C17 · 결측률)에서 개요 탭의 원천 매핑으로 이동(TODO-CAT-006) */
+  onOpenSourceMap?: () => void
   /** 체크리스트 수동 판정 — 데이터셋 수정 권한에 AI-Ready 수동 판정(aiready.judge, TODO-124)까지 있을 때만 */
   canJudge?: boolean
   /** AI 초안(편향 · 한계 · 관련법령 · 개인정보 보호조치 · 허용 이용 유형, 빈 항목만) 단추 — 데이터셋을 고칠 수 있고 AI 생성 권한이 있을 때만 */
@@ -242,6 +258,7 @@ export function AiReadyCheckTab({
                     <div className="min-w-0">
                       <div>{c.label}</div>
                       <div className="text-xs break-words">{c.detail}</div>
+                      {c.needs_source_map && <SourceMapLink onOpen={onOpenSourceMap} />}
                     </div>
                   </li>
                 )
@@ -303,7 +320,9 @@ export function AiReadyCheckTab({
                         <div className="text-sm">{item.text}</div>
                         <div className="mt-0.5 text-xs">{MODE_LABEL[item.mode]}{item.hint ? ` · ${item.hint}` : ""}</div>
                         {item.status !== "PASS" && item.status !== "NA" && (
-                          <FixLink datasetId={datasetId} itemKey={item.key} />
+                          item.needs_source_map && !item.judgment
+                            ? <SourceMapLink onOpen={onOpenSourceMap} />
+                            : <FixLink datasetId={datasetId} itemKey={item.key} />
                         )}
                       </TableCell>
                       <TableCell>

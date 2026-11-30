@@ -65,8 +65,8 @@ const ds = await api(admin, 'POST', '/catalog/datasources', { name: DS_NAME, typ
 const mine = await api(admin, 'POST', '/catalog/datasets', { ...DATASET, datasource_id: ds.id });
 const film = (await api(admin, 'GET', '/catalog/datasets?search=sakila.film&page_size=50')).items.find((d) => d.name === 'sakila.film');
 const rental = (await api(admin, 'GET', '/catalog/datasets?search=sakila.rental&page_size=50')).items.find((d) => d.name === 'sakila.rental');
-const MINE = `/dashboard/datasets/${mine.id}`;
-const FILM = `/dashboard/datasets/${film.id}`;
+const MINE = `/console/datasets/${mine.id}`;
+const FILM = `/console/datasets/${film.id}`;
 
 const browser = await launch();
 try {
@@ -77,7 +77,7 @@ try {
   // ── 목록 ────────────────────────────────────────────────────────────────
   // 데이터셋 목록 — 테이블 보기
   await step('list', page, async () => {
-    await goto(page, '/dashboard/datasets');
+    await goto(page, '/console/datasets');
     await page.getByRole('button', { name: '테이블 뷰' }).click();
     await settle(page);
     await shot(page, `${AREA}/list`);
@@ -85,7 +85,7 @@ try {
 
   // 데이터 소스 · 환경 · 상태 필터를 고른 모습(상태 필터 목록이 열린 상태)
   await step('list-filters', page, async () => {
-    await goto(page, '/dashboard/datasets');
+    await goto(page, '/console/datasets');
     await page.getByRole('button', { name: '테이블 뷰' }).click();
     const pick = async (filter, option, close = true) => {
       await page.getByRole('button', { name: filter, exact: true }).or(page.getByRole('button', { name: new RegExp(`^${filter}`) })).first().click();
@@ -103,7 +103,7 @@ try {
 
   // 카드 보기 — Sakila 데이터 소스로 거른 카드(경로 · 논리명 · 컬럼 칩 · 바닥 줄)
   await step('card-view', page, async () => {
-    await goto(page, '/dashboard/datasets?datasource=sakila-mysql');
+    await goto(page, '/console/datasets?datasource=sakila-mysql');
     await page.getByRole('button', { name: '카드 뷰' }).click();
     await settle(page, 1000);
     await shot(page, `${AREA}/card-view`);
@@ -112,7 +112,7 @@ try {
 
   // 데이터셋 추가 대화상자 — 값을 채운 상태(등록하지는 않는다)
   await step('add-dialog', page, async () => {
-    await goto(page, '/dashboard/datasets');
+    await goto(page, '/console/datasets');
     await page.getByRole('button', { name: '데이터셋 추가' }).click();
     await page.fill('#ds-name', 'oms.order_items');
     await page.fill('#ds-display-name', '주문 상품');
@@ -178,7 +178,7 @@ try {
     const uctx = await newContext(browser);
     const upage = await uctx.newPage();
     await login(upage, 'mjkim', 'mjkim');
-    await goto(upage, `/dashboard/datasets/${rental.id}?tab=metadata`);
+    await goto(upage, `/console/datasets/${rental.id}?tab=metadata`);
     await settle(upage, 800);
     await shot(upage, `${AREA}/metadata-read-only`);
     await uctx.close();

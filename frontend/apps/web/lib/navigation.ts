@@ -7,8 +7,7 @@
  *   앱 안에서 이동해 온 기록이 있을 때만 뒤로 가고 아니면 정해진 화면으로 보낸다.
  */
 
-/** 로그인 뒤 기본 이동 경로. */
-export const DEFAULT_AFTER_LOGIN = "/dashboard"
+import { landingPath, PORTAL_PATH } from "@/lib/portal-entry"
 
 /**
  * `next` 값이 안전한 내부 경로면 그대로, 아니면 null.
@@ -29,15 +28,19 @@ export function safeNextPath(next: string | null | undefined): string | null {
 /** 현재 경로(path+query)를 next 로 담은 로그인 주소. 로그인 화면 자신이거나 안전하지 않으면 `/login`. */
 export function loginPath(current: string | null | undefined): string {
   const next = safeNextPath(current)
-  // 루트("/")는 어차피 대시보드로 가므로 넘기지 않는다
-  if (!next || next === "/") return "/login"
+  // 루트("/")와 포털 첫 화면(`/portal`)은 넘기지 않는다 — 로그인 뒤 역할로 첫 화면을 고르게(TODO-UI-025).
+  // 로그아웃 상태로 `/` 를 열면 서버가 `/portal` 로 보내고 가드가 여기로 오므로, 넘기면 관리자도 포털에 머문다.
+  if (!next || next === "/" || next === PORTAL_PATH) return "/login"
   return `/login?next=${encodeURIComponent(next)}`
 }
 
-/** 로그인 화면 주소의 query 문자열(`?next=...`)에서 돌아갈 경로를 꺼낸다. 없으면 기본 경로. */
-export function afterLoginPath(search: string | null | undefined): string {
+/**
+ * 로그인 화면 주소의 query 문자열(`?next=...`)에서 돌아갈 경로를 꺼낸다.
+ * 없으면 첫 화면 — 관리자는 관리 콘솔, 그 밖은 사용자 포털(TODO-UI-025).
+ */
+export function afterLoginPath(search: string | null | undefined, isAdmin?: boolean | null): string {
   const params = new URLSearchParams(search ?? "")
-  return safeNextPath(params.get("next")) ?? DEFAULT_AFTER_LOGIN
+  return safeNextPath(params.get("next")) ?? landingPath(isAdmin)
 }
 
 /* ------------------------------------------------------------------ */

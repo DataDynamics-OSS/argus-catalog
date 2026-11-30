@@ -3,6 +3,7 @@
 
 - CHG-T25: 시간대 없는 적용 예정 시각/처리 기한은 UTC 로 본다(오프셋이 있으면 그대로)
 - CHG-T26: CR 코드는 올해 최대 일련번호 + 1, 코드 충돌(동시 생성) 시 다음 번호로 재시도
+- TODO-164: 연도별 카운터 — 지운 요청의 번호를 다시 내지 않고, 뒤처진 카운터는 충돌 때 따라잡음
 - CHG-T26: 데이터셋·데이터 소스 삭제 시 진행 중 CR 워크플로우에 best-effort 취소 Signal,
            액티비티는 없는(삭제된) CR 을 오류 없이 건너뜀
 - CHG-T14: 위임(DELEGATED)은 대결자 필수(422), 요청의 ``delegated_to`` 를 기록(결정자 아님)
@@ -69,7 +70,8 @@ async def _make_db():
 
     # 데이터셋 삭제는 FK 없는 참조(알림 규칙·댓글·쿼리 리니지)도 정리한다(DEF-059)
     tables = _with_fk_targets([chm.ApprovalStep.__table__, chm.NotificationLog.__table__,
-                               chm.ChangeReferrer.__table__, cm.DatasetSchema.__table__,
+                               chm.ChangeReferrer.__table__, chm.ChangeRequestSeq.__table__,
+                               cm.DatasetSchema.__table__,
                                AlertRule.__table__, Comment.__table__])
     async with engine.begin() as conn:
         await conn.run_sync(lambda sc: cm.Base.metadata.create_all(sc, tables=tables))
@@ -83,7 +85,7 @@ async def _seed_dataset(db, name="db.t") -> int:
     src = cm.Datasource(datasource_id=f"m-{name}", name=f"m-{name}", type="mysql")
     db.add(src)
     await db.flush()
-    ds = cm.Dataset(urn=f"{src.datasource_id}.{name}.dataset", name=name, datasource_id=src.id,
+    ds = cm.Dataset(urn=f"urn:argus:dataset:{src.datasource_id}:{name}", name=name, datasource_id=src.id,
                     origin="DEV", qualified_name=f"m.{name}", status="active")
     db.add(ds)
     await db.flush()
@@ -129,7 +131,7 @@ async def _run_cr_code() -> None:
         db.add_all([_cr(ds, f"CR-{YEAR}-0001"), _cr(ds, f"CR-{YEAR}-0003"),
                     _cr(ds, f"CR-{YEAR - 1}-0042"), _cr(ds, f"CR-{YEAR}-X")])
         await db.commit()
-        assert await service._next_cr_code(db) == f"CR-{YEAR}-0004"
+        # 카운터가 없는 해 — 기존 최대 번호(0003) 다음부터
         cr = await service.create_cr(db, _create_input(ds), "alice")
         await db.commit()
         assert cr.cr_code == f"CR-{YEAR}-0004"
@@ -170,6 +172,53 @@ async def _run_cr_code() -> None:
 
 def test_cr_code_from_max_sequence_and_retry() -> None:
     asyncio.run(_run_cr_code())
+
+
+async def _run_cr_code_never_reused() -> None:
+    engine, factory = await _make_db()
+    async with factory() as db:
+        ds = await _seed_dataset(db)
+        a = await service.create_cr(db, _create_input(ds), "alice")
+        b = await service.create_cr(db, _create_input(ds), "alice")
+        await db.commit()
+        assert (a.cr_code, b.cr_code) == (f"CR-{YEAR}-0001", f"CR-{YEAR}-0002")
+
+        # 가장 큰 번호의 요청을 지운 뒤 새로 만들어도 0002 를 다시 내지 않는다
+        await db.delete(b)
+        await db.commit()
+        c = await service.create_cr(db, _create_input(ds), "alice")
+        await db.commit()
+        assert c.cr_code == f"CR-{YEAR}-0003"
+
+        # 데이터셋 삭제 연쇄로 모두 지워져도 이어 간다
+        await catalog_service.delete_dataset(db, ds)
+        await db.commit()
+        assert await db.scalar(select(func.count()).select_from(chm.ChangeRequest)) == 0
+        db.expunge_all()  # SQLite 는 지운 id 를 다시 쓴다 — 지운 객체를 세션에서 비운다
+        ds2 = await _seed_dataset(db, "db.t2")
+        d = await service.create_cr(db, _create_input(ds2), "alice")
+        await db.commit()
+        assert d.cr_code == f"CR-{YEAR}-0004"
+        assert (await db.get(chm.ChangeRequestSeq, YEAR)).last_seq == 4
+
+        # 롤백한 트랜잭션의 번호는 발급되지 않은 것이라 다음 요청이 쓴다
+        await service.create_cr(db, _create_input(ds2), "alice")
+        await db.rollback()
+        e = await service.create_cr(db, _create_input(ds2), "alice")
+        await db.commit()
+        assert e.cr_code == f"CR-{YEAR}-0005"
+
+        # 카운터가 실제 코드보다 뒤처지면(수동 입력 · 복원) 충돌 한 번 뒤 최대 번호 다음으로
+        db.add_all([_cr(ds2, f"CR-{YEAR}-0006"), _cr(ds2, f"CR-{YEAR}-0009")])
+        await db.commit()
+        f = await service.create_cr(db, _create_input(ds2), "alice")
+        await db.commit()
+        assert f.cr_code == f"CR-{YEAR}-0010"
+    await engine.dispose()
+
+
+def test_cr_code_never_reused_after_delete() -> None:
+    asyncio.run(_run_cr_code_never_reused())
 
 
 # ---------------------------------------------------------------------------
@@ -331,10 +380,15 @@ def test_delegate_requires_target() -> None:
     async def _session():
         yield SimpleNamespace()
 
+    async def no_permission(_s, names):   # 결재 권한 없는 대결자 (TODO-153)
+        return [n for n in names if n == "viewer"]
+
     saved = (service.get_cr, service.list_approval_steps, service.submit_decision_signal,
-             service.unknown_approvers, temporal_client.is_connected, perm.check_feature)
+             service.unknown_approvers, temporal_client.is_connected, perm.check_feature,
+             service.approvers_without_permission)
     service.get_cr, service.list_approval_steps, service.submit_decision_signal = get_cr, list_steps, signal
     service.unknown_approvers = unknown
+    service.approvers_without_permission = no_permission
     temporal_client.is_connected = lambda: True
     perm.check_feature = allow
     try:
@@ -350,6 +404,7 @@ def test_delegate_requires_target() -> None:
         assert post({"decision": "DELEGATED"}) == 422
         assert post({"decision": "DELEGATED", "delegated_to": "  "}) == 422
         assert post({"decision": "DELEGATED", "delegated_to": "ghost"}) == 422
+        assert post({"decision": "DELEGATED", "delegated_to": "viewer"}) == 422   # 결재 권한 없는 대결자
         assert signals == []
         assert post({"decision": "DELEGATED", "delegated_to": "bob", "comment": "출장"}) == 202
         assert post({"decision": "APPROVED", "delegated_to": "bob"}) == 202
@@ -357,7 +412,8 @@ def test_delegate_requires_target() -> None:
         assert signals == [("DELEGATED", "admin", {"delegated_to": "bob"}), ("APPROVED", "admin", {})]
     finally:
         (service.get_cr, service.list_approval_steps, service.submit_decision_signal,
-         service.unknown_approvers, temporal_client.is_connected, perm.check_feature) = saved
+         service.unknown_approvers, temporal_client.is_connected, perm.check_feature,
+         service.approvers_without_permission) = saved
 
 
 # ---------------------------------------------------------------------------

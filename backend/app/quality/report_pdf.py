@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """작업 실행 리포트의 PDF — 엑셀(``reports.report_xlsx``)과 같은 내용을 인쇄·공유용 한 문서로.
 
-구성: 제목 · 핵심 숫자 · 실행 정보 · 영역별 · 분류별 · 데이터셋별(오류율 높은 순) · 시작하지 못한 데이터셋 · 규칙별(실패 먼저).
-A4 가로. 한글은 함께 넣은 Noto Sans KR(``fonts/``, SIL OFL 1.1)로 찍는다 — 서버에 한글 글꼴이 없어도 된다.
-이 글꼴에 없는 글자(한자·이모지 등)는 빈 네모로 나온다.
+구성: 제목 · 핵심 숫자 · 실행 정보 · 회차별 오류율 추이(그 작업의 이 회차까지) · 영역별 · 분류별 · 데이터셋별(오류율 높은 순) ·
+시작하지 못한 데이터셋 · 규칙별(실패 먼저). A4 가로. 한글은 함께 넣은 Noto Sans KR(``fonts/``, SIL OFL 1.1)로 찍는다 — 서버에 한글
+글꼴이 없어도 된다. 이 글꼴에 없는 글자(한자 등)는 서버에 대체 글꼴(``FALLBACK_FONTS`` — Droid Sans Fallback 등 TrueType 윤곽
+글꼴)이 있으면 그 글꼴로 찍고, 없으면 빈 네모로 나온다. 컬러 이모지 글꼴(비트맵)은 reportlab 이 쓰지 못해 이모지는 빈 네모다.
 
 규칙별 표는 ``RULE_ROWS`` 줄까지만 싣는다 — 전체는 엑셀로 받는다.
 """
@@ -16,8 +17,15 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 from app.quality import indicators as quality_indicators
-from app.quality.reports import _STATUS, _local, _zone, check_type_label, display_zone, severity_label
-from app.quality.schemas import QualityJobRunReport
+from app.quality.reports import (
+    _STATUS,
+    _local,
+    _zone,
+    check_type_label,
+    display_zone,
+    severity_label,
+)
+from app.quality.schemas import QualityJobRunReport, QualityJobTrend
 
 # 규칙별 표에 싣는 최대 줄 수 — 넘으면 실패한 규칙부터 싣고 나머지는 엑셀로 안내한다
 RULE_ROWS = 1000
@@ -25,6 +33,19 @@ RULE_ROWS = 1000
 _FONT_DIR = Path(__file__).parent / "fonts"
 _FONT = "NotoSansKR"
 _FONT_BOLD = "NotoSansKR-Bold"
+_FALLBACK = "ArgusFallback"
+# 한자 등 Noto Sans KR 에 없는 글자를 찍을 서버의 대체 글꼴 — 앞에서부터 처음 있는 것(TrueType 윤곽 글꼴만, .ttc 는 첫 글꼴).
+# 내려받지 않는다: 리눅스 배포판의 fonts-droid-fallback · fonts-wqy-* · fonts-arphic-* · fonts-nanum 패키지가 까는 경로다.
+FALLBACK_FONTS: tuple[str, ...] = (
+    "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+    "/usr/share/fonts/truetype/droid/DroidSansFallback.ttf",
+    "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+    "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+    "/usr/share/fonts/truetype/arphic/uming.ttc",
+    "/usr/share/fonts/truetype/nanum/NanumGothic.ttf",
+    "/usr/share/fonts/google-droid-sans-fonts/DroidSansFallbackFull.ttf",  # RHEL 계열
+)
+_fallback_state: dict[str, object] = {}
 
 _INK = "#111827"
 _MUTED = "#6B7280"
@@ -43,6 +64,62 @@ def _register_fonts() -> None:
     pdfmetrics.registerFont(TTFont(_FONT, str(_FONT_DIR / "NotoSansKR-Regular.ttf")))
     pdfmetrics.registerFont(TTFont(_FONT_BOLD, str(_FONT_DIR / "NotoSansKR-Bold.ttf")))
     pdfmetrics.registerFontFamily(_FONT, normal=_FONT, bold=_FONT_BOLD, italic=_FONT, boldItalic=_FONT_BOLD)
+
+
+def _glyphs(font_name: str) -> frozenset[int]:
+    from reportlab.pdfbase import pdfmetrics
+
+    return frozenset(pdfmetrics.getFont(font_name).face.charToGlyph)
+
+
+def fallback_font(candidates: tuple[str, ...] | None = None) -> str | None:
+    """대체 글꼴을 한 번 찾아 등록한다 — 등록한 이름, 쓸 수 있는 글꼴이 없으면 None. ``candidates`` 는 테스트용."""
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+
+    key = "|".join(candidates or FALLBACK_FONTS)
+    if _fallback_state.get("key") == key:
+        return _fallback_state.get("name")  # type: ignore[return-value]
+    found: str | None = None
+    for i, path in enumerate(candidates or FALLBACK_FONTS):
+        if not Path(path).is_file():
+            continue
+        name = f"{_FALLBACK}{i}"
+        try:
+            if name not in pdfmetrics.getRegisteredFontNames():
+                pdfmetrics.registerFont(TTFont(name, path, subfontIndex=0) if path.endswith(".ttc") else TTFont(name, path))
+            found = name
+            break
+        except Exception as e:  # noqa: BLE001 — 읽을 수 없는 글꼴(CFF 윤곽 등)은 건너뛰고 다음 후보
+            import logging
+
+            logging.getLogger(__name__).info("PDF 대체 글꼴을 쓰지 못함: %s (%s)", path, e)
+    _fallback_state.update(key=key, name=found, glyphs=_glyphs(found) if found else frozenset())
+    return found
+
+
+def _markup(text: str) -> str:
+    """Paragraph 에 넣을 마크업 — 기본 글꼴에 없고 대체 글꼴에 있는 글자만 대체 글꼴로 감싼다."""
+    name = fallback_font()
+    if not name:
+        return escape(text)
+    primary = _fallback_state.setdefault("primary", _glyphs(_FONT))
+    extra = _fallback_state.get("glyphs") or frozenset()
+    out: list[str] = []
+    run: list[str] = []
+    in_fallback = False
+    for ch in text:
+        use = ord(ch) not in primary and ord(ch) in extra  # type: ignore[operator]
+        if use != in_fallback and run:
+            chunk = escape("".join(run))
+            out.append(f'<font name="{name}">{chunk}</font>' if in_fallback else chunk)
+            run = []
+        in_fallback = use
+        run.append(ch)
+    if run:
+        chunk = escape("".join(run))
+        out.append(f'<font name="{name}">{chunk}</font>' if in_fallback else chunk)
+    return "".join(out)
 
 
 # 함께 넣은 Noto Sans KR 에 없는 기호 — 그대로 두면 빈 네모로 찍히고 텍스트 추출에서 빠져 "기대 ≥ 0" 이 "기대 0" 으로
@@ -67,8 +144,58 @@ def _rate(rate: float | None) -> str:
     return f"{rate:.2f}%" if rate is not None else "-"
 
 
-def report_pdf(report: QualityJobRunReport, tz: str | None = None) -> bytes:
-    """리포트를 PDF 파일로. ``tz`` 는 시각을 적을 IANA 시간대(화면의 브라우저 시간대, ``reports.display_zone``)."""
+def trend_until(trend: QualityJobTrend | None, job_run_id: int, limit: int = 30) -> list:
+    """추이 차트에 그릴 회차 — 이 작업 실행까지(그 뒤 회차는 빼고) 최근 ``limit`` 회, 오류율이 있는 것만."""
+    if trend is None:
+        return []
+    points = [pt for pt in trend.points if pt.job_run_id <= job_run_id and pt.error_rate is not None]
+    return points[-limit:]
+
+
+def _trend_chart(points: list, current_id: int, width: float, tzi):
+    """회차별 전체 오류율 선 그래프(reportlab graphics). 이 실행의 점은 빨간 원으로."""
+    from reportlab.graphics.charts.lineplots import LinePlot
+    from reportlab.graphics.shapes import Circle, Drawing, String
+    from reportlab.lib import colors
+    from reportlab.lib.units import mm
+
+    height = 52 * mm
+    d = Drawing(width, height)
+    plot = LinePlot()
+    plot.x, plot.y = 14 * mm, 10 * mm
+    plot.width, plot.height = width - 20 * mm, height - 16 * mm
+    data = [(i, float(pt.error_rate)) for i, pt in enumerate(points)]
+    plot.data = [data]
+    plot.lines[0].strokeColor = colors.HexColor("#2563EB")
+    plot.lines[0].strokeWidth = 1.4
+    top = max(v for _, v in data)
+    plot.yValueAxis.valueMin = 0
+    plot.yValueAxis.valueMax = max(1.0, top * 1.15)
+    plot.yValueAxis.labelTextFormat = lambda v: f"{v:g}%"
+    plot.xValueAxis.valueMin = -0.3
+    plot.xValueAxis.valueMax = len(points) - 0.7
+    step = max(1, len(points) // 10)
+    plot.xValueAxis.valueSteps = list(range(0, len(points), step))
+    plot.xValueAxis.labelTextFormat = lambda v: _local(points[int(v)].started_at, tzi)[5:10] if 0 <= int(v) < len(points) else ""
+    for axis in (plot.xValueAxis, plot.yValueAxis):
+        axis.labels.fontName = _FONT
+        axis.labels.fontSize = 7
+        axis.strokeColor = colors.HexColor(_LINE)
+    plot.yValueAxis.visibleGrid = True
+    plot.yValueAxis.gridStrokeColor = colors.HexColor("#EEF0F3")
+    d.add(plot)
+    for i, pt in enumerate(points):
+        if pt.job_run_id == current_id:
+            x = plot.x + plot.width * (i - plot.xValueAxis.valueMin) / (plot.xValueAxis.valueMax - plot.xValueAxis.valueMin)
+            y = plot.y + plot.height * float(pt.error_rate) / plot.yValueAxis.valueMax
+            d.add(Circle(x, y, 2.6, fillColor=colors.HexColor(_BAD), strokeColor=None))
+    d.add(String(0, height - 4, "오류율", fontName=_FONT, fontSize=7, fillColor=colors.HexColor(_MUTED)))
+    return d
+
+
+def report_pdf(report: QualityJobRunReport, tz: str | None = None, trend: QualityJobTrend | None = None) -> bytes:
+    """리포트를 PDF 파일로. ``tz`` 는 시각을 적을 시간대(요청에 적은 것 또는 서버 표시 시간대 설정, ``reports.display_zone``).
+    ``trend`` 는 그 작업의 회차별 추이(``reports.job_trend``) — 이 실행까지 두 회차 이상이면 추이 차트를 싣는다."""
     from reportlab.lib import colors
     from reportlab.lib.enums import TA_RIGHT
     from reportlab.lib.pagesizes import A4, landscape
@@ -96,7 +223,7 @@ def report_pdf(report: QualityJobRunReport, tz: str | None = None) -> bytes:
     width = page[0] - 2 * margin
 
     def p(text, style=base) -> Paragraph:
-        return Paragraph(escape(_pdf_text(text)), style)
+        return Paragraph(_markup(_pdf_text(text)), style)
 
     def table(headers: list[str], rows: list[list], widths: list[float], numeric: set[int] = frozenset(),
               bad_rows: set[int] = frozenset()) -> Table:
@@ -183,6 +310,13 @@ def report_pdf(report: QualityJobRunReport, tz: str | None = None) -> bytes:
         ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
     ]))
     story += [p("실행 정보", section), fact_table]
+
+    points = trend_until(trend, jr.id)
+    if len(points) >= 2:
+        story += [p(f"회차별 오류율 추이 — 이 작업의 최근 {len(points)}회 (빨간 점이 이 실행)", section),
+                  _trend_chart(points, jr.id, width, tzi),
+                  p("오류율 = 그 회차의 오류 건수 합 ÷ 진단 건수 합. 건너뛴 회차와 진단 건수가 없는 회차는 뺐습니다. "
+                    "회차별 진단 기준의 오류율은 화면의 리포트 탭에서 봅니다.", note)]
 
     if report.areas:
         story += [p("영역별", section), table(

@@ -356,6 +356,9 @@ CREATE TABLE IF NOT EXISTS catalog_registered_models (
     storage_type VARCHAR(20) NOT NULL DEFAULT 'local',
     bucket_name VARCHAR(255)
 );
+-- 누적 다운로드 수(비정규화, DEF-MDL-001) — 목록·상세·통계가 다운로드 로그를 GROUP BY 하지 않게 한다.
+-- 처음 추가할 때 지금까지의 로그 수로 채운다 — 아래 catalog_model_download_log 생성 뒤의 UPDATE.
+ALTER TABLE catalog_registered_models ADD COLUMN IF NOT EXISTS download_count BIGINT NOT NULL DEFAULT 0;
 
 -- ---------------------------------------------------------------------------
 -- ML Model Registry - Model Versions
@@ -482,6 +485,11 @@ CREATE TABLE IF NOT EXISTS catalog_model_download_log (
 
 CREATE INDEX IF NOT EXISTS ix_catalog_model_download_log_downloaded_at ON catalog_model_download_log USING btree (downloaded_at);
 CREATE INDEX IF NOT EXISTS ix_catalog_model_download_log_model_name ON catalog_model_download_log USING btree (model_name);
+-- catalog_registered_models.download_count 처음 채우기(DEF-MDL-001) — 지금까지의 로그 수.
+-- 이미 센 모델(download_count > 0)은 건드리지 않아 다시 실행해도 안전하다.
+UPDATE catalog_registered_models r SET download_count = d.cnt
+  FROM (SELECT model_name, count(*) AS cnt FROM catalog_model_download_log GROUP BY model_name) d
+ WHERE d.model_name = r.name AND r.download_count = 0;
 
 -- ---------------------------------------------------------------------------
 -- OCI Model Hub - Models
@@ -528,6 +536,8 @@ CREATE TABLE IF NOT EXISTS catalog_oci_model_versions (
     created_at TIMESTAMPTZ DEFAULT now(),
     UNIQUE (model_id, version)
 );
+-- 마지막 변경 시각 — 가져오는 동안 진행 표시(heartbeat)로 갱신, 멈춘 importing 만 정리(DEF-MDL-004)
+ALTER TABLE catalog_oci_model_versions ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT now();
 
 -- ---------------------------------------------------------------------------
 -- OCI Model Hub - Tags
@@ -993,6 +1003,22 @@ CREATE TABLE IF NOT EXISTS argus_alert_notification (
 
 CREATE INDEX IF NOT EXISTS idx_alert_notification_alert ON argus_alert_notification USING btree (alert_id);
 
+-- 사용자별 받은 알림(내 알림) — 댓글 멘션(TODO-081), 알림 규칙이 그 사용자에게 보낸 알림(TODO-159)
+CREATE TABLE IF NOT EXISTS argus_user_notification (
+    id SERIAL PRIMARY KEY,
+    recipient VARCHAR(100) NOT NULL,
+    kind VARCHAR(32) NOT NULL,
+    title VARCHAR(500) NOT NULL,
+    link VARCHAR(1000),
+    actor VARCHAR(200),
+    source_type VARCHAR(50),
+    source_id VARCHAR(255),
+    created_at TIMESTAMPTZ DEFAULT now(),
+    read_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_notification_recipient ON argus_user_notification USING btree (recipient, read_at);
+
 -- ---------------------------------------------------------------------------
 -- Data Standard - Dictionary (표준 사전)
 -- ---------------------------------------------------------------------------
@@ -1390,6 +1416,7 @@ COMMENT ON TABLE argus_dataset_column_mapping IS '크로스 플랫폼 컬럼-레
 COMMENT ON TABLE argus_alert_rule IS '알림 규칙 — 감시 대상 + 트리거 조건 + 알림 채널 설정';
 COMMENT ON TABLE argus_lineage_alert IS '스키마 변경 영향 알림';
 COMMENT ON TABLE argus_alert_notification IS '알림 전달 기록 (IN_APP / WEBHOOK / EMAIL)';
+COMMENT ON TABLE argus_user_notification IS '사용자별 받은 알림(내 알림) — 댓글 멘션 · 알림 규칙 알림, read_at NULL 이면 읽지 않음';
 COMMENT ON TABLE catalog_standard_dictionary IS '표준 사전 — 단어·도메인·코드·용어를 묶는 상위 그룹';
 COMMENT ON TABLE catalog_standard_word IS '표준 단어 (영문/한글 명칭·약어)';
 COMMENT ON TABLE catalog_code_group IS '코드 그룹 (예: 거래 상태)';
@@ -1548,6 +1575,63 @@ CREATE TABLE IF NOT EXISTS catalog_ai_agent_invocation_log (
 );
 CREATE INDEX IF NOT EXISTS idx_ai_agent_invlog_agent ON catalog_ai_agent_invocation_log(agent_id);
 CREATE INDEX IF NOT EXISTS idx_ai_agent_invlog_time ON catalog_ai_agent_invocation_log(invoked_at);
+-- 보존 기간 정리(에이전트별 오래된 행)
+CREATE INDEX IF NOT EXISTS idx_ai_agent_invlog_agent_time ON catalog_ai_agent_invocation_log(agent_id, invoked_at);
+
+-- 호출 미터링 일 단위 누적 — 수집은 원장에 넣고 여기에 더하기만 한다(app.agents.metering)
+CREATE TABLE IF NOT EXISTS catalog_ai_agent_invocation_daily (
+    agent_id INT NOT NULL REFERENCES catalog_ai_agents(id) ON DELETE CASCADE,
+    day DATE NOT NULL,
+    consumer VARCHAR(200) NOT NULL DEFAULT '',
+    shard SMALLINT NOT NULL DEFAULT 0,
+    total_count BIGINT NOT NULL DEFAULT 0,
+    success_count BIGINT NOT NULL DEFAULT 0,
+    input_tokens BIGINT NOT NULL DEFAULT 0,
+    output_tokens BIGINT NOT NULL DEFAULT 0,
+    cost NUMERIC(18, 6) NOT NULL DEFAULT 0,
+    latency_count BIGINT NOT NULL DEFAULT 0,
+    latency_sum BIGINT NOT NULL DEFAULT 0,
+    last_invoked_at TIMESTAMPTZ,
+    updated_at TIMESTAMPTZ,
+    PRIMARY KEY (agent_id, day, consumer, shard)
+);
+CREATE INDEX IF NOT EXISTS idx_ai_agent_invdaily_updated ON catalog_ai_agent_invocation_daily(updated_at);
+
+CREATE TABLE IF NOT EXISTS catalog_ai_agent_invocation_latency (
+    agent_id INT NOT NULL REFERENCES catalog_ai_agents(id) ON DELETE CASCADE,
+    day DATE NOT NULL,
+    bucket SMALLINT NOT NULL,
+    shard SMALLINT NOT NULL DEFAULT 0,
+    count BIGINT NOT NULL DEFAULT 0,
+    PRIMARY KEY (agent_id, day, bucket, shard)
+);
+
+CREATE TABLE IF NOT EXISTS catalog_ai_agent_metering_state (
+    name VARCHAR(50) PRIMARY KEY,
+    value BIGINT NOT NULL DEFAULT 0,
+    updated_at TIMESTAMPTZ
+);
+-- 업그레이드 전에 쌓인 원장을 누적 표로 옮길 범위 — 처음 적용할 때 한 번만 기록된다(이후 재실행은 그대로 둔다)
+INSERT INTO catalog_ai_agent_metering_state (name, value, updated_at)
+SELECT 'backfill_upto', COALESCE(MAX(id), 0), now() FROM catalog_ai_agent_invocation_log
+ON CONFLICT (name) DO NOTHING;
+INSERT INTO catalog_ai_agent_metering_state (name, value, updated_at) VALUES ('backfill_done', 0, now())
+ON CONFLICT (name) DO NOTHING;
+
+-- 정책 번들 변경 세대 (한 행) — 정책 받기 캐시(app.agents.policy_cache)
+CREATE TABLE IF NOT EXISTS catalog_policy_epoch (
+    id INT PRIMARY KEY,
+    epoch BIGINT NOT NULL DEFAULT 0,
+    updated_at TIMESTAMPTZ
+);
+INSERT INTO catalog_policy_epoch (id, epoch, updated_at) VALUES (1, 0, now()) ON CONFLICT (id) DO NOTHING;
+-- DDL 을 다시 적용하면(업그레이드) 캐시된 번들을 모두 다시 만들게 한다
+UPDATE catalog_policy_epoch SET epoch = epoch + 1, updated_at = now() WHERE id = 1;
+
+COMMENT ON TABLE catalog_ai_agent_invocation_daily IS '에이전트 호출 미터링 일 단위 누적 ((에이전트, 일(UTC), 소비자)별 합계)';
+COMMENT ON TABLE catalog_ai_agent_invocation_latency IS '에이전트 호출 지연 히스토그램 일 단위 누적 ((에이전트, 일, 구간)별 호출 수)';
+COMMENT ON TABLE catalog_ai_agent_metering_state IS '에이전트 미터링 작업 상태 (일괄 집계 진행 위치·관측 캐시 갱신 기준)';
+COMMENT ON TABLE catalog_policy_epoch IS '정책 번들 변경 세대 (정책에 영향을 주는 변경이 커밋될 때마다 1 증가)';
 
 COMMENT ON TABLE catalog_ai_agent_evals IS '에이전트 평가 결과 (정확도/성공률/환각/안전 등)';
 COMMENT ON TABLE catalog_ai_agent_invocation_log IS '에이전트 호출 미터링 원장 (토큰/비용/지연/성공여부)';
@@ -1570,6 +1654,8 @@ CREATE TABLE IF NOT EXISTS catalog_ai_agent_hook_events (
 );
 CREATE INDEX IF NOT EXISTS idx_ai_agent_hook_agent ON catalog_ai_agent_hook_events(agent_id);
 CREATE INDEX IF NOT EXISTS idx_ai_agent_hook_time ON catalog_ai_agent_hook_events(occurred_at);
+-- 에이전트별 최신순 조회 · 보존 기간 정리
+CREATE INDEX IF NOT EXISTS idx_ai_agent_hook_agent_time ON catalog_ai_agent_hook_events(agent_id, occurred_at);
 
 COMMENT ON TABLE catalog_ai_agent_hook_events IS '외부 Execution Plane이 보고한 집행 훅 이벤트 감사 로그 (egress 차단/PII 마스킹/HITL 등)';
 
@@ -1599,6 +1685,16 @@ CREATE TABLE IF NOT EXISTS argus_change_request (
     created_at TIMESTAMPTZ DEFAULT now(),
     updated_at TIMESTAMPTZ DEFAULT now()
 );
+
+-- 변경 요청 코드의 연도별 일련번호(TODO-164) — 번호는 올리기만 해 지운 요청의 코드를 다시 내지 않는다.
+-- 행이 없는 해는 첫 발급 때 기존 코드의 최대 번호로 만든다(백엔드가 처리 — 따로 채울 필요 없음).
+CREATE TABLE IF NOT EXISTS argus_change_request_seq (
+    cr_year INTEGER PRIMARY KEY,
+    last_seq INTEGER NOT NULL
+);
+COMMENT ON TABLE argus_change_request_seq IS '변경 요청 코드(CR-YYYY-NNNN)의 연도별 일련번호 카운터 — 재발급 방지';
+COMMENT ON COLUMN argus_change_request_seq.cr_year IS '코드의 연도 (UTC)';
+COMMENT ON COLUMN argus_change_request_seq.last_seq IS '마지막으로 발급한 일련번호';
 
 CREATE TABLE IF NOT EXISTS argus_change_approval_step (
     id SERIAL PRIMARY KEY,
@@ -1658,6 +1754,78 @@ CREATE TABLE IF NOT EXISTS argus_change_notification_log (
     created_at TIMESTAMPTZ DEFAULT now()
 );
 
+-- 데이터셋 이용 신청(TODO-083, design/dataset-access-request-design.md)
+CREATE TABLE IF NOT EXISTS argus_access_request (
+    id SERIAL PRIMARY KEY,
+    req_code VARCHAR(32) NOT NULL UNIQUE,
+    dataset_id INTEGER NOT NULL REFERENCES catalog_datasets(id) ON DELETE CASCADE,
+    requester VARCHAR(200) NOT NULL,
+    access_level VARCHAR(16) NOT NULL,
+    columns TEXT,
+    purpose TEXT NOT NULL,
+    usage VARCHAR(32) NOT NULL,
+    consumer_system VARCHAR(200),
+    valid_from DATE NOT NULL,
+    valid_until DATE NOT NULL,
+    status VARCHAR(16) NOT NULL,
+    renew_of_grant_id INTEGER,
+    sensitivity_snapshot VARCHAR(20),
+    excluded_approvers TEXT,
+    workflow_id VARCHAR(200),
+    decided_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ DEFAULT now(),
+    updated_at TIMESTAMPTZ DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ix_access_request_dataset ON argus_access_request (dataset_id, status);
+CREATE INDEX IF NOT EXISTS ix_access_request_requester ON argus_access_request (requester, status);
+COMMENT ON TABLE argus_access_request IS '데이터셋 이용 신청 — 목적·수준·기간과 결재 상태(SUBMITTED/APPROVING/APPROVED/REJECTED/CANCELLED)';
+
+CREATE TABLE IF NOT EXISTS argus_access_approval_step (
+    id SERIAL PRIMARY KEY,
+    request_id INTEGER NOT NULL REFERENCES argus_access_request(id) ON DELETE CASCADE,
+    step_order INTEGER NOT NULL,
+    role VARCHAR(32) NOT NULL,
+    candidates TEXT NOT NULL,
+    quorum VARCHAR(8) NOT NULL DEFAULT 'ANY',
+    decision VARCHAR(16) NOT NULL DEFAULT 'PENDING',
+    decided_by VARCHAR(200),
+    comment TEXT,
+    conditions TEXT,
+    due_at TIMESTAMPTZ,
+    decided_at TIMESTAMPTZ,
+    UNIQUE (request_id, step_order)
+);
+COMMENT ON TABLE argus_access_approval_step IS '이용 신청 결재 단계 — 단계마다 후보(JSON) 중 한 명이 결정';
+
+CREATE TABLE IF NOT EXISTS argus_dataset_grant (
+    id SERIAL PRIMARY KEY,
+    dataset_id INTEGER NOT NULL REFERENCES catalog_datasets(id) ON DELETE CASCADE,
+    grantee VARCHAR(200) NOT NULL,
+    access_level VARCHAR(16) NOT NULL,
+    columns TEXT,
+    valid_from DATE NOT NULL,
+    valid_until DATE NOT NULL,
+    status VARCHAR(24) NOT NULL,
+    request_id INTEGER REFERENCES argus_access_request(id) ON DELETE SET NULL,
+    consumer_id INTEGER REFERENCES argus_change_consumer(id) ON DELETE SET NULL,
+    fulfilled_by VARCHAR(200),
+    fulfilled_at TIMESTAMPTZ,
+    fulfillment_note TEXT,
+    revoked_by VARCHAR(200),
+    revoked_at TIMESTAMPTZ,
+    revoke_reason TEXT,
+    revoke_confirmed_by VARCHAR(200),
+    revoke_confirmed_at TIMESTAMPTZ,
+    expiry_notice VARCHAR(8),
+    created_at TIMESTAMPTZ DEFAULT now()
+);
+ALTER TABLE argus_dataset_grant ADD COLUMN IF NOT EXISTS revoke_confirmed_by VARCHAR(200);
+ALTER TABLE argus_dataset_grant ADD COLUMN IF NOT EXISTS revoke_confirmed_at TIMESTAMPTZ;
+ALTER TABLE argus_dataset_grant ADD COLUMN IF NOT EXISTS expiry_notice VARCHAR(8);
+CREATE INDEX IF NOT EXISTS ix_grant_lookup ON argus_dataset_grant (grantee, dataset_id, status);
+COMMENT ON TABLE argus_dataset_grant IS '데이터셋 이용 권한 대장 — 누가·무엇을·어떤 수준으로·언제까지(PENDING_FULFILLMENT/ACTIVE/EXPIRED/REVOKED)';
+
+
 CREATE TABLE IF NOT EXISTS argus_permissions (
     id SERIAL PRIMARY KEY,
     kind VARCHAR(10) NOT NULL,
@@ -1696,6 +1864,8 @@ CREATE TABLE IF NOT EXISTS catalog_ai_agent_discoveries (
 );
 CREATE INDEX IF NOT EXISTS ix_catalog_ai_agent_discoveries_status ON catalog_ai_agent_discoveries USING btree (status);
 CREATE INDEX IF NOT EXISTS ix_catalog_ai_agent_discoveries_last_seen_at ON catalog_ai_agent_discoveries USING btree (last_seen_at);
+-- 24시간 새 이름 상한 검사
+CREATE INDEX IF NOT EXISTS ix_catalog_ai_agent_discoveries_first_seen_at ON catalog_ai_agent_discoveries USING btree (first_seen_at);
 
 CREATE TABLE IF NOT EXISTS catalog_ai_agent_views (
     id SERIAL PRIMARY KEY,
@@ -1818,6 +1988,8 @@ CREATE INDEX IF NOT EXISTS ix_catalog_api_invocations_api_id ON catalog_api_invo
 CREATE INDEX IF NOT EXISTS ix_catalog_api_invocations_created_at ON catalog_api_invocations USING btree (created_at);
 -- 관측 탭 집계(API·기간 조건) 용 복합 인덱스
 CREATE INDEX IF NOT EXISTS ix_catalog_api_invocations_api_created ON catalog_api_invocations USING btree (api_id, created_at);
+-- 엔드포인트별 호출 이력(API·메서드 조건, 최근 순) 용 복합 인덱스 — endpoint_path(VARCHAR 2000)는 길이 한도로 제외
+CREATE INDEX IF NOT EXISTS ix_catalog_api_invocations_api_endpoint ON catalog_api_invocations USING btree (api_id, endpoint_method, id);
 
 CREATE TABLE IF NOT EXISTS catalog_api_lineage (
     id SERIAL PRIMARY KEY,
@@ -1913,13 +2085,6 @@ CREATE TABLE IF NOT EXISTS catalog_dataset_categories (
 CREATE INDEX IF NOT EXISTS ix_catalog_dataset_categories_category_id ON catalog_dataset_categories USING btree (category_id);
 CREATE INDEX IF NOT EXISTS ix_catalog_dataset_categories_dataset_id ON catalog_dataset_categories USING btree (dataset_id);
 
-CREATE TABLE IF NOT EXISTS catalog_dataset_urn_alias (
-    old_urn VARCHAR(500) PRIMARY KEY,
-    dataset_id INTEGER NOT NULL REFERENCES catalog_datasets(id) ON DELETE CASCADE,
-    created_at TIMESTAMPTZ DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS ix_catalog_dataset_urn_alias_dataset_id ON catalog_dataset_urn_alias USING btree (dataset_id);
-
 CREATE TABLE IF NOT EXISTS catalog_organizations (
     id SERIAL PRIMARY KEY,
     code VARCHAR(100) UNIQUE,
@@ -1996,10 +2161,20 @@ ALTER TABLE catalog_datasets ADD COLUMN IF NOT EXISTS steward VARCHAR(255);
 ALTER TABLE catalog_datasets ADD COLUMN IF NOT EXISTS view_count INTEGER;
 ALTER TABLE catalog_datasets ADD COLUMN IF NOT EXISTS query_count INTEGER;
 ALTER TABLE catalog_datasets ADD COLUMN IF NOT EXISTS last_accessed_at TIMESTAMPTZ;
-ALTER TABLE catalog_datasets ADD COLUMN IF NOT EXISTS quality_score INTEGER;
+ALTER TABLE catalog_datasets ADD COLUMN IF NOT EXISTS quality_score NUMERIC(5,1);
 ALTER TABLE catalog_datasets ADD COLUMN IF NOT EXISTS quality_status VARCHAR(20);
 ALTER TABLE catalog_datasets ADD COLUMN IF NOT EXISTS show_quality_score VARCHAR(5);
 ALTER TABLE catalog_datasets ADD COLUMN IF NOT EXISTS note TEXT;
+
+-- 품질 점수를 소수 한 자리로(TODO-156) — 정수(INTEGER)로 만든 기존 설치를 바꾸고, 정수로 반올림해 둔 값을
+-- 최신 점수 기록(catalog_quality_score)의 값으로 다시 채운다. 이미 NUMERIC(5,1)이면 형 변경은 아무 일도 하지 않고,
+-- 다시 채우기도 같은 값을 쓰므로 여러 번 실행해도 안전하다.
+ALTER TABLE catalog_datasets ALTER COLUMN quality_score TYPE NUMERIC(5,1);
+UPDATE catalog_datasets SET quality_score = (
+    SELECT s.score FROM catalog_quality_score s WHERE s.dataset_id = catalog_datasets.id
+    ORDER BY s.scored_at DESC, s.id DESC LIMIT 1)
+WHERE quality_score IS NOT NULL
+  AND EXISTS (SELECT 1 FROM catalog_quality_score s WHERE s.dataset_id = catalog_datasets.id);
 
 -- ===========================================================================
 -- 테이블·컬럼 주석 (한글) — ORM 모델 기준 자동 생성
@@ -2346,6 +2521,38 @@ COMMENT ON COLUMN catalog_ai_agent_invocation_log.output_tokens IS '출력 토�
 COMMENT ON COLUMN catalog_ai_agent_invocation_log.cost IS '호출 비용';
 COMMENT ON COLUMN catalog_ai_agent_invocation_log.session_id IS '호출 세션 식별자';
 
+-- catalog_ai_agent_invocation_daily
+COMMENT ON COLUMN catalog_ai_agent_invocation_daily.agent_id IS '에이전트 (catalog_ai_agents(id) 참조, ON DELETE CASCADE)';
+COMMENT ON COLUMN catalog_ai_agent_invocation_daily.day IS '호출 일자 (UTC)';
+COMMENT ON COLUMN catalog_ai_agent_invocation_daily.consumer IS '호출 주체 (없으면 빈 문자열)';
+COMMENT ON COLUMN catalog_ai_agent_invocation_daily.shard IS '동시 수집의 행 잠금 경합을 나누는 칸 (0~15, 조회 때 합산)';
+COMMENT ON COLUMN catalog_ai_agent_invocation_daily.total_count IS '호출 수';
+COMMENT ON COLUMN catalog_ai_agent_invocation_daily.success_count IS '성공(status=success) 호출 수';
+COMMENT ON COLUMN catalog_ai_agent_invocation_daily.input_tokens IS '입력 토큰 합';
+COMMENT ON COLUMN catalog_ai_agent_invocation_daily.output_tokens IS '출력 토큰 합';
+COMMENT ON COLUMN catalog_ai_agent_invocation_daily.cost IS '비용 합';
+COMMENT ON COLUMN catalog_ai_agent_invocation_daily.latency_count IS '지연 값이 있는 호출 수';
+COMMENT ON COLUMN catalog_ai_agent_invocation_daily.latency_sum IS '지연 합(ms)';
+COMMENT ON COLUMN catalog_ai_agent_invocation_daily.last_invoked_at IS '마지막 호출 시각';
+COMMENT ON COLUMN catalog_ai_agent_invocation_daily.updated_at IS '마지막으로 더한 시각 (관측 캐시 갱신 대상 선별)';
+
+-- catalog_ai_agent_invocation_latency
+COMMENT ON COLUMN catalog_ai_agent_invocation_latency.agent_id IS '에이전트 (catalog_ai_agents(id) 참조, ON DELETE CASCADE)';
+COMMENT ON COLUMN catalog_ai_agent_invocation_latency.day IS '호출 일자 (UTC)';
+COMMENT ON COLUMN catalog_ai_agent_invocation_latency.bucket IS '지연 구간 번호 (app.agents.metering.LATENCY_BOUNDS, 약 10% 간격)';
+COMMENT ON COLUMN catalog_ai_agent_invocation_latency.shard IS '동시 수집의 행 잠금 경합을 나누는 칸 (0~15, 조회 때 합산)';
+COMMENT ON COLUMN catalog_ai_agent_invocation_latency.count IS '구간에 든 호출 수';
+
+-- catalog_ai_agent_metering_state
+COMMENT ON COLUMN catalog_ai_agent_metering_state.name IS '상태 이름 (backfill_upto·backfill_done·refresh_watermark)';
+COMMENT ON COLUMN catalog_ai_agent_metering_state.value IS '상태 값 (원장 id 또는 epoch 초)';
+COMMENT ON COLUMN catalog_ai_agent_metering_state.updated_at IS '마지막 변경 시각';
+
+-- catalog_policy_epoch
+COMMENT ON COLUMN catalog_policy_epoch.id IS 'PK (늘 1)';
+COMMENT ON COLUMN catalog_policy_epoch.epoch IS '정책 번들 변경 세대';
+COMMENT ON COLUMN catalog_policy_epoch.updated_at IS '마지막 변경 시각';
+
 -- catalog_ai_agent_lineage
 COMMENT ON COLUMN catalog_ai_agent_lineage.id IS 'PK';
 COMMENT ON COLUMN catalog_ai_agent_lineage.agent_id IS '대상 에이전트 (catalog_ai_agents(id) 참조, CASCADE)';
@@ -2396,7 +2603,7 @@ COMMENT ON COLUMN catalog_ai_agent_versions.created_by IS '생성자 (사용자 
 -- catalog_ai_agents
 COMMENT ON COLUMN catalog_ai_agents.id IS 'PK';
 COMMENT ON COLUMN catalog_ai_agents.name IS '전사 고유 머신 식별자 (예: cs.payment-refund-assistant)';
-COMMENT ON COLUMN catalog_ai_agents.urn IS 'URN 형식 {name}.{ENV}.agent';
+COMMENT ON COLUMN catalog_ai_agents.urn IS 'URN urn:argus:agent:{name}';
 COMMENT ON COLUMN catalog_ai_agents.display_name IS 'UI 노출명';
 COMMENT ON COLUMN catalog_ai_agents.description IS '에이전트 설명 (LLM 자동생성 + 휴먼 승인)';
 COMMENT ON COLUMN catalog_ai_agents.version IS '사양 버전 (SemVer 문자열)';
@@ -2589,7 +2796,7 @@ COMMENT ON COLUMN catalog_api_status_history.changed_at IS '상태 변경 시각
 COMMENT ON TABLE catalog_apis IS '등록된 API 메인 엔티티 (식별/소유/분류/상태/버전/스펙 출처)';
 COMMENT ON COLUMN catalog_apis.id IS 'PK';
 COMMENT ON COLUMN catalog_apis.name IS 'API 고유 이름 (unique)';
-COMMENT ON COLUMN catalog_apis.urn IS 'API 고유 식별자 URN (unique)';
+COMMENT ON COLUMN catalog_apis.urn IS 'API URN urn:argus:api:{name} (unique)';
 COMMENT ON COLUMN catalog_apis.display_name IS '화면 표시명';
 COMMENT ON COLUMN catalog_apis.description IS 'API 설명';
 COMMENT ON COLUMN catalog_apis.version IS 'API 버전 (기본 1.0.0)';
@@ -2729,21 +2936,16 @@ COMMENT ON COLUMN catalog_dataset_tags.id IS 'PK';
 COMMENT ON COLUMN catalog_dataset_tags.dataset_id IS '데이터셋 ID (catalog_datasets(id) 참조, 삭제 시 CASCADE)';
 COMMENT ON COLUMN catalog_dataset_tags.tag_id IS '태그 ID (catalog_tags(id) 참조, 삭제 시 CASCADE)';
 
--- catalog_dataset_urn_alias
-COMMENT ON TABLE catalog_dataset_urn_alias IS '구 URN을 dataset에 매핑하는 별칭 테이블 (URN 포맷 전환기 외부 참조 해소용)';
-COMMENT ON COLUMN catalog_dataset_urn_alias.old_urn IS 'PK, 과거 포맷의 dataset URN (환경 토큰 포함 등)';
-COMMENT ON COLUMN catalog_dataset_urn_alias.dataset_id IS '매핑 대상 데이터셋, catalog_datasets(id) 참조 (ON DELETE CASCADE)';
-COMMENT ON COLUMN catalog_dataset_urn_alias.created_at IS '생성 시각';
 
 -- catalog_datasets
 COMMENT ON COLUMN catalog_datasets.id IS 'PK';
-COMMENT ON COLUMN catalog_datasets.urn IS '데이터셋 전역 고유 식별자 URN (unique)';
+COMMENT ON COLUMN catalog_datasets.urn IS '데이터셋 URN urn:argus:dataset:{카탈로그 키}:{경로} (unique, design/urn-design.md)';
 COMMENT ON COLUMN catalog_datasets.name IS '데이터셋 물리명';
 COMMENT ON COLUMN catalog_datasets.datasource_id IS '소속 데이터 소스 (catalog_datasources(id) 참조)';
 COMMENT ON COLUMN catalog_datasets.summary IS '한 줄 요약 (목록/검색 카드 노출용)';
 COMMENT ON COLUMN catalog_datasets.description IS '상세 설명';
 COMMENT ON COLUMN catalog_datasets.origin IS '환경 구분 (DEV/STAGING/PROD)';
-COMMENT ON COLUMN catalog_datasets.qualified_name IS '정규화된 전체 경로명 (예: catalog.schema.table)';
+COMMENT ON COLUMN catalog_datasets.qualified_name IS '경로 — 플랫폼별 고정 깊이, 인코딩하지 않음 (예: db.schema.table)';
 COMMENT ON COLUMN catalog_datasets.status IS '데이터셋 상태 (active/inactive 등)';
 COMMENT ON COLUMN catalog_datasets.created_at IS '생성 시각';
 COMMENT ON COLUMN catalog_datasets.updated_at IS '수정 시각';
@@ -2947,6 +3149,7 @@ COMMENT ON COLUMN catalog_oci_model_versions.total_size IS '아티팩트 전체 
 COMMENT ON COLUMN catalog_oci_model_versions.metadata IS '추가 메타데이터 (JSONB)';
 COMMENT ON COLUMN catalog_oci_model_versions.status IS '버전 상태 (ready 등)';
 COMMENT ON COLUMN catalog_oci_model_versions.created_at IS '생성 시각';
+COMMENT ON COLUMN catalog_oci_model_versions.updated_at IS '마지막 변경 시각 (가져오는 동안 진행 표시로 주기 갱신)';
 
 -- catalog_oci_models
 COMMENT ON COLUMN catalog_oci_models.id IS 'PK';
@@ -3024,7 +3227,7 @@ COMMENT ON COLUMN catalog_quality_score.scored_at IS '점수 산정 시각';
 -- catalog_registered_models
 COMMENT ON COLUMN catalog_registered_models.id IS 'PK';
 COMMENT ON COLUMN catalog_registered_models.name IS '3단 모델 이름 (catalog.schema.model, 전역 고유)';
-COMMENT ON COLUMN catalog_registered_models.urn IS '모델 URN ({name}.{ENV}.model, 전역 고유)';
+COMMENT ON COLUMN catalog_registered_models.urn IS '모델 URN urn:argus:model:{name} (전역 고유)';
 COMMENT ON COLUMN catalog_registered_models.datasource_id IS '연결된 데이터소스 (catalog_datasources(id) 참조, 삭제 시 NULL)';
 COMMENT ON COLUMN catalog_registered_models.description IS '모델 설명';
 COMMENT ON COLUMN catalog_registered_models.owner IS '모델 소유자';
@@ -3037,6 +3240,7 @@ COMMENT ON COLUMN catalog_registered_models.created_by IS '생성자';
 COMMENT ON COLUMN catalog_registered_models.updated_by IS '수정자';
 COMMENT ON COLUMN catalog_registered_models.storage_type IS '저장소 유형 (local/s3)';
 COMMENT ON COLUMN catalog_registered_models.bucket_name IS 'S3 버킷 이름 (storage_type=s3 일 때)';
+COMMENT ON COLUMN catalog_registered_models.download_count IS '누적 다운로드 수 (비정규화 집계, 다운로드 기록 때 +1)';
 
 -- catalog_schema_snapshots
 COMMENT ON COLUMN catalog_schema_snapshots.id IS 'PK';
@@ -3183,7 +3387,7 @@ CREATE TABLE IF NOT EXISTS federation_instances (
 ALTER TABLE federation_instances ADD COLUMN IF NOT EXISTS display_fields TEXT;
 
 COMMENT ON TABLE federation_instances IS '연합(federation) 대상 peer Argus Catalog 인스턴스 레지스트리';
-COMMENT ON COLUMN federation_instances.instance_key IS '허브 내 peer 식별 키 (URN namespace prefix)';
+COMMENT ON COLUMN federation_instances.instance_key IS '허브 내 peer 식별 키 (페더레이션 참조 키 앞부분)';
 COMMENT ON COLUMN federation_instances.base_url IS 'peer base URL (예: https://catalog.team-a.internal)';
 COMMENT ON COLUMN federation_instances.auth_token IS 'peer 호출용 서비스 토큰(선택). Phase 1 에서 암호화 전환 예정';
 COMMENT ON COLUMN federation_instances.mode IS '연합 모드 (HARVEST/LIVE/HYBRID)';
@@ -3221,6 +3425,9 @@ ALTER TABLE federation_datasets ADD COLUMN IF NOT EXISTS display_name VARCHAR(25
 ALTER TABLE federation_datasets ADD COLUMN IF NOT EXISTS field_count INT NOT NULL DEFAULT 0;
 ALTER TABLE federation_datasets ADD COLUMN IF NOT EXISTS has_sample BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE federation_datasets ADD COLUMN IF NOT EXISTS remote_created_at TIMESTAMPTZ;
+-- 배포본(dcat:distribution) JSON 배열 — peer 가 '배포본' 항목을 노출하고 허브가 표시할 때만 (TODO-096)
+ALTER TABLE federation_datasets ADD COLUMN IF NOT EXISTS distributions TEXT;
+COMMENT ON COLUMN federation_datasets.distributions IS '배포본 목록 JSON 배열(로컬 배포본 칸만, 검사 통과분) — peer 비노출·허브 표시 해제면 NULL';
 CREATE INDEX IF NOT EXISTS ix_federation_datasets_instance
     ON federation_datasets (instance_id);
 
@@ -3510,6 +3717,8 @@ CREATE TABLE IF NOT EXISTS catalog_mcp_resource_scopes (
     created_at TIMESTAMPTZ DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS ix_mcp_resource_scopes_deployment ON catalog_mcp_resource_scopes (deployment_id);
+-- 에이전트 연결별 범위 조회(정책 번들 agents) · 연결 삭제 CASCADE 검사용
+CREATE INDEX IF NOT EXISTS ix_mcp_resource_scopes_agent_link ON catalog_mcp_resource_scopes (agent_link_id);
 
 CREATE TABLE IF NOT EXISTS catalog_mcp_status_history (
     id SERIAL PRIMARY KEY,
@@ -3537,6 +3746,8 @@ CREATE TABLE IF NOT EXISTS catalog_mcp_sync_log (
     created_at TIMESTAMPTZ DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS ix_mcp_sync_log_deployment ON catalog_mcp_sync_log (deployment_id);
+-- 서버 정의별 실행 이력(최신순) 조회용
+CREATE INDEX IF NOT EXISTS ix_mcp_sync_log_server ON catalog_mcp_sync_log (mcp_server_id, id);
 
 -- ---------------------------------------------------------------------------
 -- Phase 2: 승인 정책 · finding · 감사 이벤트 · 서버 버전
@@ -3606,6 +3817,8 @@ CREATE TABLE IF NOT EXISTS catalog_mcp_audit_events (
     CONSTRAINT uq_mcp_audit_event UNIQUE (deployment_id, event_hash)
 );
 CREATE INDEX IF NOT EXISTS ix_mcp_audit_events_ts ON catalog_mcp_audit_events (deployment_id, ts);
+-- 배포 조건 없는 최신순 목록(통제 현황 최근 호출 · 전체 감사 이벤트)용
+CREATE INDEX IF NOT EXISTS ix_mcp_audit_events_ts_id ON catalog_mcp_audit_events (ts, id);
 
 CREATE TABLE IF NOT EXISTS catalog_mcp_server_versions (
     id SERIAL PRIMARY KEY,
@@ -3633,6 +3846,8 @@ ALTER TABLE catalog_ai_agent_mcp_servers ADD COLUMN IF NOT EXISTS mcp_deployment
     REFERENCES catalog_mcp_deployments(id) ON DELETE SET NULL;
 ALTER TABLE catalog_ai_agent_mcp_servers ADD COLUMN IF NOT EXISTS allowed_groups JSON;
 ALTER TABLE catalog_ai_agent_mcp_servers ADD COLUMN IF NOT EXISTS allowed_tools JSON;
+-- 배포에 연결된 에이전트 조회(정책 번들 agents · 배포 요약 에이전트 수)용
+CREATE INDEX IF NOT EXISTS ix_ai_agent_mcp_servers_deployment ON catalog_ai_agent_mcp_servers (mcp_deployment_id);
 
 COMMENT ON TABLE catalog_mcp_servers IS 'MCP 서버 정의 (제품/패키지 단위)';
 COMMENT ON TABLE catalog_mcp_server_tool_groups IS 'MCP 도구 그룹 (Forge allow.<그룹> 또는 annotation 기반 자동 그룹)';
@@ -3680,6 +3895,8 @@ ALTER TABLE catalog_mcp_audit_events ADD COLUMN IF NOT EXISTS server_decision VA
 COMMENT ON COLUMN catalog_mcp_deployments.policy_pulled_at IS '서버가 정책 번들을 마지막으로 받아간 시각 (enforce)';
 COMMENT ON COLUMN catalog_mcp_deployments.policy_pulled_version IS '마지막으로 받아간 번들 (policy_version@ETag 앞 8자)';
 COMMENT ON COLUMN catalog_mcp_deployments.policy_pull_instance IS '번들을 받아간 서버 instance_id';
+ALTER TABLE catalog_mcp_deployments ADD COLUMN IF NOT EXISTS findings_evaluated_at TIMESTAMPTZ;
+COMMENT ON COLUMN catalog_mcp_deployments.findings_evaluated_at IS '마지막 finding 전체 재계산 시각 (일일 작업이 하루 안에 재계산한 배포는 건너뜀)';
 COMMENT ON COLUMN catalog_mcp_audit_events.agent_name IS '호출한 에이전트 (세션 토큰 agent 클레임)';
 COMMENT ON COLUMN catalog_mcp_audit_events.server_decision IS '서버가 카탈로그 정책으로 거부했으면 denied';
 
@@ -4058,7 +4275,7 @@ ALTER TABLE catalog_quality_workers ADD COLUMN IF NOT EXISTS owner VARCHAR(200);
 COMMENT ON COLUMN catalog_quality_workers.owner IS '이 워커 ID 를 등록한 인증 주체 (API 키, apikey:<id>)';
 
 -- ---------------------------------------------------------------------------
--- 품질 배치 작업 (TODO-089) — 대상·품질 지표·주기를 정해 두고 주기적으로 진단
+-- 품질 진단 작업 (TODO-089, 예전 이름 품질 배치 작업) — 대상·품질 지표·주기를 정해 두고 주기적으로 진단
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS catalog_quality_jobs (
     id SERIAL PRIMARY KEY,
@@ -4079,7 +4296,7 @@ CREATE TABLE IF NOT EXISTS catalog_quality_jobs (
     updated_at TIMESTAMPTZ DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS ix_catalog_quality_jobs_next_run_at ON catalog_quality_jobs (next_run_at);
-COMMENT ON TABLE catalog_quality_jobs IS '품질 배치 작업 — 대상·품질 지표·주기의 정의';
+COMMENT ON TABLE catalog_quality_jobs IS '품질 진단 작업 — 대상·품질 지표·주기의 정의';
 COMMENT ON COLUMN catalog_quality_jobs.id IS 'PK';
 COMMENT ON COLUMN catalog_quality_jobs.name IS '작업 이름 (유일)';
 COMMENT ON COLUMN catalog_quality_jobs.description IS '설명';
@@ -4117,9 +4334,9 @@ CREATE TABLE IF NOT EXISTS catalog_quality_job_runs (
 );
 CREATE INDEX IF NOT EXISTS ix_catalog_quality_job_runs_job_id ON catalog_quality_job_runs (job_id);
 CREATE INDEX IF NOT EXISTS ix_catalog_quality_job_runs_status ON catalog_quality_job_runs (status);
-COMMENT ON TABLE catalog_quality_job_runs IS '품질 배치 작업의 실행 1회 (배치 이력)';
+COMMENT ON TABLE catalog_quality_job_runs IS '품질 진단 작업의 실행 1회 (작업 이력)';
 COMMENT ON COLUMN catalog_quality_job_runs.id IS 'PK';
-COMMENT ON COLUMN catalog_quality_job_runs.job_id IS '배치 작업 (catalog_quality_jobs(id) 참조, CASCADE)';
+COMMENT ON COLUMN catalog_quality_job_runs.job_id IS '품질 진단 작업 (catalog_quality_jobs(id) 참조, CASCADE)';
 COMMENT ON COLUMN catalog_quality_job_runs.trigger_type IS '시작 방식 (SCHEDULE/MANUAL)';
 COMMENT ON COLUMN catalog_quality_job_runs.status IS '상태 (RUNNING/SUCCEEDED/PARTIAL/FAILED/CANCELLED/SKIPPED)';
 COMMENT ON COLUMN catalog_quality_job_runs.indicators IS '실행 시점의 품질 지표 키 (쉼표 구분, NULL 이면 전체)';
@@ -4140,7 +4357,7 @@ COMMENT ON COLUMN catalog_quality_job_runs.cancel_requested_by IS '취소 요청
 ALTER TABLE catalog_quality_runs ADD COLUMN IF NOT EXISTS job_run_id INT REFERENCES catalog_quality_job_runs(id) ON DELETE SET NULL;
 ALTER TABLE catalog_quality_runs ADD COLUMN IF NOT EXISTS indicators VARCHAR(500);
 CREATE INDEX IF NOT EXISTS ix_catalog_quality_runs_job_run_id ON catalog_quality_runs (job_run_id);
-COMMENT ON COLUMN catalog_quality_runs.job_run_id IS '이 실행을 넣은 배치 실행 (직접 요청한 실행은 NULL)';
+COMMENT ON COLUMN catalog_quality_runs.job_run_id IS '이 실행을 넣은 작업 실행 (직접 요청한 실행은 NULL)';
 COMMENT ON COLUMN catalog_quality_runs.indicators IS '측정한 품질 지표 키 (쉼표 구분, NULL 이면 전체)';
 -- 측정할 품질 지표(미리 정의한 지표) 선택 — 배치 작업·배치 실행·진단 실행
 ALTER TABLE catalog_quality_jobs ADD COLUMN IF NOT EXISTS definition_ids VARCHAR(2000);
@@ -4148,6 +4365,9 @@ COMMENT ON COLUMN catalog_quality_jobs.definition_ids IS '측정할 품질 지�
 -- 진단과 함께 프로파일도 대기열에 넣기 (TODO-095)
 ALTER TABLE catalog_quality_jobs ADD COLUMN IF NOT EXISTS include_profile BOOLEAN NOT NULL DEFAULT false;
 COMMENT ON COLUMN catalog_quality_jobs.include_profile IS '진단과 함께 프로파일(컬럼 통계 수집) 실행도 대기열에 넣는다 (규칙 없는 대상 데이터셋도 프로파일)';
+-- 작업 실행의 오류율이 이 값(%)을 넘으면 알림 (TODO-089, 알림 규칙 QUALITY_JOB_FAILED)
+ALTER TABLE catalog_quality_jobs ADD COLUMN IF NOT EXISTS alert_error_rate NUMERIC(7,4);
+COMMENT ON COLUMN catalog_quality_jobs.alert_error_rate IS '오류율 알림 임계(%) - 작업 실행의 오류율이 이 값을 넘으면 QUALITY_JOB_FAILED 알림 (NULL 이면 실패만 알림)';
 ALTER TABLE catalog_quality_job_runs ADD COLUMN IF NOT EXISTS definition_ids VARCHAR(2000);
 COMMENT ON COLUMN catalog_quality_job_runs.definition_ids IS '실행 시점에 고른 품질 지표 ID (쉼표 구분, NULL 이면 전체)';
 ALTER TABLE catalog_quality_runs ADD COLUMN IF NOT EXISTS definition_ids VARCHAR(2000);
@@ -4155,6 +4375,8 @@ COMMENT ON COLUMN catalog_quality_runs.definition_ids IS '측정한 품질 지�
 
 ALTER TABLE catalog_quality_result ADD COLUMN IF NOT EXISTS run_id INT REFERENCES catalog_quality_runs(id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS ix_catalog_quality_result_run_id ON catalog_quality_result (run_id);
+-- 규칙마다 가장 최근 결과를 찾는 조회(service._latest_results — 완료 처리의 이어받기 · 점수 재계산) (TODO-094)
+CREATE INDEX IF NOT EXISTS ix_quality_result_rule_checked ON catalog_quality_result (rule_id, checked_at, id);
 COMMENT ON COLUMN catalog_quality_result.run_id IS '이 결과를 만든 진단 실행 (서버 검증·외부 반입은 NULL)';
 
 -- ---------------------------------------------------------------------------
@@ -4323,6 +4545,24 @@ COMMENT ON TABLE catalog_dataset_version IS '데이터 버전 이력 — 버전 
 COMMENT ON COLUMN catalog_dataset_version.version IS '버전 라벨 (owl:versionInfo)';
 COMMENT ON COLUMN catalog_dataset_version.notes IS '버전 노트 — 이전 버전 대비 변경 사항 (adms:versionNotes)';
 COMMENT ON COLUMN catalog_dataset_version.created_by IS '버전을 붙인 사용자';
+-- 이용자 평가 (TODO-096 남은 일 5, 가이드라인 §3 권고) — 데이터셋마다 사용자 한 명이 별점 하나(1~5)와 사용 사례(선택)
+CREATE TABLE IF NOT EXISTS catalog_dataset_rating (
+    id SERIAL PRIMARY KEY,
+    dataset_id INTEGER NOT NULL REFERENCES catalog_datasets(id) ON DELETE CASCADE,
+    username VARCHAR(100) NOT NULL,
+    author_name VARCHAR(200),
+    rating INTEGER NOT NULL,
+    usage_case TEXT,
+    created_at TIMESTAMPTZ DEFAULT now(),
+    updated_at TIMESTAMPTZ DEFAULT now(),
+    CONSTRAINT uq_dataset_rating_user UNIQUE (dataset_id, username)
+);
+CREATE INDEX IF NOT EXISTS ix_catalog_dataset_rating_dataset_id ON catalog_dataset_rating (dataset_id);
+COMMENT ON TABLE catalog_dataset_rating IS '데이터셋 이용자 평가 — 별점 1~5 · 사용 사례, (데이터셋, 사용자)마다 하나';
+COMMENT ON COLUMN catalog_dataset_rating.username IS '평가한 사용자 (삭제 권한 · 하나만 남기기 기준)';
+COMMENT ON COLUMN catalog_dataset_rating.author_name IS '표시명 "성이름(username)" — 쓸 때의 이름';
+COMMENT ON COLUMN catalog_dataset_rating.rating IS '별점 1~5';
+COMMENT ON COLUMN catalog_dataset_rating.usage_case IS '사용 사례 (선택, 1000자까지)';
 
 -- 데이터 사전 — 컬럼 단위·산정기준 (TODO-096, 체크리스트 C08). 담당자가 쓰는 값이라 수집(metadata-sync)이 덮어쓰지 않는다.
 ALTER TABLE catalog_dataset_schemas ADD COLUMN IF NOT EXISTS unit VARCHAR(50);
@@ -4355,7 +4595,7 @@ COMMENT ON TABLE catalog_dataset_source_maps IS '수동 데이터셋 → 실제 
 COMMENT ON COLUMN catalog_dataset_source_maps.id IS 'PK';
 COMMENT ON COLUMN catalog_dataset_source_maps.dataset_id IS '수동 데이터셋 catalog_datasets(id) 참조 (데이터셋당 하나)';
 COMMENT ON COLUMN catalog_dataset_source_maps.datasource_id IS '실제 데이터 소스 catalog_datasources(id) 참조';
-COMMENT ON COLUMN catalog_dataset_source_maps.remote_path IS '원천 경로 (수집 URN 의 path 와 같은 모양, 대소문자 보존) — 데이터 소스 안에서 유일(비교는 대소문자 무시)';
+COMMENT ON COLUMN catalog_dataset_source_maps.remote_path IS '원천 경로 (원본 탐색의 경로 — 수집 데이터셋 qualified_name 과 같거나 그 끝부분, 대소문자 보존) — 데이터 소스 안에서 유일(비교는 대소문자 무시)';
 COMMENT ON COLUMN catalog_dataset_source_maps.check_status IS '마지막 원천 확인 결과 (MATCH/DIFF/NOT_FOUND/UNREACHABLE/UNSUPPORTED, NULL=확인 안 함)';
 COMMENT ON COLUMN catalog_dataset_source_maps.check_detail IS '스키마 비교 상세 JSON (추가 · 누락 · 타입 다른 컬럼)';
 COMMENT ON COLUMN catalog_dataset_source_maps.checked_at IS '마지막 원천 확인 시각';
@@ -4365,3 +4605,160 @@ COMMENT ON COLUMN catalog_dataset_source_maps.updated_at IS '수정 시각';
 -- 수집 실행의 건너뜀 수 — 수동 데이터셋에 원천 매핑된 테이블은 수집하지 않는다(TODO-CAT-001)
 ALTER TABLE catalog_datasource_sync_runs ADD COLUMN IF NOT EXISTS skipped_count INTEGER NOT NULL DEFAULT 0;
 COMMENT ON COLUMN catalog_datasource_sync_runs.skipped_count IS '수동 데이터셋에 원천 매핑돼 건너뛴 테이블 수';
+-- 수집 실행 이력 · 설정 표시 보완(TODO-031) — "이번 한 번만" 실행 구분, 대상 조회 진행, 범위 · 예약 변경자 분리
+ALTER TABLE catalog_datasource_sync_runs ADD COLUMN IF NOT EXISTS scope_override BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE catalog_datasource_sync_runs ADD COLUMN IF NOT EXISTS listing_done INTEGER;
+ALTER TABLE catalog_datasource_sync_runs ADD COLUMN IF NOT EXISTS listing_total INTEGER;
+COMMENT ON COLUMN catalog_datasource_sync_runs.scope_override IS '"이번 한 번만" — 저장 범위가 아닌 요청 범위로 돈 수동 실행';
+COMMENT ON COLUMN catalog_datasource_sync_runs.listing_done IS '대상 조회(LISTING) 단계에서 조회를 마친 컨테이너 수';
+COMMENT ON COLUMN catalog_datasource_sync_runs.listing_total IS '대상 조회(LISTING) 단계의 컨테이너 수 (모르면 NULL — 전체 범위)';
+ALTER TABLE catalog_datasource_sync_settings ADD COLUMN IF NOT EXISTS scope_updated_by VARCHAR(200);
+ALTER TABLE catalog_datasource_sync_settings ADD COLUMN IF NOT EXISTS scope_updated_at TIMESTAMPTZ;
+ALTER TABLE catalog_datasource_sync_settings ADD COLUMN IF NOT EXISTS schedule_updated_by VARCHAR(200);
+ALTER TABLE catalog_datasource_sync_settings ADD COLUMN IF NOT EXISTS schedule_updated_at TIMESTAMPTZ;
+COMMENT ON COLUMN catalog_datasource_sync_settings.scope_updated_by IS '수집 범위를 마지막으로 바꾼 사용자';
+COMMENT ON COLUMN catalog_datasource_sync_settings.scope_updated_at IS '수집 범위를 마지막으로 바꾼 시각';
+COMMENT ON COLUMN catalog_datasource_sync_settings.schedule_updated_by IS '예약 수집을 마지막으로 바꾼 사용자';
+COMMENT ON COLUMN catalog_datasource_sync_settings.schedule_updated_at IS '예약 수집을 마지막으로 바꾼 시각';
+
+-- =========================================================================
+-- 정보공유(사용자 포털) — 공지사항 · 활용 사례 · 자주 묻는 질문 (TODO-UI-004)
+-- =========================================================================
+CREATE TABLE IF NOT EXISTS argus_notice (
+    id SERIAL PRIMARY KEY,
+    category VARCHAR(20) NOT NULL DEFAULT 'NOTICE',
+    title VARCHAR(300) NOT NULL,
+    content TEXT NOT NULL,
+    content_plain TEXT,
+    pinned BOOLEAN NOT NULL DEFAULT FALSE,
+    important BOOLEAN NOT NULL DEFAULT FALSE,
+    department VARCHAR(200),
+    status VARCHAR(20) NOT NULL DEFAULT 'PUBLISHED',
+    maint_start TIMESTAMPTZ,
+    maint_end TIMESTAMPTZ,
+    view_count INT NOT NULL DEFAULT 0,
+    notified_at TIMESTAMPTZ,
+    published_at TIMESTAMPTZ,
+    author VARCHAR(100) NOT NULL,
+    author_name VARCHAR(200),
+    updated_by VARCHAR(100),
+    created_at TIMESTAMPTZ DEFAULT now(),
+    updated_at TIMESTAMPTZ DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ix_notice_list ON argus_notice (status, pinned, published_at);
+COMMENT ON TABLE argus_notice IS '포털 공지사항 — 구분(NOTICE/INFO/NEW/API/MAINT), 상단 고정, 중요(전 사용자 알림), 점검 기간';
+COMMENT ON COLUMN argus_notice.content IS '본문(정화한 HTML)';
+COMMENT ON COLUMN argus_notice.content_plain IS '검색용 평문';
+COMMENT ON COLUMN argus_notice.status IS 'DRAFT(초안) / PUBLISHED(게시)';
+COMMENT ON COLUMN argus_notice.maint_start IS '점검 시작(MAINT 구분) — 기간 안이면 포털 상단 띠';
+COMMENT ON COLUMN argus_notice.notified_at IS '중요 공지 알림을 보낸 시각(한 번만 보냄)';
+
+CREATE TABLE IF NOT EXISTS argus_use_case (
+    id SERIAL PRIMARY KEY,
+    title VARCHAR(300) NOT NULL,
+    summary VARCHAR(500),
+    content TEXT,
+    content_plain TEXT,
+    case_type VARCHAR(20) NOT NULL DEFAULT 'SERVICE',
+    category_id INT,
+    team VARCHAR(200),
+    link_url VARCHAR(1000),
+    status VARCHAR(20) NOT NULL DEFAULT 'PUBLISHED',
+    view_count INT NOT NULL DEFAULT 0,
+    author VARCHAR(100) NOT NULL,
+    author_name VARCHAR(200),
+    created_at TIMESTAMPTZ DEFAULT now(),
+    updated_at TIMESTAMPTZ DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ix_use_case_list ON argus_use_case (status, created_at);
+COMMENT ON TABLE argus_use_case IS '포털 활용 사례 — 유형(SERVICE/REPORT/MODEL/ETC), 업무 분야(분류), 팀, 서비스 주소';
+COMMENT ON COLUMN argus_use_case.category_id IS '업무 분야 — catalog_categories.id (FK 없음, 지워지면 표시만 빠짐)';
+COMMENT ON COLUMN argus_use_case.status IS 'PUBLISHED(게시) / HIDDEN(숨김)';
+
+CREATE TABLE IF NOT EXISTS argus_use_case_asset (
+    id SERIAL PRIMARY KEY,
+    use_case_id INT NOT NULL REFERENCES argus_use_case(id) ON DELETE CASCADE,
+    kind VARCHAR(20) NOT NULL,
+    ref VARCHAR(300) NOT NULL,
+    label VARCHAR(300),
+    sort_order INT NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS ix_use_case_asset_use_case ON argus_use_case_asset (use_case_id);
+CREATE INDEX IF NOT EXISTS ix_use_case_asset_ref ON argus_use_case_asset (kind, ref);
+COMMENT ON TABLE argus_use_case_asset IS '활용 사례에 쓰인 데이터 — dataset(id) / api / mlflow / oci / agent / mcp(이름)';
+
+CREATE TABLE IF NOT EXISTS argus_faq (
+    id SERIAL PRIMARY KEY,
+    category VARCHAR(100) NOT NULL,
+    question VARCHAR(500) NOT NULL,
+    answer TEXT NOT NULL,
+    answer_plain TEXT,
+    sort_order INT NOT NULL DEFAULT 0,
+    published BOOLEAN NOT NULL DEFAULT TRUE,
+    view_count INT NOT NULL DEFAULT 0,
+    author VARCHAR(100) NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT now(),
+    updated_at TIMESTAMPTZ DEFAULT now()
+);
+COMMENT ON TABLE argus_faq IS '포털 자주 묻는 질문 — 분야 · 질문 · 답(정화한 HTML)';
+
+-- ---------------------------------------------------------------------------
+-- 데이터 요청 지원센터 — 데이터 제공 요청(TODO-UI-007). 오류 신고는 catalog_comments 신고(TODO-096)를 쓴다.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS argus_data_request (
+    id SERIAL PRIMARY KEY,
+    req_code VARCHAR(32) UNIQUE,
+    req_type VARCHAR(20) NOT NULL,
+    title VARCHAR(300) NOT NULL,
+    content TEXT NOT NULL,
+    content_plain TEXT,
+    purpose VARCHAR(20) NOT NULL,
+    owner_dept VARCHAR(200),
+    period_from DATE,
+    period_to DATE,
+    status VARCHAR(16) NOT NULL DEFAULT 'SUBMITTED',
+    requester VARCHAR(100) NOT NULL,
+    requester_name VARCHAR(200),
+    requester_dept VARCHAR(200),
+    assignee VARCHAR(100),
+    result_dataset_id INT,
+    closed_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ DEFAULT now(),
+    updated_at TIMESTAMPTZ DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ix_data_request_requester ON argus_data_request (requester, created_at);
+CREATE INDEX IF NOT EXISTS ix_data_request_status ON argus_data_request (status);
+COMMENT ON TABLE argus_data_request IS '데이터 제공 요청 — 카탈로그에 없는 데이터의 등록 · 제공 요청';
+COMMENT ON COLUMN argus_data_request.req_type IS 'NEW(신규 등록) · ADD_FIELDS(항목 추가) · REFRESH(갱신 주기 변경)';
+COMMENT ON COLUMN argus_data_request.status IS 'SUBMITTED · IN_REVIEW · IN_PROGRESS · DONE · REJECTED · CANCELLED';
+COMMENT ON COLUMN argus_data_request.assignee IS '처리 담당 username(없으면 요청 관리자)';
+
+CREATE TABLE IF NOT EXISTS argus_data_request_event (
+    id SERIAL PRIMARY KEY,
+    request_id INT NOT NULL REFERENCES argus_data_request(id) ON DELETE CASCADE,
+    kind VARCHAR(16) NOT NULL,
+    actor VARCHAR(100) NOT NULL,
+    actor_name VARCHAR(200),
+    from_status VARCHAR(16),
+    to_status VARCHAR(16),
+    body TEXT,
+    created_at TIMESTAMPTZ DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ix_data_request_event_req ON argus_data_request_event (request_id, id);
+COMMENT ON TABLE argus_data_request_event IS '데이터 제공 요청 처리 기록 — SUBMIT · COMMENT · STATUS · ASSIGN · REOPEN · CANCEL';
+
+-- ---------------------------------------------------------------------------
+-- 마이페이지 — 관심 데이터(TODO-UI-008)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS argus_user_favorite (
+    id SERIAL PRIMARY KEY,
+    username VARCHAR(200) NOT NULL,
+    target_type VARCHAR(20) NOT NULL,
+    target_key VARCHAR(255) NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT now(),
+    CONSTRAINT uq_user_favorite UNIQUE (username, target_type, target_key)
+);
+CREATE INDEX IF NOT EXISTS ix_argus_user_favorite_username ON argus_user_favorite (username);
+COMMENT ON TABLE argus_user_favorite IS '관심 데이터 — 사용자가 마이페이지에 담은 자산(대상이 지워지면 읽을 때 함께 지움)';
+COMMENT ON COLUMN argus_user_favorite.target_type IS 'dataset · api · model · agent';
+COMMENT ON COLUMN argus_user_favorite.target_key IS '데이터셋은 id, 나머지는 이름';

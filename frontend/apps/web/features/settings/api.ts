@@ -561,6 +561,8 @@ export async function updateChangeMgmtConfig(config: ChangeMgmtConfig): Promise<
 
 export type CatalogPolicyConfig = {
   dataset_create_by_users: boolean
+  /** 서버 표시 시간대(TODO-157) — 알림 문구 · 품질 리포트 · 데이터 카드 시각. 보내지 않으면 서버가 그대로 둔다 */
+  display_timezone?: string | null
 }
 
 export async function fetchCatalogPolicyConfig(): Promise<CatalogPolicyConfig> {
@@ -586,23 +588,36 @@ export type BrandingConfig = {
   title: string
   subtitle: string
   link_url: string
+  /** 사용자 포털(/portal) 헤더 · 탭 제목(TODO-UI-012) — 관리 콘솔은 title 을 쓴다 */
+  portal_title: string
+  /** 사용자 포털 헤더 맨 위 안내 띠를 보일지(TODO-UI-023) — 예전 캐시에 없으면 보인다 */
+  portal_notice_enabled: boolean
+  /** 안내 띠 문구 — 비면 기본 문구 */
+  portal_notice: string
 }
 
-export const DEFAULT_BRANDING: BrandingConfig = { title: "Argus Catalog", subtitle: "Data Dynamics Inc", link_url: "" }
+export const DEFAULT_BRANDING: BrandingConfig = {
+  title: "Argus Catalog",
+  subtitle: "Data Dynamics Inc",
+  link_url: "",
+  portal_title: "데이터·AI 카탈로그 포털",
+  portal_notice_enabled: true,
+  portal_notice: "사내 데이터 · API · AI 모델을 찾고 신청해서 쓰는 사용자 포털입니다.",
+}
 
 /** 저장하면 사이드바가 새로 그리도록 알리는 창 이벤트(detail: BrandingConfig) */
 export const BRANDING_CHANGED_EVENT = "argus:branding-changed"
 
 export async function fetchBrandingConfig(): Promise<BrandingConfig> {
   const res = await authFetch(`${BASE}/branding`)
-  if (!res.ok) throw new Error(`사이드바 표시 설정을 불러오지 못했습니다. (HTTP ${res.status})`)
+  if (!res.ok) throw new Error(`브랜드 · 화면 표시 설정을 불러오지 못했습니다. (HTTP ${res.status})`)
   return res.json()
 }
 
 /** 로그인 전(로그인 화면) — 토큰 없이 읽는 공개 조회(TODO-146) */
 export async function fetchPublicBranding(): Promise<BrandingConfig> {
   const res = await fetch(`${BASE}/branding/public`)
-  if (!res.ok) throw new Error(`사이드바 표시 설정을 불러오지 못했습니다. (HTTP ${res.status})`)
+  if (!res.ok) throw new Error(`브랜드 · 화면 표시 설정을 불러오지 못했습니다. (HTTP ${res.status})`)
   return res.json()
 }
 
@@ -612,7 +627,7 @@ export async function updateBrandingConfig(config: BrandingConfig): Promise<Bran
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(config),
   })
-  if (!res.ok) await throwOnError(res, "사이드바 표시 설정을 저장하지 못했습니다.")
+  if (!res.ok) await throwOnError(res, "브랜드 · 화면 표시 설정을 저장하지 못했습니다.")
   return res.json()
 }
 

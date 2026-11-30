@@ -56,8 +56,8 @@ toc::[]
 |===
 | 메뉴 | 주소 | 용도
 
-| 거버넌스 → 데이터 표준 | `/dashboard/standards` | 사전 관리, 단어·도메인·용어·코드, 준수율, 변경 이력
-| 데이터셋 상세 → 표준 용어 탭 | `/dashboard/datasets/{id}` | 데이터셋 컬럼과 표준 용어 매핑, 데이터셋 준수도
+| 거버넌스 → 데이터 표준 | `/console/standards` | 사전 관리, 단어·도메인·용어·코드, 준수율, 변경 이력
+| 데이터셋 상세 → 표준 용어 탭 | `/console/datasets/{id}` | 데이터셋 컬럼과 표준 용어 매핑, 데이터셋 준수도
 |===
 
 === 누가 무엇을 할 수 있나요
@@ -107,6 +107,11 @@ image::governance-standards/dictionary.png[사전 선택과 편집·삭제·사�
 . 사전 선택 상자에서 새 사전을 고릅니다.
 
 이름·버전·설명을 고칠 때는 사전을 고른 상태에서 **편집** 을 누릅니다.
+
+TIP: 예제 사전을 한 번에 넣으려면 백엔드 저장소의 시드를 씁니다. `backend/scripts/seed/` 아래 반도체(`semiconductor`)와 공통 · 커머스 · 금융 · 물류
+(`common` · `commerce` · `finance` · `logistics`) 사전이 있고, 공통 · 커머스 · 금융 · 물류 시드는 용어집 분류 트리도 함께 넣습니다.
+예: `ARGUS_CATALOG_API_KEY=<키> python3 scripts/seed/commerce/seed_commerce.py --base-url http://<server>:4600`
+(`--dry-run` 이면 API 호출 없이 검증만). 이미 있는 항목은 건너뛰므로 다시 실행해도 됩니다. 키는 표준사전 · 용어집 편집 권한이 있어야 합니다.
 
 === 사전 삭제
 

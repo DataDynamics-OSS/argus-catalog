@@ -41,15 +41,35 @@ def _build_database_url() -> str:
         raise ValueError(f"Unsupported database type: {db_type}. Use 'postgresql' or 'mariadb'.")
 
 
-engine = create_async_engine(
-    _build_database_url(),
-    pool_size=settings.db_pool_size,
-    max_overflow=settings.db_pool_max_overflow,
-    pool_recycle=settings.db_pool_recycle,
-    echo=settings.db_echo,
-)
+def _create_engine():
+    """현재 ``settings`` 로 비동기 엔진을 만든다(연결은 첫 사용 때 맺는다)."""
+    return create_async_engine(
+        _build_database_url(),
+        pool_size=settings.db_pool_size,
+        max_overflow=settings.db_pool_max_overflow,
+        pool_timeout=settings.db_pool_timeout,
+        pool_recycle=settings.db_pool_recycle,
+        echo=settings.db_echo,
+    )
+
+
+engine = _create_engine()
 
 async_session = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
+
+def rebuild_engine() -> None:
+    """설정을 다시 읽은 뒤(``init_settings``) 엔진을 새 설정으로 다시 만든다.
+
+    엔진은 모듈을 import 할 때 기본 설정 위치로 만들어지므로, ``--config-yaml``·``--config-properties`` 로
+    넘긴 DB 접속 정보는 여기서 반영된다. ``async_session`` 은 같은 객체를 유지한 채 새 엔진에 다시 묶으므로
+    ``from app.core.database import async_session`` 으로 미리 가져간 참조에도 반영된다. 옛 엔진은 아직 연결을
+    맺지 않았으므로(기동 전) 버리기만 한다.
+    """
+    global engine
+    engine = _create_engine()
+    async_session.configure(bind=engine)
+    logger.debug("DB 엔진을 새 설정으로 다시 만듦: pool=%d+%d", settings.db_pool_size, settings.db_pool_max_overflow)
 
 
 async def get_session() -> AsyncSession:

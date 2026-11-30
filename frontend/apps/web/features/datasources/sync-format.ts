@@ -42,6 +42,18 @@ export const PHASE_LABEL: Record<string, string> = {
 
 export const TRIGGER_LABEL: Record<string, string> = { MANUAL: "수동", SCHEDULE: "예약" }
 
+/** 실행을 시작한 방식 — "수동" / "수동 · 이번 한 번만" / "예약"(TODO-031). */
+export function triggerText(run: Pick<SyncRun, "trigger_type" | "scope_override">): string {
+  const base = TRIGGER_LABEL[run.trigger_type] ?? run.trigger_type
+  return run.scope_override ? `${base} · 이번 한 번만` : base
+}
+
+/** 대상 조회 단계 진행 — "대상 조회 1 / 3" (컨테이너 수). 대상 조회 중이 아니거나 수를 모르면 null(TODO-031). */
+export function listingText(run: Pick<SyncRun, "phase" | "listing_done" | "listing_total">): string | null {
+  if (run.phase !== "LISTING" || !run.listing_total) return null
+  return `대상 조회 ${run.listing_done ?? 0} / ${run.listing_total}`
+}
+
 /** 서버 시각(UTC, 시간대 표기가 빠질 수 있음) → Date. */
 export function parseServerTime(s: string | null | undefined): Date | null {
   if (!s) return null

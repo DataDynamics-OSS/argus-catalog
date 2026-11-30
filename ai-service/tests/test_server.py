@@ -51,6 +51,7 @@ def _start(handler) -> ThreadingHTTPServer:
 @pytest.fixture()
 def env(monkeypatch):
     srv._conversations.clear()
+    srv._owner_cache.clear()
     catalog = _start(_Catalog)
     seen: dict = {"histories": [], "telemetry": []}
     behavior = {"raise": None}
@@ -168,3 +169,39 @@ def test_retry_after_error_keeps_previous_exchange(env) -> None:
     chat({"message": "실패한 질문", "conversation_id": "c2", "regenerate": True})
     assert [[t["text"] for t in h] for _t, h in seen["histories"]][1] == ["하나", "답:하나"]
     assert [t["text"] for t in srv._conversations[("sub:uuid-alice", "c2")]] == ["하나", "답:하나", "실패한 질문", "답:실패한 질문"]
+
+
+def test_owner_lookup_is_cached(monkeypatch) -> None:
+    """확인에 성공한 토큰은 ARGUS_AI_AUTH_CACHE_SECONDS 동안 /auth/me 를 다시 부르지 않는다 (TODO-043)."""
+    srv._owner_cache.clear()
+    calls: list[str] = []
+
+    def lookup(_url, token, timeout=10):
+        calls.append(token)
+        return {"tok-a": "sub:a"}.get(token)
+
+    monkeypatch.setattr(srv, "_lookup_owner", lookup)
+    monkeypatch.setenv("ARGUS_AI_AUTH_CACHE_SECONDS", "60")
+    assert srv._verify_owner("http://c", "tok-a") == "sub:a"
+    assert srv._verify_owner("http://c", "tok-a") == "sub:a"
+    assert calls == ["tok-a"]
+    # 거부된 토큰은 기억하지 않는다
+    assert srv._verify_owner("http://c", "bad") is None
+    assert srv._verify_owner("http://c", "bad") is None
+    assert calls == ["tok-a", "bad", "bad"]
+    # 다른 카탈로그 주소는 따로
+    srv._verify_owner("http://other", "tok-a")
+    assert calls[-1] == "tok-a" and len(calls) == 4
+    # 만료되면 다시 확인
+    key = next(iter(srv._owner_cache))
+    srv._owner_cache[key] = (0.0, "sub:a")
+    srv._verify_owner("http://c", "tok-a")
+    assert len(calls) == 5
+    # 0 이면 끈다
+    monkeypatch.setenv("ARGUS_AI_AUTH_CACHE_SECONDS", "0")
+    srv._verify_owner("http://c", "tok-a")
+    srv._verify_owner("http://c", "tok-a")
+    assert len(calls) == 7
+    # 토큰 원문은 캐시 키에 남기지 않는다
+    assert all("tok-a" not in k for k in srv._owner_cache)
+    srv._owner_cache.clear()

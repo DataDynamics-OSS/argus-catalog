@@ -1,5 +1,6 @@
 "use client"
 
+import { useEntityLinks } from "@/lib/entity-links"
 import { datasourceTypeLabel } from "@/features/datasources/datasource-configs"
 import { Tip } from "@/components/tip"
 import { useEffect, useMemo, useState } from "react"
@@ -198,6 +199,7 @@ export function LineageTab({
   const [adding, setAdding] = useState(false)
   const [removing, setRemoving] = useState<ModelLineage | null>(null)
   const [busy, setBusy] = useState(false)
+  const links = useEntityLinks()
 
   const center = useMemo(() => ({ label: modelName, kind: "mlflow" as const }), [modelName])
   const inputs = useMemo<FlowNode[]>(() => lineage.map((l) => ({
@@ -206,16 +208,16 @@ export function LineageTab({
     kind: "dataset",
     relation: RELATION_LABEL[l.relation_type] ?? l.relation_type,
     description: l.model_version ? `v${l.model_version}` : null,
-    href: `/dashboard/datasets/${l.dataset_id}`,
-  })), [lineage])
+    href: links.dataset(l.dataset_id),
+  })), [lineage, links])
   const outputs = useMemo<FlowNode[]>(() => linked.map((o) => ({
     id: o.name,
     label: o.display_name || o.name,
     kind: "oci",
     relation: OUTPUT_RELATION[o.relation_type] ?? "파생",
     description: o.framework,
-    href: `/dashboard/oci-hub/${encodeURIComponent(o.name)}`,
-  })), [linked])
+    href: links.ociModel(o.name),
+  })), [linked, links])
   // 리니지가 바뀌면 그래프를 다시 그린다 (useNodesState 는 초기값만 쓰므로 key 로 재마운트).
   const graphKey = [...lineage.map((l) => l.id), ...linked.map((o) => o.name)].join(",")
 
@@ -270,7 +272,7 @@ export function LineageTab({
               {lineage.map((l) => (
                 <tr key={l.id}>
                   <td className="px-3 py-2">
-                    <Link href={`/dashboard/datasets/${l.dataset_id}`} className="font-medium text-primary hover:underline">
+                    <Link href={links.dataset(l.dataset_id)} className="font-medium text-primary hover:underline">
                       {l.dataset_name || `데이터셋 ${l.dataset_id}`}
                     </Link>
                     {l.datasource_type && <Badge variant="outline" className="ml-2 font-normal">{datasourceTypeLabel(l.datasource_type)}</Badge>}

@@ -4,12 +4,17 @@
 확장(metadata-sync)이 SQL 에서 추출한 JOIN 키 컬럼쌍(테이블/컬럼 이름)을 받아 해당
 datasource 내 데이터셋/필드로 해석하고, 무방향 정규화 후 빈도(join_count)를 upsert 한다.
 데이터 흐름(lineage)이 아니라 "어떤 컬럼이 어떤 컬럼과 자주 함께 조인되는가"를 집계한다.
+
+수동 데이터셋 원천 매핑(TODO-CAT-001 · CAT-006): 데이터 소스 X 의 경로 P 에 매핑된 수동 데이터셋은 X 의 데이터셋
+``P`` 처럼 해석 대상에 넣는다 — 쿼리 리니지(``lineage_resolve._mapped_rows``)와 같은 규칙이다. 매핑된 테이블은
+수집이 데이터셋을 만들지 않으므로, 그 테이블의 JOIN 은 수동 데이터셋에 붙는다.
 """
 
 from __future__ import annotations
 
 import logging
 from collections import defaultdict
+from dataclasses import dataclass
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -51,6 +56,37 @@ def _upsert_sql(dialect_name: str) -> str:
     return _UPSERT_MYSQL if dialect_name in ("mysql", "mariadb") else _UPSERT_PG
 
 
+@dataclass(frozen=True)
+class _Row:
+    """해석 대상 데이터셋 — id, 소문자 qualified_name(원천 경로), 소문자 이름(마지막 토막)."""
+
+    id: int
+    qn: str
+    nm: str
+
+
+async def _mapped_rows(session: AsyncSession, ds_id: int) -> list[_Row]:
+    """데이터 소스 ``ds_id`` 의 경로에 원천 매핑된 수동 데이터셋 — 그 경로를 qualified_name 처럼 쓴다.
+
+    매핑 테이블이 아직 없는 설치(DDL 미적용)에서는 빈 목록.
+    """
+    try:
+        # savepoint — 실패해도 호출자의 미커밋 변경은 그대로 둔다(lineage_resolve._mapped_rows 와 같다)
+        async with session.begin_nested():
+            rows = (await session.execute(text(
+                "SELECT dataset_id, remote_path FROM catalog_dataset_source_maps WHERE datasource_id = :ds"
+            ), {"ds": ds_id})).fetchall()
+    except Exception as e:  # noqa: BLE001 — 매핑 표가 없는 이전 스키마
+        logger.debug("원천 매핑 조회 생략: %s", e)
+        return []
+    out = []
+    for did, path in rows:
+        qn = (path or "").strip().lower()
+        if qn:
+            out.append(_Row(did, qn, qn.split(".")[-1]))
+    return out
+
+
 async def _resolve_datasource(session: AsyncSession, ref) -> int | None:
     """datasource_id(string) 또는 type 으로 내부 int id 해석. datasource_id 우선.
 
@@ -84,10 +120,11 @@ async def ingest_join_keys(
                        datasource_ref, len(pairs))
         return {"resolved": 0, "skipped": len(pairs), "reason": "datasource not found"}
 
-    ds_rows = (await session.execute(text(
+    ds_rows = [_Row(r.id, r.qn or "", r.nm or "") for r in (await session.execute(text(
         "SELECT id, lower(qualified_name) AS qn, lower(name) AS nm "
         "FROM catalog_datasets WHERE datasource_id = :ds"
-    ), {"ds": ds_id})).fetchall()
+    ), {"ds": ds_id})).fetchall()]
+    ds_rows += await _mapped_rows(session, ds_id)
     by_qn = {r.qn: r.id for r in ds_rows}
     by_name: dict[str, list[int]] = defaultdict(list)
     for r in ds_rows:
@@ -175,10 +212,13 @@ async def reset_relationships(session: AsyncSession, datasource_ref=None) -> int
             return 0
         # 양쪽 데이터셋이 모두 이 datasource 에 속한 관계만 삭제(같은 datasource 범위).
         # 단일 테이블 DELETE 의 별칭(… r)은 구버전 MariaDB 가 지원하지 않아 IN 서브쿼리로 쓴다.
+        # 이 데이터 소스의 경로에 원천 매핑된 수동 데이터셋도 같은 범위로 본다(ingest_join_keys 와 같은 규칙).
         result = await session.execute(text("""
             DELETE FROM catalog_column_relationship
-            WHERE dataset_a_id IN (SELECT id FROM catalog_datasets WHERE datasource_id = :ds)
-              AND dataset_b_id IN (SELECT id FROM catalog_datasets WHERE datasource_id = :ds)
+            WHERE (dataset_a_id IN (SELECT id FROM catalog_datasets WHERE datasource_id = :ds)
+                   OR dataset_a_id IN (SELECT dataset_id FROM catalog_dataset_source_maps WHERE datasource_id = :ds))
+              AND (dataset_b_id IN (SELECT id FROM catalog_datasets WHERE datasource_id = :ds)
+                   OR dataset_b_id IN (SELECT dataset_id FROM catalog_dataset_source_maps WHERE datasource_id = :ds))
         """), {"ds": ds_id})
     else:
         result = await session.execute(text("DELETE FROM catalog_column_relationship"))

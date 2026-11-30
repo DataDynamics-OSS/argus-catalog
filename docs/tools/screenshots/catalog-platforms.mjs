@@ -62,7 +62,7 @@ async function collapseUnassigned(page) {
   }
 }
 async function openDatasources(page, query = '') {
-  await goto(page, `/dashboard/datasources${query}`);
+  await goto(page, `/console/datasources${query}`);
   await tree(page).waitFor();
   await collapseUnassigned(page);
   await page.mouse.move(900, 700);
@@ -268,13 +268,13 @@ await shot(page, `${A}/sync-run-detail`);
 await page.keyboard.press('Escape');
 
 // 메타데이터 수집 화면 — metadata-sync 상태 · 필터 · 실행 표
-await goto(page, '/dashboard/sync-runs');
+await goto(page, '/console/sync-runs');
 await page.getByText(DS_NAME).first().waitFor();
 await page.mouse.move(900, 860);
 await shot(page, `${A}/sync-runs`);
 
 // 동기화 후 데이터셋 목록 — 데이터 소스 필터로 확인
-await goto(page, `/dashboard/datasets?datasource=${encodeURIComponent(ds.datasource_id)}`);
+await goto(page, `/console/datasets?datasource=${encodeURIComponent(ds.datasource_id)}`);
 await page.getByText('shop.orders').first().waitFor();
 await shot(page, `${A}/sync-datasets`);
 
@@ -291,7 +291,7 @@ await page.setViewportSize({ width: 1440, height: 900 });
 await page.waitForTimeout(300);
 
 // 권한 관리 — 기능 권한 표의 데이터 소스 그룹(데이터 소스 관리 · 연결 설정 조회 · 메타데이터 동기화)
-await goto(page, '/dashboard/permissions');
+await goto(page, '/console/permissions');
 {
   const group = page.locator('tr').filter({ hasText: /^\s*데이터 소스\s*3/ }).getByRole('button');
   if ((await group.getAttribute('aria-expanded')) !== 'true') await group.click();

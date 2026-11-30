@@ -1,0 +1,481 @@
+= Metadata Sync — 데이터 소스별 설정
+
+xref:extensions/metadata-sync.adoc[Metadata Sync] 가 지원하는 데이터 소스마다 **설정 예시와 수집 항목**을 정리한 페이지입니다.
+설치 · 실행 · 주기 실행 같은 공통 사용법은 xref:extensions/metadata-sync.adoc[Metadata Sync] 를 먼저 보세요.
+
+== 시작하기 전에
+
+=== 이 페이지 사용법
+
+. 아래 *지원 플랫폼* 표에서 내 데이터 소스를 찾습니다.
+. 해당 플랫폼 절의 설정 예시를 참고해 `config.yml` 의 `datasources.<타입>` 아래에 접속 정보를 넣습니다.
+. `enabled: true` 로 켠 뒤 xref:extensions/metadata-sync.adoc#_실행[Metadata Sync → 실행]을 따라 동기화합니다.
+
+예시 값은 패키지 기본값입니다. 계정·비밀번호는 예시 그대로 쓰지 말고 운영 환경 값으로 바꾸세요.
+`datasource_id` 는 카탈로그에 등록한 데이터 소스의 ID 와 맞춥니다.
+
+=== 지원 플랫폼 (12종)
+
+자동 메타데이터 수집을 지원하는 플랫폼은 모두 12종입니다. 플랫폼마다 연결 방식과 수집 항목이 다릅니다.
+
+[cols="1,2,3"]
+|===
+| 플랫폼 | 연결 방식 | 주요 수집 항목
+
+| MySQL | SQLAlchemy / PyMySQL → `information_schema` | PK · 인덱스 · 파티션 · 엔진 (InnoDB/MyISAM 등). DB = schema.
+| PostgreSQL | SQLAlchemy / psycopg2 → `pg_catalog` | PK · 파티션 키 · 테이블 통계. Greenplum 과 쿼리 패턴 공유.
+| MSSQL | SQLAlchemy / pymssql → `sys.*`, `INFORMATION_SCHEMA` | PK · 파티션 · filegroup.
+| Oracle | SQLAlchemy / oracledb → `ALL_*` dictionary views | PK · 파티션 · tablespace · 테이블 통계. database 개념 없음 — schema = owner.
+| Greenplum | psycopg2 + GP 시스템 카탈로그 | 분산키 · 파티션 (GP6/GP7) · 스토리지 (HEAP/AORO/AOCO).
+| Hive | HMS Thrift (port 9083) 또는 HMS Backend RDBMS 직접 SQL | 테이블 · serde · DDL · 파티션. *두 backend* 모두 동일한 메타데이터 생성.
+| Impala | Cloudera Manager API + Query Profile | 쿼리 이력 · 프로파일 · 리니지 (Hive Metastore 공유 시 메타데이터는 Hive sync 로 처리).
+| Kudu | kudu-python + Kerberos/TLS | Tablet · PK · 인코딩 · 압축. `impala::` 네이밍 파싱.
+| StarRocks | pymysql (MySQL 프로토콜) → `information_schema` + `tables_config` | *Table Model* (DUP_KEYS / AGG_KEYS / UNQ_KEYS / PRI_KEYS) · 분산키 · 파티션 키 · sort key · bucket 수.
+| Trino | trino Python driver (SQLAlchemy dialect) → `information_schema` | Catalog → Schema → Table 순회. `SHOW CREATE TABLE` 보관. *Multi-catalog* 엔진.
+| Iceberg REST | pyiceberg → Iceberg REST Catalog API (Polaris · Nessie · Lakekeeper 등) | Namespace → Table 순회. 컬럼 · partition/sort spec · snapshot · location. 설정 키 `datasources.iceberg-rest` (`iceberg_rest` 도 인식).
+| Iceberg Hadoop | 웨어하우스 디렉터리 직접 읽기 — S3(pyarrow) · WebHDFS · 로컬 경로 | `version-hint.text` → `v<N>.metadata.json`. Iceberg REST 와 같은 항목. 화면(수집 작업)으로만 수집.
+|===
+
+[NOTE]
+====
+*카탈로그가 인식하는 데이터셋 플랫폼 종류는 20+ 종* (xref:catalog/platforms.adoc[]) 인데,
+그 중 *자동 메타데이터 수집을 지원하는 플랫폼이 위 12종* 입니다. 나머지 (Kafka · S3 ·
+Snowflake · BigQuery · Elasticsearch · MongoDB 등) 는 *수동 등록 + AI 메타데이터
+자동 생성* 으로 채우거나 외부 SDK 로 통합합니다.
+====
+
+== MySQL
+
+[source,yaml]
+----
+datasources:
+  mysql:
+    enabled: false
+    datasource_id: "mysql"           # 카탈로그에 등록한 데이터 소스 ID
+    host: "localhost"
+    port: 3306
+    username: "root"
+    password: ""
+    databases: []                    # 화이트리스트 (빈값=전체)
+    exclude_databases: ["information_schema", "mysql", "performance_schema", "sys"]
+    origin: "PROD"
+    schedule:                        # server 모드(deprecated) 내장 스케줄러 전용 — batch 주기는 타이머·cron 이 정함
+      interval_minutes: 60
+      enabled: true
+----
+
+MySQL 은 별도의 schema 개념이 없어서 `qualified_name = database.table` 형태가
+됩니다. 컬럼별로 PK / Unique / 인덱스 종류, 자동 증가 여부, 기본값까지 함께
+수집합니다.
+
+== PostgreSQL
+
+[source,yaml]
+----
+datasources:
+  postgresql:
+    enabled: false
+    datasource_id: "postgresql"
+    host: "localhost"
+    port: 5432
+    database: ""                     # 지정하면 이 DB 하나만 (빈값=아래 목록 기준 전체 순회)
+    username: "postgres"
+    password: ""
+    databases: []                    # 화이트리스트
+    exclude_databases: ["template0", "template1", "postgres"]
+    schemas: []
+    exclude_schemas: ["pg_catalog", "information_schema", "pg_toast"]
+    origin: "PROD"
+    schedule:                        # server 모드(deprecated) 내장 스케줄러 전용 — batch 주기는 타이머·cron 이 정함
+      interval_minutes: 60
+      enabled: true
+----
+
+PostgreSQL 은 cross-database 쿼리가 안 되기 때문에 DB 마다 별도의 SQLAlchemy
+엔진을 만들어 접속합니다. 파티션 테이블 (`pg_partitioned_table`) 의 부모/자식
+관계와 파티션 키도 함께 수집하며, qualified_name 은 `database.schema.table`
+형태입니다.
+
+== MSSQL
+
+[source,yaml]
+----
+datasources:
+  mssql:
+    enabled: false
+    datasource_id: "mssql"
+    host: "localhost"
+    port: 1433
+    database: ""                     # 지정하면 이 DB 하나만 (빈값=아래 목록 기준 전체 순회)
+    username: "sa"
+    password: ""
+    databases: []
+    exclude_databases: ["master", "tempdb", "model", "msdb"]
+    schemas: []
+    exclude_schemas: []              # sys · INFORMATION_SCHEMA 등 시스템 스키마는 항상 제외
+    origin: "PROD"
+    schedule:                        # server 모드(deprecated) 내장 스케줄러 전용 — batch 주기는 타이머·cron 이 정함
+      interval_minutes: 60
+      enabled: true
+----
+
+`sys.partitions` 와 `sys.partition_schemes` 를 통해 파티션과 filegroup 정보를
+수집합니다. qualified_name 은 `database.schema.table` 의 3-part 형태입니다.
+
+== Oracle
+
+[source,yaml]
+----
+datasources:
+  oracle:
+    enabled: false
+    datasource_id: "oracle"
+    host: "localhost"
+    port: 1521
+    service_name: ""                 # 지정하면 service_name 으로 접속 (sid 보다 우선)
+    sid: "ORCL"                      # service_name 이 비었을 때 사용
+    username: "system"
+    password: ""
+    schemas: []                      # 수집 대상 owner 목록
+    exclude_schemas: ["SYS", "SYSTEM", "DBSNMP", "APPQOSSYS", "OUTLN", "XDB",
+                      "WMSYS", "CTXSYS", "MDSYS", "ORDDATA", "ORDSYS", "OLAPSYS"]
+    origin: "PROD"
+    schedule:                        # server 모드(deprecated) 내장 스케줄러 전용 — batch 주기는 타이머·cron 이 정함
+      interval_minutes: 60
+      enabled: true
+----
+
+Oracle 은 *database 개념이 없어서* schema 가 곧 owner 가 되며, qualified_name 은
+`schema.table` 형태입니다. `ALL_TABLES` · `ALL_TAB_COLUMNS` · `ALL_CONS_COLUMNS` ·
+`ALL_PART_TABLES` 딕셔너리 뷰에서 PK, 파티션, tablespace, row 수 추정치를
+수집합니다.
+
+== Greenplum
+
+Greenplum 은 PostgreSQL 프로토콜 (psycopg2 / SQLAlchemy) 로 시스템 카탈로그에
+접속합니다. 여기에 더해 Greenplum 고유의 *분산키 (distribution key)*,
+*파티션키*, *스토리지 포맷* (`HEAP` / `AORO` / `AOCO`) 까지 수집합니다.
+
+GP7 (`pg_partitioned_table`) 과 GP6 (`pg_partition`) 을 모두 지원하며, 어느
+버전인지는 자동으로 감지합니다.
+
+[source,yaml]
+----
+datasources:
+  greenplum:
+    enabled: false
+    datasource_id: "greenplum"
+    host: "localhost"
+    port: 5432
+    database: ""                     # 지정하면 이 DB 하나만 (빈값=아래 목록 기준 전체 순회)
+    username: "gpadmin"
+    password: ""
+    databases: []                    # 화이트리스트 (빈값=전체)
+    exclude_databases: ["template0", "template1", "postgres"]
+    schemas: []
+    exclude_schemas: ["pg_catalog", "information_schema", "gp_toolkit", "pg_toast"]
+    origin: "PROD"
+    schedule:                        # server 모드(deprecated) 내장 스케줄러 전용 — batch 주기는 타이머·cron 이 정함
+      interval_minutes: 60
+      enabled: true
+----
+
+수집 항목:
+
+[cols="2,2,2"]
+|===
+| GP 속성 | Catalog 필드 | 비고
+
+| `relname` | `name` | 테이블명
+| `database.schema.table` | `qualified_name` | 전체 경로
+| `obj_description()` | `description` | 코멘트
+| `pg_roles.rolname` | `owners[].owner_name` | TECHNICAL_OWNER
+| `relkind` → mapping | `table_type` | `r=TABLE`, `p=PARTITIONED_TABLE`, `v=VIEW`, `m=MATERIALIZED_VIEW`, `f=FOREIGN_TABLE`
+| `reloptions` | `storage_format` | HEAP / AORO / AOCO
+| `gp_distribution_policy` | `is_distribution_key` | *GP 전용*
+|===
+
+스토리지 포맷은 `pg_class.reloptions` 의 `appendoptimized` / `orientation` 값을
+보고 자동으로 분류합니다.
+
+* Multi-database 접속 — Greenplum 도 cross-DB 쿼리가 안 되므로 DB 마다 별도 엔진을 생성합니다.
+* 초기 접속 시 `gp_distribution_policy` 존재 여부를 확인해 *vanilla PostgreSQL 은 거부* 합니다.
+
+== Kudu
+
+Kudu 는 `kudu-python` 으로 Kudu master 에 접속합니다. 네이티브 DB 개념이 없어서
+Impala 의 `impala::database.table_name` 네이밍 컨벤션을 파싱해 db 와 table 을
+분리해 냅니다.
+
+[source,yaml]
+----
+datasources:
+  kudu:
+    enabled: false
+    datasource_id: "kudu"
+    master_addresses: "localhost:7051"   # 콤마 구분, 멀티 마스터
+    table_filter: ""
+    default_database: "default"
+    parse_impala_naming: true
+    origin: "PROD"
+    kerberos:
+      enabled: false
+      principal: "kudu/_HOST@EXAMPLE.COM"
+      keytab: "/etc/security/keytabs/kudu.keytab"
+      sasl_protocol_name: "kudu"
+    tls:
+      require_authentication: false
+      encryption_policy: "optional"        # optional | required_remote | required
+      trusted_certificates:
+        - "/etc/security/certs/ca.pem"
+    schedule:                        # server 모드(deprecated) 내장 스케줄러 전용 — batch 주기는 타이머·cron 이 정함
+      interval_minutes: 60
+      enabled: true
+----
+
+테이블 이름 파싱:
+
+[cols="2,1,2"]
+|===
+| Raw | database | table_name
+
+| `impala::mydb.my_table` | `mydb` | `my_table`
+| `impala::my_table` | `default` | `my_table`
+| `my_table` | `default` | `my_table`
+|===
+
+수집하는 속성은 `name`, `qualified_name`, `description`, `owner` (TECHNICAL_OWNER),
+`table_type=TABLE`, `storage_format=KUDU`, 그리고 컬럼별 `nullable` / PK /
+`encoding` / `compression` 입니다. Properties 키로는 `kudu.table_id`,
+`kudu.num_replicas`, `kudu.live_row_count`, `kudu.on_disk_size` 를 담습니다.
+
+== Hive
+
+Hive 는 두 가지 backend 중 하나를 골라 HMS 메타데이터를 수집합니다. 어느 쪽을
+쓰더라도 *동일한 HiveTableMetadata* 객체를 만들어 카탈로그로 전송합니다.
+
+[cols="1,3"]
+|===
+| `datasources.hive.sync_mode` | 동작
+
+| `thrift` (기본)
+| HMS Thrift RPC (port 9083) 에 직접 접속합니다. `metastore_host` · `metastore_port` 로 접속하며, `kerberos.*` 로 Kerberos 인증도 가능합니다.
+| `sql`
+| `metastore_db.*` 에 적은 HMS Backend RDBMS (MySQL · MariaDB · PostgreSQL) 에 SQL 로 직접 질의합니다. *Kerberos 를 우회* 할 수 있어, 보안 정책상 Thrift 포트를 열기 어려운 환경에서 대안으로 쓰기 좋습니다.
+|===
+
+[source,yaml]
+----
+datasources:
+  hive:
+    enabled: true
+    datasource_id: "hive"
+    sync_mode: "thrift"              # thrift | sql
+    # thrift 모드 — HMS Thrift 접속
+    metastore_host: "localhost"
+    metastore_port: 9083
+    kerberos:
+      enabled: false
+      principal: "hive/_HOST@REALM"
+      keytab: "/etc/security/keytabs/hive.service.keytab"
+    # sql 모드 — HMS backend RDBMS 직접 접속
+    metastore_db:
+      type: "mysql"                  # mysql | mariadb | postgresql
+      host: "localhost"
+      port: 3306
+      name: "hive"
+      username: "hive"
+      password: "hive"
+      catalog: "hive"                # HMS 3.x 의 DBS.CTLG_NAME (2.x 는 무시)
+    # 공통
+    databases: []
+    exclude_databases: ["sys", "information_schema"]
+    origin: "PROD"
+    schedule:                        # server 모드(deprecated) 내장 스케줄러 전용 — batch 주기는 타이머·cron 이 정함
+      interval_minutes: 60
+      enabled: true
+----
+
+수집 항목은 테이블, 컬럼, serde, partition, 스토리지 포맷 (Parquet / ORC / Avro /
+TextFile 등), DDL, row 수 추정치입니다.
+
+쿼리 이벤트는 메타데이터와 별개로, xref:extensions/hive.adoc[Hive Query Hook] 이
+Query Service(4620) 의 `/collector/hive/query` 로 비동기 전송합니다.
+
+== Impala
+
+Impala 는 쿼리 이력을 Cloudera Manager API
+(`/api/v\{N\}/clusters/.../impala/queries`) 로 수집하고, *Impala Query Profile* 을
+파싱해 리니지를 추출합니다. 실시간 쿼리는 xref:extensions/impala.adoc[Impala Query Agent]
+가 Query Service(4620) 의 `/collector/impala/query` 로 push 합니다.
+
+[source,yaml]
+----
+datasources:
+  impala:
+    enabled: false
+    datasource_id: ""                # 카탈로그에 등록한 Impala 데이터 소스 ID
+    cloudera_manager:
+      host: "localhost"
+      port: 7180
+      username: "admin"
+      password: "admin"
+      cluster_name: "cluster"
+      service_name: "impala"
+      api_version: 19                # CM API 버전 (/api/v19/...)
+      tls:
+        enabled: false
+        verify: true
+    schedule:                        # server 모드(deprecated) 내장 스케줄러 전용 — batch 주기는 타이머·cron 이 정함
+      interval_minutes: 5
+      enabled: true
+----
+
+`cloudera_manager.*` 는 쿼리 이력을 가져올 CM 접속 정보입니다. 프로파일 병목 분석이 Impala 데몬 웹 UI 에서
+프로파일을 받을 때 쓰는 값은 선택 키 `profile.daemon_http_port`(기본 `25000`) · `profile.daemon_tls_enabled`(기본 `false`) ·
+`profile.fetch_timeout`(기본 `30` 초) 로 바꿀 수 있습니다.
+
+[NOTE]
+====
+Impala 의 *테이블 메타데이터* 자체는 보통 Hive Metastore 를 공유하므로 Hive
+sync 가 처리합니다. 이 모듈은 *쿼리 이력 + 프로파일* 수집에 특화되어 있습니다.
+====
+
+== StarRocks
+
+StarRocks 는 MySQL 프로토콜 (pymysql) 로 접속해 `information_schema` 와
+`tables_config` 를 join 함으로써 StarRocks 고유 속성을 수집합니다.
+
+[source,yaml]
+----
+datasources:
+  starrocks:
+    enabled: false
+    datasource_id: "starrocks"
+    host: "localhost"                # FE 호스트
+    port: 9030                       # FE MySQL 프로토콜 포트
+    username: "root"
+    password: ""
+    databases: []
+    exclude_databases: ["information_schema", "_statistics_", "starrocks_monitor"]
+    origin: "PROD"
+    schedule:                        # server 모드(deprecated) 내장 스케줄러 전용 — batch 주기는 타이머·cron 이 정함
+      interval_minutes: 60
+      enabled: true
+----
+
+StarRocks 고유 수집 항목:
+
+[cols="2,3"]
+|===
+| 속성 | 설명
+
+| Table Model | `DUP_KEYS` · `AGG_KEYS` · `UNQ_KEYS` · `PRI_KEYS`
+| Distribution Key | 해시 분산 키 컬럼
+| Partition Key | 레인지 / 리스트 파티션 키
+| Sort Key | 정렬 키 (Primary Key Table)
+| Bucket 수 | 버킷 분할 수
+| Replication Num | 복제 수
+|===
+
+쿼리 이벤트는 메타데이터와 별개로, xref:extensions/starrocks.adoc[StarRocks Audit Plugin]
+이 Query Service(4620) 의 `/collector/starrocks/query` 로 전송합니다.
+
+== Trino
+
+Trino 는 Trino Python driver (SQLAlchemy dialect) 로 Coordinator 에 접속해
+*Catalog → Schema → Table* 순으로 순회합니다. `SHOW CREATE TABLE` 결과를
+properties 에 보관해 connector 별 파티션·bucket 정보까지 그대로 유지합니다.
+
+[source,yaml]
+----
+datasources:
+  trino:
+    enabled: false
+    datasource_id: "trino"
+    host: "localhost"
+    port: 8080
+    username: "trino"
+    password: ""                     # 비밀번호 인증 시 (빈값=비밀번호 없이 접속)
+    http_scheme: "https"             # http | https
+    catalogs: []                     # 화이트리스트 (빈값=전체)
+    exclude_catalogs: ["system", "jmx"]
+    exclude_schemas: ["information_schema"]
+    origin: "PROD"
+    schedule:                        # server 모드(deprecated) 내장 스케줄러 전용 — batch 주기는 타이머·cron 이 정함
+      interval_minutes: 60
+      enabled: true
+----
+
+Trino 는 *multi-catalog 엔진* 이라서, 각 catalog 가 connector (hive / iceberg /
+mysql / postgresql / delta / kafka 등) 와 매핑됩니다. qualified_name 은
+`catalog.schema.table` 형태입니다. catalog 마다 connector 종류가 properties 에
+기록되므로, 카탈로그 UI 에서 *Trino 를 거쳐 접근하는 외부 시스템* 을 한눈에
+파악할 수 있습니다.
+
+쿼리 이벤트는 메타데이터와 별개로, xref:extensions/trino.adoc[Trino Query Listener]
+가 Query Service(4620) 의 `/collector/trino/query` 로 전송합니다.
+
+== Iceberg REST
+
+Iceberg REST 는 pyiceberg 로 REST Catalog 스펙을 따르는 카탈로그(Polaris · Nessie · Lakekeeper · Tabular 등)에
+접속해 *Namespace → Table* 순으로 순회합니다.
+
+[source,yaml]
+----
+datasources:
+  iceberg-rest:                      # iceberg_rest 로 적어도 인식
+    enabled: false
+    datasource_id: "iceberg-rest"
+    uri: "http://localhost:8181/api/catalog"
+    warehouse: ""                    # 다중 카탈로그(Polaris 등)일 때 카탈로그 이름
+    auth:
+      type: "none"                   # none | oauth2 | bearer
+      credential: ""                 # oauth2: "<client_id>:<secret>"
+      scope: "PRINCIPAL_ROLE:ALL"
+      token: ""                      # bearer 토큰을 직접 쓸 때
+    namespaces: []                   # 화이트리스트 (빈값=전체)
+    exclude_namespaces: []
+    properties: {}                   # s3.endpoint, s3.access-key-id 등 추가 카탈로그/IO 옵션
+    origin: "PROD"
+    schedule:                        # server 모드(deprecated) 내장 스케줄러 전용 — batch 주기는 타이머·cron 이 정함
+      interval_minutes: 60
+      enabled: true
+----
+
+수집 항목은 컬럼, partition spec · sort spec, snapshot, 테이블 location 입니다.
+
+== Iceberg Hadoop
+
+Hadoop Catalog(Spark `type=hadoop` 등)로 만든 Iceberg 테이블은 메타스토어 없이 웨어하우스 경로의 디렉터리 구조가 곧
+카탈로그입니다. pyiceberg 는 Hadoop Catalog 를 지원하지 않으므로 Metadata Sync 가 웨어하우스를 직접 읽습니다.
+
+----
+<warehouse>/<ns>[/<하위 ns>…]/<table>/metadata/version-hint.text   ← 현재 버전 N
+                                     /metadata/v<N>.metadata.json   ← 스키마 · 파티션 · 스냅샷
+----
+
+* *테이블 판정* — `metadata/` 아래에 `*.metadata.json` 이 있는 디렉터리가 테이블, 그 밖의 디렉터리는 네임스페이스(Java `HadoopCatalog` 와 같은 규칙).
+  `.` · `_` 로 시작하는 디렉터리(`_temporary` 등)는 건너뛰고, 웨어하우스 바로 아래 테이블(네임스페이스 없음)은 수집하지 않습니다.
+* *현재 버전* — `version-hint.text` 의 숫자. 없거나 숫자가 아니면 `metadata/` 의 가장 큰 `v<N>`.
+  gzip 압축 메타데이터(`v<N>.gz.metadata.json`, 예전 `v<N>.metadata.json.gz`)도 읽습니다.
+* *저장소* — 웨어하우스 스킴으로 고릅니다.
+** `s3://` · `s3a://` — S3 · MinIO 등(pyarrow). *S3 Endpoint* 를 지정하면 path-style 주소를 씁니다. 키를 비우면 실행 환경의 AWS 자격증명.
+** `hdfs://` — WebHDFS(`LISTSTATUS` · `OPEN`). *WebHDFS URL*(예: `http://namenode:9870`, HttpFS 도 가능)이 필요합니다.
+   단순 인증은 *HDFS User*(`user.name`), Kerberos 는 Principal · Keytab 으로 `kinit` 한 뒤 SPNEGO —
+   선택 패키지 `kerberos`(`pip install 'argus-catalog-metadata-sync[kerberos]'`)와 krb5 클라이언트가 필요합니다.
+   `OPEN` 은 데이터노드로 리다이렉트되므로 Metadata Sync 에서 데이터노드 호스트 이름이 풀려야 합니다.
+** `file://` 또는 절대 경로 — 로컬 · NFS 마운트.
+* 수집 항목과 데이터셋 속성(`iceberg.*`)은 <<_iceberg_rest,Iceberg REST>> 와 같습니다.
+* 카탈로그 화면의 데이터 소스(*Apache Iceberg* → *Hadoop Catalog*)로 등록해 수집합니다. 설정 파일(`config.yml`)의 `datasources` 로는 수집하지 않습니다.
+
+[[fk-lineage]]
+== 공통: FK 리니지
+
+MySQL · PostgreSQL · MSSQL · Oracle 동기화는 테이블의 외래 키(FK)를 카탈로그 리니지로도 등록합니다.
+
+* FK 는 제약 조건 단위로 묶습니다. 복합 FK 한 건은 컬럼 N개를 가진 리니지 한 건이 됩니다.
+* 같은 부모 테이블을 가리키는 FK 가 여럿이면 한 엔트리로 합치고 설명에 `FK <제약 이름>, …` 을 남깁니다.
+* FK 리니지는 테이블마다 바로 등록하지 않고 모았다가 *실행이 끝날 때 한꺼번에* 등록합니다. 부모 테이블이 자식보다 늦게
+  생성되어도 연결이 빠지지 않게 하기 위해서입니다.
+* FK 가 사라진 테이블은 빈 목록으로 등록해 이전 FK 리니지를 지웁니다.

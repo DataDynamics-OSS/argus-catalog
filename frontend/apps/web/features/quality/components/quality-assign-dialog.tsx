@@ -213,6 +213,7 @@ export function QualityAssignDialog({ definition, canManage, onClose, onChanged 
               request={{
                 check_type: definition.check_type, expected_value: definition.expected_value,
                 threshold: sqlFor.threshold, dataset_id: sqlFor.dataset_id, column_name: sqlFor.column_name,
+                domain: definition.category,
               }}
             />
           )}

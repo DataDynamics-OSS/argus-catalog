@@ -184,6 +184,8 @@ class FederatedExportDataset(BaseModel):
     created_at: datetime | None = None
     updated_at: datetime | None = None
     fields: list[FederatedExportField] = Field(default_factory=list)
+    # 배포본(``ai_ready_export.DIST_FIELDS`` 칸) — '배포본' 항목을 노출할 때만. None=비노출 또는 구버전 peer(TODO-096)
+    distributions: list[dict] | None = None
 
 
 class FederatedExportDatasetsResponse(BaseModel):
@@ -292,6 +294,7 @@ class FederatedBrowseDataset(BaseModel):
     qualified_name: str | None = None
     origin: str | None = None
     field_count: int = 0
+    distribution_count: int = 0                # 미러에 저장한 배포본 수(TODO-096) — peer 비노출·표시 해제면 0
     remote_created_at: datetime | None = None
     remote_updated_at: datetime | None = None
     harvested_at: datetime | None = None

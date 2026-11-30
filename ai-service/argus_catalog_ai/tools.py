@@ -41,6 +41,18 @@ class ToolContext:
         with urllib.request.urlopen(req, timeout=30) as resp:
             return json.loads(resp.read())
 
+    def post(self, path: str, payload: dict):
+        """사용자 토큰으로 JSON POST 후 JSON 을 반환한다 — 조회성 API(SQL 참조 대조)에만 쓴다."""
+        logger.debug("카탈로그 API 호출: POST %s", path)
+        req = urllib.request.Request(
+            self.base + path,
+            data=json.dumps(payload).encode(),
+            headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return json.loads(resp.read())
+
 
 # ---------------------------------------------------------------------------
 # 도구 구현 — 반환 dict 는 그대로 LLM 에 들어간다 (간결하게 유지)
@@ -78,7 +90,7 @@ def get_dataset_detail(ctx: ToolContext, dataset_id: int) -> dict:
              "type": f.get("native_type") or f.get("field_type"),
              "nullable": f.get("nullable") == "true",
              "pk": f.get("is_primary_key") == "true",
-             "pii": f.get("pii_type"),
+             "pii": f.get("pii_type"),  # 백엔드 SchemaFieldResponse.pii_type (DEF-AST-001)
              "description": (f.get("description") or "")[:80]}
             for f in (d.get("schema_fields") or [])
         ],
@@ -125,47 +137,130 @@ def get_quality(ctx: ToolContext, dataset_id: int) -> dict:
     }
 
 
-def get_lineage(ctx: ToolContext, dataset_id: int) -> dict:
-    """리니지 — 업스트림(원천)/다운스트림(영향 범위) 관계. ``id`` 는 화면이 미니 그래프·링크에 쓴다."""
-    d = ctx.get(f"/catalog/datasets/{dataset_id}/lineage?depth=1")
-    names = {n["id"]: n["name"] for n in d.get("nodes", [])}
-    upstream, downstream = [], []
-    for e in d.get("edges", []):
-        rel = e.get("relationType") or ""
-        if e.get("target") == dataset_id:
-            upstream.append({"id": e.get("source"), "name": names.get(e.get("source")), "relation": rel})
-        elif e.get("source") == dataset_id:
-            downstream.append({"id": e.get("target"), "name": names.get(e.get("target")), "relation": rel})
+#: 리니지 단계 상한과 한 번에 따라가는 데이터셋 수 상한 — 호출 수 · 컨텍스트를 묶어 둔다(TODO-039).
+LINEAGE_MAX_DEPTH = 3
+LINEAGE_MAX_NODES = 30
+LINEAGE_MAX_CALLS = 12
+_LINEAGE_DIRECTIONS = ("both", "upstream", "downstream")
+
+
+def get_lineage(ctx: ToolContext, dataset_id: int, depth: int = 1, direction: str = "both") -> dict:
+    """리니지 — 업스트림(원천)/다운스트림(영향 범위) 관계. ``id`` 는 화면이 미니 그래프·링크에 쓴다.
+
+    ``depth`` 단계(1~3)까지 ``direction``(both · upstream · downstream) 쪽으로 따라간다. 리니지 API 는 한 단계씩만
+    주므로 단계마다 이웃 데이터셋의 리니지를 다시 읽는다(호출 수 · 데이터셋 수 상한, 넘으면 ``truncated``).
+    각 항목의 ``hop`` 은 대상에서 몇 단계인지, ``via`` 는 대상 쪽으로 한 단계 가까운 데이터셋 id 다.
+    """
+    dataset_id = int(dataset_id)
+    depth = max(1, min(int(depth or 1), LINEAGE_MAX_DEPTH))
+    direction = (direction or "both").lower()
+    if direction not in _LINEAGE_DIRECTIONS:
+        return {"error": f"direction 은 {', '.join(_LINEAGE_DIRECTIONS)} 중 하나입니다."}
+
+    cache: dict[int, dict] = {}
+    truncated = False
+
+    def graph(ds: int) -> dict | None:
+        nonlocal truncated
+        if ds not in cache:
+            if len(cache) >= LINEAGE_MAX_CALLS:
+                truncated = True
+                return None
+            cache[ds] = ctx.get(f"/catalog/datasets/{ds}/lineage?depth=1")
+        return cache[ds]
+
+    names: dict[int, str] = {}
+    statuses: dict[int, str] = {}
+
+    def remember(d: dict) -> None:
+        for n in d.get("nodes", []):
+            names.setdefault(n.get("id"), n.get("name"))
+            if n.get("qualityStatus"):
+                statuses.setdefault(n.get("id"), n.get("qualityStatus"))
+
+    remember(graph(dataset_id) or {})
+
+    def walk(upstream: bool) -> list[dict]:
+        nonlocal truncated
+        found: dict[int, dict] = {}
+        frontier = [dataset_id]
+        for hop in range(1, depth + 1):
+            nxt: list[int] = []
+            for node in frontier:
+                d = graph(node)
+                if d is None:
+                    break
+                remember(d)
+                for e in d.get("edges", []):
+                    near, far = (e.get("target"), e.get("source")) if upstream else (e.get("source"), e.get("target"))
+                    if near != node or far == dataset_id or far in found:
+                        continue
+                    if len(found) >= LINEAGE_MAX_NODES:
+                        truncated = True
+                        break
+                    found[far] = {"id": far, "name": names.get(far), "relation": e.get("relationType") or "",
+                                  "hop": hop, "via": node}
+                    nxt.append(far)
+            frontier = nxt
+            if not frontier:
+                break
+        for item in found.values():
+            item["name"] = item["name"] or names.get(item["id"])
+        return list(found.values())
+
+    upstream = walk(True) if direction in ("both", "upstream") else []
+    downstream = walk(False) if direction in ("both", "downstream") else []
+    shown = {dataset_id} | {d["id"] for d in upstream + downstream}
     quality_warn = [
-        {"name": n["name"], "status": n.get("qualityStatus")}
-        for n in d.get("nodes", [])
-        if n.get("qualityStatus") in ("WARN", "BAD")
+        {"name": names.get(i), "status": statuses[i]}
+        for i in statuses if i in shown and statuses[i] in ("WARN", "BAD")
     ]
-    return {"dataset": {"id": dataset_id, "name": names.get(dataset_id)},
-            "upstream": upstream, "downstream": downstream,
-            "quality_warnings": quality_warn}
+    out = {"dataset": {"id": dataset_id, "name": names.get(dataset_id)},
+           "depth": depth, "direction": direction,
+           "upstream": upstream, "downstream": downstream,
+           "quality_warnings": quality_warn}
+    if truncated:
+        out["truncated"] = True
+    return out
 
 
 def get_glossary_term(ctx: ToolContext, term_name: str) -> dict:
     """용어집(글로서리)에서 비즈니스 용어의 정의를 찾는다.
 
     사용자가 "X 가 무슨 뜻이야?"·"우리 회사에서 Y 는 어떻게 정의돼 있어?"
-    처럼 용어의 의미를 물으면 사용한다. 글로서리는 보통 수십~수백 건이라
-    전체를 받아 이름 부분일치로 상위 3건만 추려 컨텍스트를 작게 유지한다.
+    처럼 용어의 의미를 물으면 사용한다. 전체 목록을 받지 않고 통합 검색 API(키워드 · 의미 검색)로
+    용어를 찾아 이름이 같은 것 → 이름에 들어간 것 → 나머지(검색 순) 순으로 상위 3건만 돌려준다(TODO-039).
+    분류(CATEGORY)는 뺀다. 검색 API 가 실패하면(임베딩 장애 등) 예전처럼 전체 목록에서 이름 부분 일치로 찾는다.
     """
-    data = ctx.get("/catalog/glossary")
     needle = term_name.strip().lower()
-    hits = [
-        g for g in (data or [])
-        if (g.get("term_type") or "TERM") == "TERM"
-        and needle in (g.get("name") or "").lower()
-    ][:3]
+    try:
+        data = ctx.get(f"/catalog/search/unified?q={urllib.parse.quote(term_name.strip())}&limit=1&entity_limit=10")
+        found = [g for g in (data.get("glossary_terms") or [])
+                 if ((g.get("extra") or {}).get("term_type") or "TERM") == "TERM"]
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403, 404):
+            raise
+        logger.warning("용어 검색 실패(HTTP %s) — 전체 목록에서 찾음: %s", e.code, term_name)
+        found = None
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        logger.warning("용어 검색 실패 — 전체 목록에서 찾음: %s (%s)", term_name, e)
+        found = None
+    if found is None:
+        found = [g for g in (ctx.get("/catalog/glossary") or [])
+                 if (g.get("term_type") or "TERM") == "TERM" and needle in (g.get("name") or "").lower()]
+
+    def rank(g: dict) -> int:
+        name = (g.get("name") or "").lower()
+        return 0 if name == needle else 1 if needle and needle in name else 2
+
+    hits = sorted(found, key=rank)[:3]  # sorted 는 안정 정렬 — 같은 순위는 검색 순서 유지
     if not hits:
         # 용어 부재는 정상 — 모델이 "정의 없음"을 답하도록 note 로 알린다
         logger.info("글로서리 용어 없음: %s", term_name)
         return {"terms": [], "note": f"'{term_name}' 에 해당하는 용어가 글로서리에 없습니다."}
+    # id 는 어시스턴트 카드가 용어집 화면(`/console/glossary?term=<id>`)으로 잇는 데 쓴다(TODO-080)
     return {"terms": [
-        {"name": g.get("name"), "description": (g.get("description") or "")[:300]}
+        {"id": g.get("id"), "name": g.get("name"), "description": (g.get("description") or "")[:300]}
         for g in hits
     ]}
 
@@ -239,6 +334,80 @@ def get_quality_rule_recommendations(ctx: ToolContext, dataset_id: int) -> dict:
     ]}
 
 
+def get_dataset_owners(ctx: ToolContext, dataset_id: int) -> dict:
+    """데이터셋의 소유자 · 담당자 — "이 테이블 누구한테 물어봐?"(TODO-039).
+
+    데이터셋 상세의 소유자 목록(이름 · 유형)과 스튜어드 · 연락 이메일 · 등록자를 추린다.
+    """
+    d = ctx.get(f"/catalog/datasets/{dataset_id}")
+    owners = [{"name": o.get("owner_name"), "type": o.get("owner_type")} for o in (d.get("owners") or [])]
+    out = {"id": d.get("id"), "name": d.get("name"), "owners": owners,
+           "steward": d.get("steward"), "contact_email": d.get("contact_email"), "created_by": d.get("created_by")}
+    if not owners and not d.get("steward"):
+        out["note"] = "지정된 소유자 · 스튜어드가 없습니다 — 등록자(created_by)를 참고하세요."
+    return out
+
+
+#: 아직 끝나지 않은 변경 요청 상태 — 반려 · 적용 · 롤백 · 취소 · 종료는 닫힌 것으로 본다.
+OPEN_CR_STATUSES = ("DRAFT", "SUBMITTED", "APPROVING", "APPROVED", "SCHEDULED")
+
+
+def get_change_requests(ctx: ToolContext, dataset_id: int | None = None, limit: int = 10) -> dict:
+    """열린 변경 요청(CR) — 데이터셋을 주면 그 데이터셋 것만, 최근 생성 순 ``limit`` 건(TODO-039).
+
+    "이 테이블에 진행 중인 변경 있어?"·"결재 중인 변경 요청 보여 줘" 같은 질문에 쓴다.
+    """
+    limit = max(1, min(int(limit or 10), 20))
+    path = "/changes" + (f"?dataset_id={int(dataset_id)}" if dataset_id is not None else "")
+    rows = [c for c in (ctx.get(path) or []) if c.get("status") in OPEN_CR_STATUSES]
+    rows.sort(key=lambda c: c.get("created_at") or "", reverse=True)
+    items = [
+        {"id": c.get("id"), "code": c.get("cr_code"), "title": c.get("title"), "status": c.get("status"),
+         "change_type": c.get("change_type"), "priority": c.get("priority"),
+         "dataset_id": c.get("dataset_id"), "dataset_name": c.get("dataset_name"),
+         "requested_by": c.get("requested_by"), "created_at": c.get("created_at"),
+         "scheduled_at": c.get("scheduled_at")}
+        for c in rows[:limit]
+    ]
+    out = {"open_count": len(rows), "change_requests": items}
+    if not rows:
+        out["note"] = "열린 변경 요청이 없습니다."
+    return out
+
+
+_ALERT_STATUSES = ("OPEN", "ACKNOWLEDGED", "RESOLVED", "DISMISSED")
+
+
+def get_recent_alerts(ctx: ToolContext, dataset_id: int | None = None, status: str | None = None,
+                      limit: int = 10) -> dict:
+    """최근 알림 — 스키마 변경 · 품질 실패 등. 데이터셋 · 상태(OPEN 등)로 거를 수 있다(TODO-039).
+
+    "요즘 이 테이블에 무슨 알림 떴어?"·"안 닫힌 알림 있어?" 같은 질문에 쓴다. 최신 순 ``limit`` 건.
+    """
+    limit = max(1, min(int(limit or 10), 20))
+    q = {"page": 1, "page_size": limit}
+    if dataset_id is not None:
+        q["dataset_id"] = int(dataset_id)
+    if status:
+        status = status.upper()
+        if status not in _ALERT_STATUSES:
+            return {"error": f"status 는 {', '.join(_ALERT_STATUSES)} 중 하나입니다."}
+        q["status"] = status
+    data = ctx.get("/alerts?" + urllib.parse.urlencode(q)) or {}
+    items = [
+        {"id": a.get("id"), "type": a.get("alert_type"), "severity": a.get("severity"), "status": a.get("status"),
+         "summary": (a.get("change_summary") or "")[:200],
+         "dataset_id": a.get("source_dataset_id"), "dataset_name": a.get("source_dataset_name"),
+         "affected_dataset_name": a.get("affected_dataset_name"), "rule_name": a.get("rule_name"),
+         "created_at": a.get("created_at")}
+        for a in (data.get("items") or [])[:limit]
+    ]
+    out = {"total": data.get("total", len(items)), "alerts": items}
+    if not items:
+        out["note"] = "조건에 맞는 알림이 없습니다."
+    return out
+
+
 # SQL 검증 — quality 배치의 SELECT-only 가드와 동일한 2차 방어선
 _FORBIDDEN_SQL = re.compile(
     r"\b(insert|update|delete|drop|alter|create|truncate|grant|revoke|merge|call|exec|execute)\b",
@@ -251,30 +420,75 @@ _SQL_LITERAL_OR_COMMENT = re.compile(
     r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|`[^`]*`|--[^\n]*|/\*.*?\*/", re.S)
 
 
-def validate_sql(ctx: ToolContext, sql: str) -> dict:
-    """생성한 SQL 의 안전성 자가 점검 — SELECT/WITH 단일 문장만 통과.
-
-    주석·문자열 값·인용 식별자를 지운 뒤 다중 문장·선두 키워드·변경 키워드를 차례로 검사한다.
-
-    어시스턴트가 SQL 을 사용자에게 제시하기 전에 스스로 호출하도록
-    시스템 프롬프트에서 유도한다 (실행 기능은 없음 — 검증만).
-    """
+def _check_safety(sql: str) -> str | None:
+    """조회 전용 단일 문장인지 — 어긋나면 사유, 통과하면 None."""
     # 주석·문자열 값·인용 식별자를 한 번에 지운다 — 값 속 'delete'·';' 를 문장으로 오인하지 않게 (DEF-039).
     # 문자열은 빈 값('')으로 남겨 문장 구조는 유지한다.
     stripped = _SQL_LITERAL_OR_COMMENT.sub(
         lambda m: "''" if m.group(0)[0] in "'\"`" else " ", sql)
     stripped = stripped.strip().rstrip(";").strip()
     if not stripped:
-        return {"valid": False, "reason": "SQL 이 비어 있습니다"}
+        return "SQL 이 비어 있습니다"
     if ";" in stripped:
-        return {"valid": False, "reason": "다중 문장(;)은 허용되지 않습니다"}
+        return "다중 문장(;)은 허용되지 않습니다"
     head = stripped.split(None, 1)[0].lower()
     if head not in ("select", "with"):
-        return {"valid": False, "reason": "SELECT/WITH 조회 쿼리만 허용됩니다"}
+        return "SELECT/WITH 조회 쿼리만 허용됩니다"
     m = _FORBIDDEN_SQL.search(stripped)
     if m:
-        return {"valid": False, "reason": f"허용되지 않는 키워드: {m.group(1)}"}
-    return {"valid": True, "reason": "통과"}
+        return f"허용되지 않는 키워드: {m.group(1)}"
+    return None
+
+
+def _missing_reason(missing_tables: list[str], missing_columns: list[dict]) -> str:
+    parts = []
+    if missing_tables:
+        parts.append("카탈로그에 없는 테이블: " + ", ".join(missing_tables))
+    if missing_columns:
+        cols = [f"{c['table']}.{c['column']}" if c.get("table") else str(c.get("column")) for c in missing_columns]
+        parts.append("스키마에 없는 컬럼: " + ", ".join(cols))
+    return " · ".join(parts) + " — search_datasets · get_dataset_detail 로 실제 이름을 확인해 고치세요"
+
+
+def validate_sql(ctx: ToolContext | None, sql: str) -> dict:
+    """생성한 SQL 자가 점검 — ① 조회 전용 단일 문장(SELECT/WITH)인지 ② 쓰인 테이블 · 컬럼이 카탈로그에 있는지.
+
+    ①은 주석·문자열 값·인용 식별자를 지운 뒤 다중 문장·선두 키워드·변경 키워드를 차례로 검사한다.
+    ②는 백엔드 ``POST /ai/sql/references``(sqlglot 파싱)로 대조한다(TODO-038) — 없는 테이블 · 컬럼이 있으면
+    ``valid=false`` 와 ``missing_tables`` · ``missing_columns`` 를 돌려준다. 대조를 못 하면(옛 백엔드 · 연결 실패)
+    ①의 결과만 내고 ``catalog_checked=false`` 로 알린다.
+
+    어시스턴트가 SQL 을 사용자에게 제시하기 전에 스스로 호출하도록
+    시스템 프롬프트에서 유도한다 (실행 기능은 없음 — 검증만).
+    """
+    reason = _check_safety(sql)
+    if reason:
+        return {"valid": False, "reason": reason}
+    if ctx is None:
+        return {"valid": True, "reason": "통과"}
+    try:
+        ref = ctx.post("/ai/sql/references", {"sql": sql}) or {}
+    except urllib.error.HTTPError as e:
+        logger.warning("SQL 카탈로그 대조 실패: HTTP %s", e.code)
+        return {"valid": True, "reason": "통과", "catalog_checked": False,
+                "note": f"카탈로그 대조를 하지 못했습니다(HTTP {e.code}) — 테이블 · 컬럼 이름은 확인되지 않았습니다."}
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        logger.warning("SQL 카탈로그 대조 실패: %s", e)
+        return {"valid": True, "reason": "통과", "catalog_checked": False,
+                "note": "카탈로그 대조를 하지 못했습니다 — 테이블 · 컬럼 이름은 확인되지 않았습니다."}
+    missing_tables = [str(t) for t in ref.get("missing_tables") or []]
+    missing_columns = [c for c in ref.get("missing_columns") or [] if isinstance(c, dict) and c.get("column")]
+    # 화면 카드가 데이터셋 링크를 그리도록 찾은 테이블의 첫 데이터셋 id 를 함께 준다
+    tables = [{"name": t.get("name"), "dataset_id": ((t.get("datasets") or [{}])[0]).get("id")}
+              for t in ref.get("tables") or [] if t.get("found")]
+    out = {"valid": not (missing_tables or missing_columns), "reason": "통과",
+           "catalog_checked": True, "columns_checked": bool(ref.get("columns_checked")), "tables": tables}
+    if missing_tables or missing_columns:
+        out.update(reason=_missing_reason(missing_tables, missing_columns),
+                   missing_tables=missing_tables, missing_columns=missing_columns)
+    if ref.get("note"):
+        out["note"] = ref["note"]
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -351,10 +565,16 @@ TOOLS: dict[str, dict] = {
             "type": "function",
             "function": {
                 "name": "get_lineage",
-                "description": "데이터셋의 리니지(원천/영향 범위)와 업스트림 품질 경고를 조회한다. 데이터 출처나 변경 영향 질문에 사용.",
+                "description": "데이터셋의 리니지(원천/영향 범위)와 품질 경고를 조회한다. 데이터 출처나 변경 영향 질문에 사용. "
+                               "여러 단계 떨어진 원천·영향까지 보려면 depth 를, 한쪽만 보려면 direction 을 준다.",
                 "parameters": {
                     "type": "object",
-                    "properties": {"dataset_id": {"type": "integer"}},
+                    "properties": {
+                        "dataset_id": {"type": "integer"},
+                        "depth": {"type": "integer", "description": "따라갈 단계 수 1~3 (기본 1)"},
+                        "direction": {"type": "string", "enum": ["both", "upstream", "downstream"],
+                                      "description": "upstream=원천만, downstream=영향 범위만, both=양쪽(기본)"},
+                    },
                     "required": ["dataset_id"],
                 },
             },
@@ -405,13 +625,67 @@ TOOLS: dict[str, dict] = {
             },
         },
     },
+    "get_dataset_owners": {
+        "fn": get_dataset_owners,
+        "schema": {
+            "type": "function",
+            "function": {
+                "name": "get_dataset_owners",
+                "description": "데이터셋의 소유자·스튜어드·연락처·등록자를 조회한다. 누가 담당하는지·누구에게 물어볼지 질문에 사용.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"dataset_id": {"type": "integer", "description": "search_datasets 결과의 id"}},
+                    "required": ["dataset_id"],
+                },
+            },
+        },
+    },
+    "get_change_requests": {
+        "fn": get_change_requests,
+        "schema": {
+            "type": "function",
+            "function": {
+                "name": "get_change_requests",
+                "description": "아직 끝나지 않은 변경 요청(작성 중·결재 중·승인·예약)을 최근 순으로 조회한다. "
+                               "dataset_id 를 주면 그 데이터셋 것만. 진행 중인 변경·결재 질문에 사용.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "dataset_id": {"type": "integer", "description": "search_datasets 결과의 id (생략하면 전체)"},
+                        "limit": {"type": "integer", "description": "결과 수 (기본 10, 최대 20)"},
+                    },
+                },
+            },
+        },
+    },
+    "get_recent_alerts": {
+        "fn": get_recent_alerts,
+        "schema": {
+            "type": "function",
+            "function": {
+                "name": "get_recent_alerts",
+                "description": "최근 알림(스키마 변경·품질 실패 등)을 최신 순으로 조회한다. dataset_id·status 로 거를 수 있다. "
+                               "최근 무슨 일이 있었는지·안 닫힌 알림 질문에 사용.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "dataset_id": {"type": "integer", "description": "search_datasets 결과의 id (생략하면 전체)"},
+                        "status": {"type": "string", "enum": ["OPEN", "ACKNOWLEDGED", "RESOLVED", "DISMISSED"],
+                                   "description": "알림 상태 (생략하면 전체)"},
+                        "limit": {"type": "integer", "description": "결과 수 (기본 10, 최대 20)"},
+                    },
+                },
+            },
+        },
+    },
     "validate_sql": {
         "fn": validate_sql,
         "schema": {
             "type": "function",
             "function": {
                 "name": "validate_sql",
-                "description": "작성한 SQL 이 안전한 조회(SELECT 단일 문장)인지 검증한다. 사용자에게 SQL 을 제시하기 전에 호출할 것.",
+                "description": "작성한 SQL 이 안전한 조회(SELECT 단일 문장)인지, 쓴 테이블·컬럼이 카탈로그에 실제로 있는지 검증한다. "
+                               "사용자에게 SQL 을 제시하기 전에 호출하고, 없는 테이블·컬럼이 나오면 고쳐서 다시 검증할 것.",
                 "parameters": {
                     "type": "object",
                     "properties": {"sql": {"type": "string"}},

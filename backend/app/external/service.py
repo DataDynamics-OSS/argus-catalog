@@ -177,36 +177,11 @@ async def _resolve_dataset_id(
     result = await session.execute(select(Dataset.id, Dataset.urn).where(Dataset.urn == identifier))
     row = result.first()
 
-    # 폴백 1: 환경 suffix(`...DEV.dataset`) 제거 후 재매칭 (구 URN 호환)
-    if row is None:
-        from app.catalog.service import strip_env_urn
-        normalized = strip_env_urn(identifier)
-        if normalized != identifier:
-            result = await session.execute(
-                select(Dataset.id, Dataset.urn).where(Dataset.urn == normalized)
-            )
-            row = result.first()
-            if row is not None:
-                logger.debug("환경 suffix 제거 URN 으로 매칭: urn=%s normalized=%s", identifier, normalized)
-
-    # 폴백 2: URN alias 테이블 (구 URN → dataset)
-    if row is None:
-        from app.catalog.models import DatasetUrnAlias
-        result = await session.execute(
-            select(Dataset.id, Dataset.urn)
-            .join(DatasetUrnAlias, DatasetUrnAlias.dataset_id == Dataset.id)
-            .where(DatasetUrnAlias.old_urn == identifier)
-        )
-        row = result.first()
-        if row is not None:
-            logger.debug("URN alias 로 매칭: old_urn=%s dataset_id=%d", identifier, row[0])
-
     if row is None:
         logger.debug("URN 해석 실패(데이터셋 없음): urn=%s", identifier)
         return None
 
     # URN→ID 매핑을 캐시 (가볍고 수명이 김)
-    # 정규 URN 도 함께 저장 — 캐시 적중 시에도 입력(옛/별칭) URN 이 아닌 정규 URN 을 돌려준다
     await cache.put(mapping_key, {"dataset_id": row[0], "urn": row[1]})
     _remember_urn(row[0], row[1], identifier)
     return (row[0], row[1])
@@ -379,6 +354,7 @@ async def _build_avro_schema(session: AsyncSession, dataset_id: int) -> dict | N
     result = await session.execute(
         select(
             Dataset.id,
+            Dataset.urn,
             Dataset.name,
             Dataset.qualified_name,
             Dataset.description,
@@ -431,17 +407,15 @@ async def _build_avro_schema(session: AsyncSession, dataset_id: int) -> dict | N
             field["doc"] = s.description
         avro_fields.append(field)
 
-    # qualified_name 은 ``{datasource_id}.{path}`` 형식. datasource_id 를 prefix 로 떼어
-    # 내고 나머지를 path 로 본다. UI 의 AvroSchemaCard 와 동일한 통일된 표기:
-    #   - namespace = datasource_id 를 Avro 이름 규칙으로 (``mysql-19d0…`` → ``mysql_19d0…``)
-    #   - name      = path 를 Avro 이름 규칙으로 (``.`` 등 → ``_``)
-    # 데이터소스 ID 에는 항상 ``-`` 가 있어, 그대로 쓰면 Java Avro·fastavro 가 스키마를 거부했다(DEF-040).
-    qn = row.qualified_name or row.name or ""
-    datasource_id_str = row.datasource_id_str or ""
-    prefix = f"{datasource_id_str}."
-    path = qn[len(prefix):] if datasource_id_str and qn.startswith(prefix) else qn
+    # UI 의 AvroSchemaCard 와 같은 표기(design/urn-design.md):
+    #   - namespace = URN 범위(카탈로그 키)를 Avro 이름 규칙으로 (``sakila-mysql`` → ``sakila_mysql``)
+    #   - name      = 경로(qualified_name)를 Avro 이름 규칙으로 (``.`` 등 → ``_``)
+    # 키에는 ``-`` 가 있을 수 있어, 그대로 쓰면 Java Avro·fastavro 가 스키마를 거부했다(DEF-040).
+    from app.core.urn import try_parse
+    parsed = try_parse(row.urn)
+    path = row.qualified_name or row.name or ""
+    namespace = avro_namespace((parsed.catalog_key if parsed else None) or row.datasource_id_str or "")
     record_name = avro_name(path or row.name or "")
-    namespace = avro_namespace(datasource_id_str)
 
     return {
         "type": "record",
@@ -600,9 +574,12 @@ async def _build_metadata(session: AsyncSession, dataset_id: int) -> dict | None
     ai_ready_summary = None
     try:
         from app.catalog import ai_ready_check
+        from app.ratings import service as ratings_service
 
         check = await ai_ready_check.evaluate_dataset(session, dataset_id)
         if check is not None:
+            # 이용자 평가는 평균 · 평가 수만 싣는다 — 사용 사례 본문은 사용자 글이라 내보내지 않는다(TODO-AIR-001)
+            rating = await ratings_service.summary(session, dataset_id)
             ai_ready_summary = {
                 "ready": check["min_requirements"]["met"]
                 and not [i for i in check["items"] if i["level"] == "REQUIRED" and i["status"] not in ("PASS", "NA")],
@@ -613,6 +590,7 @@ async def _build_metadata(session: AsyncSession, dataset_id: int) -> dict | None
                     {"key": i["key"], "status": i["status"], "reason": i["evidence"]}
                     for i in check["items"] if i["level"] == "REQUIRED" and i["status"] not in ("PASS", "NA")
                 ],
+                "rating": {"average": rating.average, "count": rating.count},
             }
     except Exception:  # noqa: BLE001 — 점검 모듈 오류가 외부 메타데이터 API 를 깨지 않게
         logger.exception("외부 메타데이터의 AI-Ready 요약 계산 실패: dataset_id=%d", dataset_id)

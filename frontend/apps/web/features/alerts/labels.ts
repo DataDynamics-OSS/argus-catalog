@@ -22,6 +22,7 @@ export const STATUS_TONE: Record<string, StatusTone> = {
 export const ALERT_TYPE_LABEL: Record<string, string> = {
   SCHEMA_CHANGE: "스키마 변경",
   QUALITY_FAILED: "품질 진단 실패",
+  QUALITY_JOB_FAILED: "품질 진단 작업 실패·오류율 초과",
   MCP_POLICY_DRIFT: "MCP 정책 위반·드리프트",
   MCP_SECURITY_WARNING: "MCP 보안 경고",
   SYNC_FAILED: "수집 실패",
@@ -46,6 +47,7 @@ export const TRIGGER_LABEL: Record<string, string> = {
   COLUMN_WATCH: "컬럼 감시",
   MAPPING_BROKEN: "매핑 컬럼 변경",
   QUALITY_FAILED: "품질 진단 실패",
+  QUALITY_JOB_FAILED: "품질 진단 작업 실패·오류율 초과",
   MCP_POLICY_DRIFT: "MCP 정책 위반·드리프트",
   MCP_SECURITY_WARNING: "MCP 보안 경고",
   SYNC_FAILED: "수집 실패",

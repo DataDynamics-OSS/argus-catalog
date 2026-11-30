@@ -46,6 +46,7 @@ from app.catalog.schemas import (
     SyncSettingsResponse,
     SyncSettingsUpdate,
 )
+from app.core import urn as urn_mod
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -166,6 +167,11 @@ async def get_settings(session: AsyncSession, datasource_id: int) -> SyncSetting
         nested_containers=ds.type in NESTED_CONTAINER_TYPES,
         updated_by=row.updated_by if row else None,
         updated_at=row.updated_at if row else None,
+        # 도입 전 행(범위 · 예약 변경자를 따로 남기지 않던 때)은 범위 쪽을 마지막 변경으로 보인다(예전 화면과 같음)
+        scope_updated_by=(row.scope_updated_by or (None if row.scope_updated_at else row.updated_by)) if row else None,
+        scope_updated_at=(row.scope_updated_at or row.updated_at) if row else None,
+        schedule_updated_by=row.schedule_updated_by if row else None,
+        schedule_updated_at=row.schedule_updated_at if row else None,
         schedule_enabled=bool(row and row.schedule_enabled),
         schedule_interval_minutes=row.schedule_interval_minutes if row else None,
         next_scheduled_at=nxt,
@@ -188,6 +194,7 @@ async def save_schedule(session: AsyncSession, datasource_id: int, req: SyncSche
     if req.interval_minutes is not None:
         row.schedule_interval_minutes = req.interval_minutes
     row.updated_by = username
+    row.schedule_updated_by, row.schedule_updated_at = username, _utcnow()
     await session.commit()
     await session.refresh(row)
     _schedule_backoff.pop(datasource_id, None)
@@ -212,10 +219,11 @@ async def save_settings(session: AsyncSession, datasource_id: int, req: SyncSett
         session.add(row)
     row.scope_json = req.scope.model_dump_json(exclude_none=True) if req.scope else None
     row.updated_by = username
+    row.scope_updated_by, row.scope_updated_at = username, _utcnow()
     removed = 0
     if req.remove_outside and req.scope is not None:
         outside = [d for d in await _synced_datasets(session, ds)
-                   if not _covered(req.scope, ds.type, ds.datasource_id, d.urn)]
+                   if not _covered(req.scope, ds.type, d.urn)]
         if outside:
             await session.execute(update(Dataset).where(Dataset.id.in_([d.id for d in outside]))
                                   .values(status="removed"))
@@ -229,6 +237,7 @@ async def save_settings(session: AsyncSession, datasource_id: int, req: SyncSett
     if req.scope is None and row.schedule_enabled:
         # 범위를 지우면 예약도 끈다 — 범위 없는 수집은 막혀 있어 예약이 매번 실패한다
         row.schedule_enabled = False
+        row.schedule_updated_by, row.schedule_updated_at = username, _utcnow()
         await session.commit()
         await session.refresh(row)
     resp = await get_settings(session, datasource_id)
@@ -240,30 +249,29 @@ async def save_settings(session: AsyncSession, datasource_id: int, req: SyncSett
 # 데이터셋 ↔ 컨테이너 (범위 밖 데이터셋·탐색 화면의 수집 건수)
 # ---------------------------------------------------------------------------
 
-def split_of(ds_type: str, datasource_key: str, urn: str) -> tuple[str | None, str | None]:
-    """데이터셋 URN(``{key}.{qualified}.dataset``) → (수집 범위 컨테이너, 컨테이너 안 상대 이름). 해석 못 하면 (None, None).
+def split_of(ds_type: str, urn: str) -> tuple[str | None, str | None]:
+    """데이터셋 URN → (수집 범위 컨테이너, 컨테이너 안 상대 이름). 해석 못 하면 (None, None).
 
+    경로 단계(design/urn-design.md 3장)에서 컨테이너를 정한다.
     - Trino: ``catalog.schema.table`` → (카탈로그, ``schema.table``)
     - MS-SQL: ``db.schema.table`` → (데이터베이스, ``schema.table``) — 스키마는 고르지 않는 중간 단계
-    - Greenplum: ``db.schema.table`` → (스키마, 테이블) — 접속 DB 하나가 대상
-    - 그 밖: (테이블을 뺀 나머지, 테이블) — Iceberg 는 중첩 네임스페이스 전체, MySQL·Hive 는 DB, PostgreSQL·Oracle 은 스키마
+    - PostgreSQL · Greenplum: ``db.schema.table`` → (스키마, 테이블) — 접속 데이터베이스 하나가 대상
+    - 그 밖: (테이블을 뺀 나머지, 테이블) — Iceberg 는 중첩 네임스페이스 전체, MySQL·Hive 는 DB, Oracle 은 스키마
     """
-    prefix, suffix = f"{datasource_key}.", ".dataset"
-    if not (urn.startswith(prefix) and urn.endswith(suffix)):
+    u = urn_mod.try_parse(urn)
+    if u is None or u.kind != urn_mod.DATASET or len(u.segments) < 2:
         return None, None
-    parts = urn[len(prefix):-len(suffix)].split(".")
-    if len(parts) < 2:
-        return None, None
+    parts = list(u.segments)
     if ds_type in ("trino", "mssql"):
         return parts[0], ".".join(parts[1:])
-    if ds_type == "greenplum":
+    if ds_type in ("postgresql", "greenplum"):
         return (parts[1], ".".join(parts[2:])) if len(parts) >= 3 else (None, None)
     return ".".join(parts[:-1]), parts[-1]
 
 
-def container_of(ds_type: str, datasource_key: str, urn: str) -> str | None:
+def container_of(ds_type: str, urn: str) -> str | None:
     """데이터셋 URN → 수집 범위 컨테이너(점 표기). 해석 못 하면 None."""
-    return split_of(ds_type, datasource_key, urn)[0]
+    return split_of(ds_type, urn)[0]
 
 
 def scope_excludes(scope: SyncScope, container: str | None, rel: str) -> bool:
@@ -300,8 +308,8 @@ def scope_allows(scope: SyncScope, container: str | None, rel: str | None) -> bo
     return found and tables is not None and rel.lower() in tables
 
 
-def _covered(scope: SyncScope, ds_type: str, datasource_key: str, urn: str) -> bool:
-    return scope_allows(scope, *split_of(ds_type, datasource_key, urn))
+def _covered(scope: SyncScope, ds_type: str, urn: str) -> bool:
+    return scope_allows(scope, *split_of(ds_type, urn))
 
 
 async def _synced_datasets(session: AsyncSession, ds: Datasource) -> list[Dataset]:
@@ -318,12 +326,12 @@ async def preview_scope(session: AsyncSession, datasource_id: int, scope: SyncSc
     synced = await _synced_datasets(session, ds)
     if scope is None:
         return SyncScopePreview(outside_count=0, in_scope_count=len(synced))
-    outside = [d for d in synced if not _covered(scope, ds.type, ds.datasource_id, d.urn)]
+    outside = [d for d in synced if not _covered(scope, ds.type, d.urn)]
     # 범위 밖이 된 곳 — 컨테이너가 통째로 빠졌으면 컨테이너, 일부 테이블만 빠졌으면(고르지 않음·제외 패턴) "컨테이너.테이블"
     included = {".".join(i.path) for i in scope.include}
     labels: set[str] = set()
     for d in outside:
-        container, rel = split_of(ds.type, ds.datasource_id, d.urn)
+        container, rel = split_of(ds.type, d.urn)
         if container is None:
             continue
         labels.add(f"{container}.{rel}" if scope.include_all or container in included else container)
@@ -430,7 +438,7 @@ async def browse(session: AsyncSession, datasource_id: int, path: list[str], q: 
         select(Dataset.urn, Dataset.status).where(Dataset.datasource_id == ds.id, Dataset.is_synced == "true")
     )).all()
     for urn, status in rows:
-        c, rel = split_of(ds.type, ds.datasource_id, urn)
+        c, rel = split_of(ds.type, urn)
         if c is not None:
             idx = 0 if status == "active" else 1
             counts.setdefault(c, [0, 0])[idx] += 1
@@ -476,9 +484,11 @@ def _response(run: DatasourceSyncRun, ds: Datasource | None, now: datetime | Non
     return SyncRunResponse(
         id=run.id, datasource_id=run.datasource_id, datasource_key=ds.datasource_id if ds else None,
         datasource_name=ds.name if ds else None, datasource_type=ds.type if ds else None,
-        trigger_type=run.trigger_type, executor=run.executor, scope=_scope_from_json(run.scope_json),
+        trigger_type=run.trigger_type, scope_override=bool(run.scope_override),
+        executor=run.executor, scope=_scope_from_json(run.scope_json),
         status=run.status, phase=run.phase, current_target=run.current_target,
         progress_done=run.progress_done or 0, progress_total=run.progress_total,
+        listing_done=run.listing_done, listing_total=run.listing_total,
         created_count=run.created_count or 0, updated_count=run.updated_count or 0,
         removed_count=run.removed_count or 0, failed_count=run.failed_count or 0,
         skipped_count=run.skipped_count or 0,
@@ -636,15 +646,15 @@ async def start_run(session: AsyncSession, datasource_id: int, scope_override: S
         raise SyncRunError("이 데이터 소스는 예전 동기화 API 로 동기화 중입니다. 끝난 뒤 다시 수집하세요.", 409)
 
     run = DatasourceSyncRun(
-        datasource_id=datasource_id, trigger_type=trigger_type, executor=executor,
+        datasource_id=datasource_id, trigger_type=trigger_type, executor=executor, scope_override=scope_override is not None,
         scope_json=scope.model_dump_json(exclude_none=True), status="QUEUED", requested_by=username,
         queued_at=_utcnow(), heartbeat_at=_utcnow(),
     )
     session.add(run)
     await session.commit()
     await session.refresh(run)
-    logger.info("수집 시작: run=%d datasource=%s type=%s executor=%s by=%s",
-                run.id, ds.datasource_id, ds.type, executor, username)
+    logger.info("수집 시작: run=%d datasource=%s type=%s executor=%s by=%s once=%s",
+                run.id, ds.datasource_id, ds.type, executor, username, scope_override is not None)
 
     if executor == "BUILTIN":
         task = asyncio.create_task(_run_builtin(run.id))
@@ -786,6 +796,8 @@ async def apply_report(session: AsyncSession, run_id: int, report: SyncRunReport
     run.current_target = (report.current_target or None) and report.current_target[:500]
     run.progress_done = report.progress_done
     run.progress_total = report.progress_total
+    if report.listing_done is not None or report.listing_total is not None:
+        run.listing_done, run.listing_total = report.listing_done, report.listing_total
     run.created_count, run.updated_count = report.created, report.updated
     run.removed_count, run.failed_count = report.removed, report.failed
     run.skipped_count = report.skipped
@@ -1063,22 +1075,25 @@ async def purge_old_runs(session: AsyncSession, retention_days: int | None = Non
 async def sync_monitor_loop() -> None:
     """lifespan 에서 기동 — 1분마다 응답 없음 판정·예약 수집, 10분마다 SYNC_STALE, 1시간마다 이력 정리."""
     from app.core.database import async_session
+    from app.core.job_lock import job_lock
 
     logger.info("수집 실행 점검 루프 시작 (tick=%ds)", MONITOR_TICK_SECONDS)
     last_stale = last_purge = 0.0
     loop = asyncio.get_running_loop()
     while True:
         try:
-            async with async_session() as session:
-                await finalize_stale(session)
-                await run_due_schedules(session)
-                now = loop.time()
-                if now - last_stale >= STALE_CHECK_SECONDS:
-                    last_stale = now
-                    await evaluate_stale_alerts(session)
-                if now - last_purge >= PURGE_SECONDS:
-                    last_purge = now
-                    await purge_old_runs(session)
+            # 프로세스가 여럿이면 잠금을 잡은 하나만 이 회차를 돈다(예약 수집을 두 번 시작하지 않게)
+            async with job_lock("sync_monitor") as got, async_session() as session:
+                if got:
+                    await finalize_stale(session)
+                    await run_due_schedules(session)
+                    now = loop.time()
+                    if now - last_stale >= STALE_CHECK_SECONDS:
+                        last_stale = now
+                        await evaluate_stale_alerts(session)
+                    if now - last_purge >= PURGE_SECONDS:
+                        last_purge = now
+                        await purge_old_runs(session)
         except asyncio.CancelledError:
             logger.info("수집 실행 점검 루프 중지됨")
             raise

@@ -17,7 +17,7 @@ import re
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,6 +27,8 @@ from app.catalog.schemas import (
     CatalogStats,
     ColumnMappingCreate,
     DatasetCreate,
+    DatasetIngestReport,
+    DatasetIngestResult,
     DatasetLineageCreate,
     DatasetLineageResponse,
     DatasetPropertyCreate,
@@ -132,8 +134,12 @@ async def list_datasources(
 
 @router.post("/datasources", response_model=DatasourceResponse)
 async def create_datasource(_guard: DatasourceManager, req: DatasourceCreate, session: AsyncSession = Depends(get_session)):
-    """새 데이터 소스를 등록한다."""
-    return await service.create_datasource(session, req)
+    """새 데이터 소스를 등록한다. 식별자가 이미 있으면 409."""
+    from app.catalog.catalogs_service import CatalogConflictError
+    try:
+        return await service.create_datasource(session, req)
+    except CatalogConflictError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
 
 
 @router.post("/datasources/test-connection", response_model=DatasourceConnectionTestResult)
@@ -512,6 +518,8 @@ async def list_datasets(
     card: bool = Query(False, description="카드 보기용 필드(컬럼 미리보기)도 채운다"),
     catalog_id: int | None = Query(None, description="소속 카탈로그"),
     manual: bool | None = Query(None, description="true: 수동 데이터셋만, false: 수동 데이터셋 제외"),
+    owner: str | None = Query(None, max_length=200,
+                              description="소유자 사용자 아이디 — 생성자이거나 소유자 목록에 오른 데이터셋(TODO-084)"),
     session: AsyncSession = Depends(get_session),
 ):
     """필터·페이지네이션 옵션으로 데이터셋 목록을 조회한다(status 미지정이면 removed 제외)."""
@@ -521,7 +529,7 @@ async def list_datasets(
         category_id=category_id, taxonomy_id=taxonomy_id, uncategorized=uncategorized,
         tag_id=tag_id, term_id=term_id,
         page=page, page_size=page_size, card=card,
-        catalog_id=catalog_id, manual=manual,
+        catalog_id=catalog_id, manual=manual, owner=owner,
     )
 
 
@@ -738,6 +746,38 @@ class DistributionRequest(BaseModel):
     checksum: str | None = None
 
 
+@router.post("/datasets/{dataset_id}/ingested", response_model=DatasetIngestResult,
+             dependencies=[Depends(require_dataset_feature("datasets.edit"))])
+async def report_dataset_ingested(
+    dataset_id: int, req: DatasetIngestReport, current: CurrentUser, session: AsyncSession = Depends(get_session),
+):
+    """적재 보고(TODO-155) — 적재 작업(레이크하우스 배치 등)이 끝나면 불러 최종 적재 시각을 기록한다.
+
+    ``ingested_at`` 을 비우면 지금. 이미 적힌 시각보다 이르면 바꾸지 않는다(``advanced=false``). ``row_count`` 를 주면 행 수도 바꾼다.
+    데이터셋 수정과 같은 권한(소유자 · 관리자) — 프로그램은 그 계정의 API 키로 부른다. 데이터셋 id 는 ``GET /datasets/urn/{urn}`` 로 찾는다.
+    """
+    from app.catalog import ingest
+    from app.catalog.models import Dataset as DatasetModel
+
+    await _assert_dataset_editor(session, dataset_id, current)
+    try:
+        at = ingest.check_report_time(req.ingested_at)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    dataset = await session.get(DatasetModel, dataset_id)
+    if dataset is None:
+        raise HTTPException(status_code=404, detail="데이터셋을 찾을 수 없습니다.")
+    advanced = ingest.advance_last_ingested(dataset, at)
+    if req.row_count is not None:
+        dataset.row_count = req.row_count
+    await session.commit()
+    await session.refresh(dataset)
+    logger.info("적재 보고: dataset_id=%d at=%s advanced=%s rows=%s by=%s",
+                dataset_id, at.isoformat(), advanced, req.row_count, current.username)
+    return DatasetIngestResult(dataset_id=dataset_id, last_ingested_at=dataset.last_ingested_at,
+                               row_count=dataset.row_count, advanced=advanced)
+
+
 async def _assert_dataset_editor(session: AsyncSession, dataset_id: int, current) -> None:
     """데이터셋 일반 편집 — 데이터셋 소유자(생성자 또는 소유자 목록) 또는 관리자(TODO-154).
 
@@ -848,6 +888,20 @@ async def list_dataset_versions(dataset_id: int, _user: OptionalUser, session: A
     if not await service.dataset_exists(session, dataset_id):
         raise HTTPException(status_code=404, detail="데이터셋을 찾을 수 없습니다.")
     return await ai_ready.list_versions(session, dataset_id)
+
+
+@router.get("/datasets/{dataset_id}/version-suggestion")
+async def get_version_suggestion(dataset_id: int, _user: OptionalUser, session: AsyncSession = Depends(get_session)):
+    """데이터 버전 올림 제안 — 마지막 버전 이후 스키마 주요 변경(컬럼 삭제 · 타입 변경 · 기본키 변경)이 있으면 제안.
+
+    제안만 한다(자동으로 올리지 않음). 화면은 '버전 올리기'로 버전 · 버전 노트 칸을 채우고 담당자가 저장한다.
+    """
+    from app.catalog.version_suggest import version_suggestion
+
+    out = await version_suggestion(session, dataset_id)
+    if out is None:
+        raise HTTPException(status_code=404, detail="데이터셋을 찾을 수 없습니다.")
+    return out
 
 
 @router.delete("/datasets/{dataset_id}/versions/{version_id}", dependencies=[Depends(require_dataset_feature("datasets.edit"))])
@@ -1405,6 +1459,44 @@ async def get_schema_history(
     return await service.get_schema_history(session, dataset_id, page=page, page_size=page_size)
 
 
+@router.post("/datasets/{dataset_id}/schema/rename-candidates/{snapshot_id}/apply",
+             dependencies=[Depends(require_dataset_feature("datasets.schema-edit"))])
+async def apply_rename_candidate(
+    dataset_id: int,
+    snapshot_id: int,
+    current: CurrentUser,
+    field: str | None = Query(None, description="후보의 새 컬럼 이름 — 한 스냅샷의 후보는 하나라 보통 생략"),
+    session: AsyncSession = Depends(get_session),
+):
+    """스키마 변경 이력의 이름 변경 후보 — 옛 컬럼의 큐레이션 값을 새 컬럼의 빈 칸에 옮긴다(TODO-DSET-001).
+
+    스키마 편집과 같은 권한(기능 ``datasets.schema-edit`` + 소유자 · 관리자). 이미 값이 있는 칸은 건너뛰고 ``skipped`` 로
+    알린다. 이미 처리한 후보는 409, 후보 · 스냅샷이 없으면 404.
+    """
+    await _require_dataset_editor(current, session, dataset_id)
+    try:
+        return await service.apply_rename_candidate(session, dataset_id, snapshot_id, current.username, field)
+    except service.RenameCandidateError as e:
+        raise HTTPException(status_code=e.status, detail=str(e))
+
+
+@router.post("/datasets/{dataset_id}/schema/rename-candidates/{snapshot_id}/dismiss",
+             dependencies=[Depends(require_dataset_feature("datasets.schema-edit"))])
+async def dismiss_rename_candidate(
+    dataset_id: int,
+    snapshot_id: int,
+    current: CurrentUser,
+    field: str | None = Query(None),
+    session: AsyncSession = Depends(get_session),
+):
+    """이름 변경 후보를 옮기지 않고 닫는다(다른 컬럼이었음). 권한 · 오류는 [값 옮기기]와 같다."""
+    await _require_dataset_editor(current, session, dataset_id)
+    try:
+        return await service.dismiss_rename_candidate(session, dataset_id, snapshot_id, current.username, field)
+    except service.RenameCandidateError as e:
+        raise HTTPException(status_code=e.status, detail=str(e))
+
+
 # ---------------------------------------------------------------------------
 # 샘플 데이터 엔드포인트
 # ---------------------------------------------------------------------------
@@ -1482,21 +1574,55 @@ async def upload_sample_data(
     return {"status": "ok", "file": dest.name, "size": len(content)}
 
 
+@router.get("/datasets/{dataset_id}/sample/exists")
+async def sample_data_exists(
+    dataset_id: int,
+    session: AsyncSession = Depends(get_session),
+    _current=Depends(require_feature("datasets.sample-view")),
+):
+    """샘플 파일(parquet 또는 레거시 CSV)이 있는지만 알려 준다 — 값은 내려보내지 않아 이용 권한 통제(1-c)와 무관.
+
+    사용자 포털 데이터셋 상세가 "샘플 데이터 보기" 버튼을 보일지 정할 때 쓴다.
+    """
+    dataset = await service.get_dataset(session, dataset_id)
+    if not dataset:
+        raise HTTPException(status_code=404, detail="데이터셋을 찾을 수 없습니다.")
+    try:
+        if (_sample_dir_by_datasource_or_400(dataset.datasource.datasource_id, dataset.name) / "sample.parquet").is_file():
+            return {"exists": True}
+    except HTTPException:
+        pass  # 경로가 잘못된 이름 — 샘플이 있을 수 없다
+    try:
+        return {"exists": _sample_path(dataset.qualified_name or dataset.name).is_file()}
+    except ValueError:
+        return {"exists": False}
+
+
 @router.get("/datasets/{dataset_id}/sample")
 async def get_sample_data(
     dataset_id: int,
+    request: Request,
     session: AsyncSession = Depends(get_session),
     # 실데이터 노출 — 기능 권한 매트릭스(datasets.sample-view)로 통제
-    _perm=Depends(require_feature("datasets.sample-view")),
+    current=Depends(require_feature("datasets.sample-view")),
 ):
     """데이터셋의 샘플 데이터를 내려받는다.
 
     parquet 은 JSON {format, columns, rows}(값은 모두 문자열 또는 null)로, 레거시 파일은
     원본 CSV 로 반환한다. 둘 다 없으면 404.
+
+    이용 권한 통제(TODO-083 1-c, 설정 ``access_request_enforce``)를 켰으면 이용 권한도 본다 — 없으면 403
+    ``{"detail", "access_request": true}``, 마스킹 조회 권한이면 개인정보 · 범위 밖 컬럼 값을 ``***`` 로 가린다.
     """
+    from app.access.enforce import CLIENT_HEADER, DENY_MESSAGE, check_dataset_access, mask_rows
+
     dataset = await service.get_dataset(session, dataset_id)
     if not dataset:
         raise HTTPException(status_code=404, detail="데이터셋을 찾을 수 없습니다.")
+    decision = await check_dataset_access(session, current, dataset, "READ", client=request.headers.get(CLIENT_HEADER),
+                                          path=f"/catalog/datasets/{dataset_id}/sample")
+    if not decision.allowed:
+        return JSONResponse(status_code=403, content={"detail": DENY_MESSAGE, "access_request": True})
 
     # parquet 경로를 먼저 시도
     parquet_path = _sample_dir_by_datasource_or_400(
@@ -1515,17 +1641,50 @@ async def get_sample_data(
         return JSONResponse(content={
             "format": "parquet",
             "columns": columns,
-            "rows": rows,
+            "rows": mask_rows(columns, rows, decision.masked),
+            **({"masked_columns": sorted(decision.masked & set(columns))} if decision.masked else {}),
         })
 
     # 레거시 CSV 경로로 폴백
     qn = dataset.qualified_name or dataset.name
     csv_path = _sample_path(qn)
     if csv_path.is_file():
+        if decision.masked:
+            return Response(content=_masked_csv(csv_path, decision.masked), media_type="text/csv",
+                            headers={"Content-Disposition": 'attachment; filename="sample.csv"'})
         return FileResponse(csv_path, media_type="text/csv", filename="sample.csv")
 
     logger.debug("샘플 데이터 없음: dataset_id=%d", dataset_id)
     raise HTTPException(status_code=404, detail="사용 가능한 샘플 데이터가 없습니다.")
+
+
+def _masked_csv(csv_path, masked: set[str]) -> str:
+    """레거시 CSV 샘플을 저장된 구분자 설정으로 읽어 가릴 컬럼 값을 ``***`` 로 바꾼 CSV(같은 구분자). 헤더가 없으면 모두 가린다."""
+    import csv
+    import io
+
+    from app.access.enforce import MASK, mask_rows
+
+    cfg = _load_delimiter_config(csv_path.parent / "delimiter.json")
+    text_in = csv_path.read_text(encoding=cfg["encoding"], errors="replace")
+    reader_kw: dict = {"delimiter": cfg["delimiter"]}
+    if cfg["quotechar"]:
+        reader_kw["quotechar"] = cfg["quotechar"]
+    else:
+        reader_kw["quoting"] = csv.QUOTE_NONE
+    rows = list(csv.reader(io.StringIO(text_in), **reader_kw))
+    if not rows:
+        return text_in
+    if cfg["has_header"]:
+        rows = [rows[0], *mask_rows(rows[0], rows[1:], masked)]
+    else:
+        rows = [[MASK if v else v for v in r] for r in rows]
+    out = io.StringIO()
+    writer_kw = dict(reader_kw)
+    if not cfg["quotechar"]:
+        writer_kw["escapechar"] = "\\"
+    csv.writer(out, lineterminator="\n", **writer_kw).writerows(rows)
+    return out.getvalue()
 
 
 # 이스케이프 표기: \xHH(그룹1) · \uHHHH(그룹2) · \n \r \t \0 \\(그룹3)

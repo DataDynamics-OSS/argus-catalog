@@ -22,6 +22,7 @@ import {
 } from "@workspace/ui/components/select"
 import { Textarea } from "@workspace/ui/components/textarea"
 import { createCatalog, updateCatalog, type Catalog } from "@/features/catalogs/api"
+import { IDENTIFIER_HINT, IDENTIFIER_RE } from "@/lib/urn"
 import { fetchTopology, type TopologyOrganization } from "@/features/topology/api"
 import { errorMessage, notifySuccess } from "@/lib/notify"
 
@@ -62,6 +63,9 @@ export function CatalogFormDialog({
   const editing = Boolean(catalog)
   const [name, setName] = useState(catalog?.name ?? "")
   const [kind, setKind] = useState(catalog?.kind ?? "")
+  // 카탈로그 키 — 데이터셋 URN 범위. 등록 때만 정하고 바꿀 수 없다(design/urn-design.md 4장)
+  const [catalogKey, setCatalogKey] = useState("")
+  const keyValid = !catalogKey.trim() || IDENTIFIER_RE.test(catalogKey.trim())
   const [summary, setSummary] = useState(catalog?.summary ?? "")
   const [description, setDescription] = useState(catalog?.description ?? "")
   const [owner, setOwner] = useState(catalog?.owner ?? "")
@@ -83,7 +87,7 @@ export function CatalogFormDialog({
   }, [open, systemEditable])
 
   const submit = async () => {
-    if (!name.trim()) return
+    if (!name.trim() || !keyValid) return
     setSaving(true)
     setError(null)
     const curated = {
@@ -95,7 +99,9 @@ export function CatalogFormDialog({
     try {
       const saved = catalog
         ? await updateCatalog(catalog.id, { ...(nameLocked ? {} : { name: name.trim() }), ...curated })
-        : await createCatalog({ name: name.trim(), kind: kind.trim() || null, source_type: "ARGUS", ...curated })
+        : await createCatalog({
+          name: name.trim(), kind: kind.trim() || null, source_type: "ARGUS", catalog_key: catalogKey.trim() || null, ...curated,
+        })
       notifySuccess(editing ? "카탈로그를 저장했습니다." : `카탈로그 '${saved.name}' 을(를) 등록했습니다.`)
       onSaved(saved)
       onOpenChange(false)
@@ -124,6 +130,23 @@ export function CatalogFormDialog({
               disabled={nameLocked} placeholder="예: 엑셀 관리 자료" />
             {nameLocked && <p className="text-xs">데이터 소스와 함께 생긴 카탈로그라 이름은 데이터 소스 이름을 따릅니다.</p>}
           </div>
+          {editing ? (
+            <div className="grid gap-2">
+              <Label htmlFor="cat-key">카탈로그 키</Label>
+              <Input id="cat-key" value={catalog?.catalog_key ?? ""} readOnly disabled className="font-mono" />
+              <p className="text-xs">데이터셋 URN 의 앞부분이라 바꿀 수 없습니다.</p>
+            </div>
+          ) : (
+            <div className="grid gap-2">
+              <Label htmlFor="cat-key">카탈로그 키 <span className="text-xs">(선택)</span></Label>
+              <Input id="cat-key" value={catalogKey} onChange={(e) => setCatalogKey(e.target.value)} maxLength={36}
+                placeholder="비우면 이름에서 만듭니다 (예: excel-docs)" className="font-mono"
+                aria-invalid={!keyValid || undefined} aria-describedby="cat-key-help" />
+              <p id="cat-key-help" className={keyValid ? "text-xs" : "text-xs text-destructive"}>
+                {keyValid ? "데이터셋 URN 의 앞부분이 됩니다(urn:argus:dataset:키:경로). 등록한 뒤에는 바꿀 수 없습니다." : IDENTIFIER_HINT}
+              </p>
+            </div>
+          )}
           {!editing && (
             <div className="grid gap-2">
               <Label htmlFor="cat-kind">종류 <span className="text-xs">(선택)</span></Label>
@@ -165,7 +188,7 @@ export function CatalogFormDialog({
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>취소</Button>
-          <Button onClick={() => void submit()} disabled={saving || !name.trim()}>
+          <Button onClick={() => void submit()} disabled={saving || !name.trim() || !keyValid}>
             {saving ? "저장 중…" : editing ? "저장" : "등록"}
           </Button>
         </DialogFooter>

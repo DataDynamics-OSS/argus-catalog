@@ -1,0 +1,60 @@
+/*
+ * 데이터 허브 테마(TODO-UI-009) — 포털 안에서 다시 쓰는 관리 콘솔 컴포넌트(공용 UI)의 색 · 테두리 · 모서리를 포털 값으로 맞춘다.
+ * <html> 에 hub-scope 를 붙여(HubTheme) 대화상자 · 팝오버처럼 body 로 나가는 요소에도 같은 값이 걸린다.
+ * 포털은 밝은 화면만 쓴다 — 콘솔에서 어두운 테마를 골랐어도 포털에서는 밝게 보인다.
+ */
+.hub-scope {
+  color-scheme: light;
+  --background: #ffffff;
+  --foreground: #1e2124;
+  --card: #ffffff;
+  --card-foreground: #1e2124;
+  --popover: #ffffff;
+  --popover-foreground: #1e2124;
+  --primary: #063a74;
+  --primary-foreground: #ffffff;
+  --secondary: #f4f5f6;
+  --secondary-foreground: #1e2124;
+  --muted: #f4f5f6;
+  --muted-foreground: #464c53;
+  --placeholder: #6d7882;
+  --accent: #ecf2fe;
+  --accent-foreground: #063a74;
+  --destructive: #b3261e;
+  --success: #1b5e20;
+  --warning: #8a3b00;
+  --info: #063a74;
+  --border: #e6e8ea;
+  --input: #cdd1d5;
+  --ring: #063a74;
+  --radius: 0.5rem;
+  /* 차트 — 남색 계열 5단계 */
+  --chart-1: #9db8dc;
+  --chart-2: #5b86c0;
+  --chart-3: #2c5f9e;
+  --chart-4: #063a74;
+  --chart-5: #032650;
+}
+
+/* 카드 — 그림자 대신 포털의 옅은 회색 테두리 */
+.hub-scope [data-slot="card"] {
+  box-shadow: none;
+  --tw-ring-color: #cdd1d5;
+}
+.hub-scope [data-slot="card-title"] {
+  font-weight: 800;
+}
+/* 표 머리줄 — 포털 표처럼 회색 바탕 · 굵게 */
+.hub-scope [data-slot="table-header"] {
+  background: #f4f5f6;
+}
+.hub-scope [data-slot="table-head"] {
+  font-weight: 700;
+  color: #1e2124;
+}
+/* 관리 콘솔 구획 제목(DetailSection) — 포털 구획 제목 크기 */
+.hub-scope [data-slot="detail-section-title"] {
+  font-size: 1.25rem;
+  font-weight: 800;
+  color: #1e2124;
+}

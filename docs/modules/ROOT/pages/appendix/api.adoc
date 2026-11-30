@@ -50,10 +50,12 @@ TOKEN=$(curl -s -X POST http://<server>:4600/api/v1/auth/login \
 
 URN 형식::
 ----
-{platform_id}.{path}.{ENV}.{type}
+urn:argus:dataset:{카탈로그 키}:{경로}
 
-예: mysql-19d0bfe954e2cfdaa.sakila.actor.PROD.dataset
+예: urn:argus:dataset:sakila-mysql:sakila.actor
 ----
+
+경로 규칙과 이스케이프는 xref:catalog/datasets.adoc#_urn[데이터셋 URN] 을 보세요. 쿼리 문자열에 넣을 때는 URL 인코딩합니다(`:` → `%3A`).
 
 [cols="1,3"]
 |===
@@ -66,7 +68,7 @@ URN 형식::
 
 [source,bash]
 ----
-curl "http://<server>:4600/api/v1/external/metadata?urn=mysql-19d0bfe9.sakila.actor.PROD.dataset" \
+curl -G "http://<server>:4600/api/v1/external/metadata" --data-urlencode "urn=urn:argus:dataset:sakila-mysql:sakila.actor" \
   -H "Authorization: Bearer $TOKEN"
 ----
 
@@ -91,11 +93,11 @@ curl "http://<server>:4600/api/v1/external/metadata?urn=mysql-19d0bfe9.sakila.ac
 ----
 {
   "dataset_id": 123,
-  "urn": "mysql-19d0bfe9.sakila.actor.PROD.dataset",
+  "urn": "urn:argus:dataset:sakila-mysql:sakila.actor",
   "name": "sakila.actor",
   "description": "Actor 마스터 테이블",
   "origin": "PROD",
-  "qualified_name": "mysql-19d0bfe9.sakila.actor",
+  "qualified_name": "sakila.actor",
   "table_type": "TABLE",
   "platform": {
     "platform_id": "mysql-19d0bfe9",

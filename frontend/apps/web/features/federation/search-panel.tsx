@@ -36,7 +36,7 @@ import { SearchInput } from "@/components/search-input"
 
 /** 페더레이션 데이터셋 상세 전체화면 경로. */
 export function federatedDetailHref(federatedUrn: string): string {
-  return `/dashboard/federation/datasets?urn=${encodeURIComponent(federatedUrn)}`
+  return `/console/federation/datasets?urn=${encodeURIComponent(federatedUrn)}`
 }
 
 /** 출처 배지 — 로컬이면 회색, peer 면 인스턴스명. */

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react"
 import Link from "next/link"
-import { Database, Link2, Pencil, Plus, Trash2, Unlink } from "lucide-react"
+import { Database, Download, FileSpreadsheet, Link2, Pencil, Plus, Trash2, Unlink } from "lucide-react"
 
 import { Badge } from "@workspace/ui/components/badge"
 import { Button } from "@workspace/ui/components/button"
@@ -20,11 +20,14 @@ import { DetailSection, LINE_TABS_LIST, LINE_TABS_TRIGGER } from "@/components/d
 import {
   addCatalogConnection,
   deleteCatalog,
+  exportCatalogDatasets,
   removeCatalogConnection,
   syncConnection,
   visibleConnections,
   type Catalog,
 } from "@/features/catalogs/api"
+import { downloadBlob } from "@/features/catalogs/bulk-import"
+import { DatasetImportDialog } from "@/features/catalogs/components/dataset-import-dialog"
 import { SourceMapBadge } from "@/features/catalogs/components/source-map-badge"
 import { fetchDatasets, type PaginatedDatasets } from "@/features/datasets/api"
 import { DatasetCreateDialog } from "@/features/datasets/components/datasets-add-dialog"
@@ -50,6 +53,8 @@ function CatalogDatasets({ catalog, canCreate }: { catalog: Catalog; canCreate: 
   const [data, setData] = useState<PaginatedDatasets | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [adding, setAdding] = useState({ open: false, session: 0 })
+  const [importing, setImporting] = useState({ open: false, session: 0 })
+  const [exporting, setExporting] = useState(false)
   const isManual = catalog.source_type === "ARGUS"
 
   const load = useCallback(async () => {
@@ -65,6 +70,18 @@ function CatalogDatasets({ catalog, canCreate }: { catalog: Catalog; canCreate: 
 
   const pages = data ? Math.max(1, Math.ceil(data.total / PAGE_SIZE)) : 1
 
+  // 일괄 등록 서식 그대로 내려받기 — 고쳐서 [Excel 가져오기]로 다시 올릴 수 있다(TODO-CAT-008)
+  const exportXlsx = async () => {
+    setExporting(true)
+    try {
+      downloadBlob(await exportCatalogDatasets(catalog.id), `${catalog.name}_데이터셋.xlsx`)
+    } catch (e) {
+      notifyError(e, "데이터셋을 내보내지 못했습니다.")
+    } finally {
+      setExporting(false)
+    }
+  }
+
   return (
     <DetailSection
       title={`데이터셋${data ? ` ${data.total.toLocaleString()}개` : ""}`}
@@ -72,11 +89,25 @@ function CatalogDatasets({ catalog, canCreate }: { catalog: Catalog; canCreate: 
       description={isManual
         ? "직접 등록한 데이터셋입니다 — 메타데이터를 수집하지 않습니다. 데이터셋 상세의 [원천 매핑]으로 실제 테이블에 연결합니다."
         : "데이터 소스에서 수집한 데이터셋과 이 카탈로그에 직접 추가한 데이터셋입니다."}
-      actions={canCreate ? (
-        <Button size="sm" onClick={() => setAdding((a) => ({ open: true, session: a.session + 1 }))}>
-          <Plus className="mr-1 h-3.5 w-3.5" /> 데이터셋 추가
-        </Button>
-      ) : undefined}
+      actions={(
+        <div className="flex gap-2">
+          {data && data.total > 0 && (
+            <Button size="sm" variant="outline" onClick={exportXlsx} disabled={exporting}>
+              <Download className="mr-1 h-3.5 w-3.5" /> Excel 내보내기
+            </Button>
+          )}
+          {canCreate && (
+            <Button size="sm" variant="outline" onClick={() => setImporting((a) => ({ open: true, session: a.session + 1 }))}>
+              <FileSpreadsheet className="mr-1 h-3.5 w-3.5" /> Excel 가져오기
+            </Button>
+          )}
+          {canCreate && (
+            <Button size="sm" onClick={() => setAdding((a) => ({ open: true, session: a.session + 1 }))}>
+              <Plus className="mr-1 h-3.5 w-3.5" /> 데이터셋 추가
+            </Button>
+          )}
+        </div>
+      )}
     >
       {error && <p className="text-sm text-destructive">{error}</p>}
       {data && data.items.length === 0 && <p className="text-sm text-muted-foreground">데이터셋이 없습니다.</p>}
@@ -122,6 +153,13 @@ function CatalogDatasets({ catalog, canCreate }: { catalog: Catalog; canCreate: 
         onOpenChange={(open) => setAdding((a) => ({ ...a, open }))}
         presetCatalogId={catalog.id}
         onCreated={() => load()}
+      />
+      <DatasetImportDialog
+        key={`import-${importing.session}`}
+        open={importing.open}
+        onOpenChange={(open) => setImporting((a) => ({ ...a, open }))}
+        presetCatalogId={catalog.id}
+        onImported={() => load()}
       />
     </DetailSection>
   )
@@ -193,7 +231,7 @@ function CatalogConnections({
           {conns.map((c) => (
             <li key={c.datasource_id} className="flex items-center gap-3 px-3 py-2 text-sm">
               <Badge variant={c.role === "SYNC" ? "success" : "outline"}>{c.role === "SYNC" ? "수집" : "조회"}</Badge>
-              <Link className="font-medium hover:underline" href={`/dashboard/datasources?datasource=${encodeURIComponent(c.datasource_key)}`}>
+              <Link className="font-medium hover:underline" href={`/console/datasources?datasource=${encodeURIComponent(c.datasource_key)}`}>
                 {c.datasource_name}
               </Link>
               <span className="text-xs text-muted-foreground">{c.datasource_type}</span>

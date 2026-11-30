@@ -48,7 +48,7 @@ async def _run_db() -> None:
         ds = await service.create_datasource(db, DatasourceCreate(name="m", type="mysql"))
         rows = {}
         for n in NAMES:
-            d = cm.Dataset(urn=f"{ds.datasource_id}.{n}.dataset", name=n, datasource_id=ds.id,
+            d = cm.Dataset(urn=f"urn:argus:dataset:{ds.datasource_id}:{n}", name=n, datasource_id=ds.id,
                            origin="DEV", qualified_name=f"{ds.datasource_id}.{n}", status="active")
             db.add(d)
             await db.flush()

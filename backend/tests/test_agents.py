@@ -37,6 +37,8 @@ _TABLES = [
     "catalog_ai_agent_data_access",
     "catalog_ai_agent_evals",
     "catalog_ai_agent_invocation_log",
+    "catalog_ai_agent_invocation_daily",
+    "catalog_ai_agent_invocation_latency",
     "catalog_ai_agent_hook_events",
     "catalog_ai_agent_discoveries",
     "argus_roles",
@@ -152,7 +154,8 @@ async def _run() -> None:
         assert metering.reputation_score == 80.0
         assert metering.by_consumer[0].name == "team-a"
 
-        # 관측 캐시 컬럼 반영 확인
+        # 관측 캐시 컬럼은 백그라운드 갱신 작업이 반영한다 — 여기서는 바로 한 번 돌린다
+        await service.refresh_observed_metrics(db, "cs.refund")
         cached = await service.get_agent_detail(db, "cs.refund")
         assert cached.usage_count == 4
         assert cached.error_rate == 0.25

@@ -54,7 +54,7 @@ await api(token, 'POST', '/standards/domains', { dictionary_id: D, domain_name: 
 const { browser, page } = await open();
 try {
   // 사전 선택 상자와 편집 · 삭제 · 사전 추가 버튼 (시드 사전을 고른 모습)
-  await goto(page, '/dashboard/standards');
+  await goto(page, '/console/standards');
   await pickDict(page, '영화대여 표준 사전');
   await park(page);
   await shot(page, `${AREA}/dictionary`);
@@ -85,7 +85,7 @@ try {
   }
 
   // 도메인 탭 — 번호 VARCHAR(20)
-  await goto(page, '/dashboard/standards');
+  await goto(page, '/console/standards');
   await pickDict(page, DICT);
   await tab(page, '도메인');
   await park(page);
@@ -113,7 +113,7 @@ try {
   const tNo = await api(token, 'POST', '/standards/terms', { dictionary_id: D, term_name: '고객번호' });
   await api(token, 'POST', '/standards/terms', { dictionary_id: D, term_name: '고객전화번호' });
   await api(token, 'PUT', `/standards/terms/${tNo.id}`, { description: '고객 식별 번호' });
-  await goto(page, '/dashboard/standards');
+  await goto(page, '/console/standards');
   await pickDict(page, DICT);
   await tab(page, '용어');
   await page.getByPlaceholder('용어명·물리명·영문명 검색…').fill('고객');
@@ -126,7 +126,7 @@ try {
   await api(token, 'PUT', `/standards/code-groups/${cg.id}`, { group_english: 'Gender' });
   await api(token, 'POST', `/standards/code-groups/${cg.id}/values`, { code_value: 'M', code_name: '남성', sort_order: 1 });
   await api(token, 'POST', `/standards/code-groups/${cg.id}/values`, { code_value: 'F', code_name: '여성', sort_order: 2 });
-  await goto(page, '/dashboard/standards');
+  await goto(page, '/console/standards');
   await pickDict(page, DICT);
   await tab(page, '코드');
   await cell(page, '성별', 'group_name').click();
@@ -161,7 +161,7 @@ try {
   await api(token, 'PUT', `/standards/datasets/${ds.id}/dictionary`, { dictionary_id: D });
 
   // 데이터셋 표준 용어 탭 — 자동 매핑 결과와 준수도
-  await goto(page, `/dashboard/datasets/${ds.id}`);
+  await goto(page, `/console/datasets/${ds.id}`);
   await tab(page, '표준 용어');
   await page.getByRole('button', { name: '자동 매핑' }).click();
   await page.getByText('위반').first().waitFor();
@@ -172,7 +172,7 @@ try {
   // 준수율 탭 — 전체 3, 매칭 1, 유사 0, 위반 1, 미매핑 1 → 33.3%
   {
     const { browser: b2, page: p2 } = await open(); // 로그인 상태가 탭마다 따로라 새 세션으로 연다
-    await goto(p2, '/dashboard/standards');
+    await goto(p2, '/console/standards');
     await pickDict(p2, DICT);
     await tab(p2, '준수율');
     await p2.getByText('표준 준수율').waitFor();
@@ -193,7 +193,7 @@ try {
   await shot(page, `${AREA}/dataset-manual-mapping`);
 
   // 변경 이력 탭 — 변경자 admin
-  await goto(page, '/dashboard/standards');
+  await goto(page, '/console/standards');
   await pickDict(page, DICT);
   await tab(page, '변경 이력');
   await park(page);
@@ -202,7 +202,7 @@ try {
   // 일반 사용자 화면 — 사전 추가 · 추가 · 삭제 버튼이 없음
   {
     const u = await open('mjkim', 'mjkim');
-    await goto(u.page, '/dashboard/standards');
+    await goto(u.page, '/console/standards');
     await pickDict(u.page, DICT);
     await park(u.page);
     await shot(u.page, `${AREA}/user-readonly`);

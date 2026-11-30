@@ -23,28 +23,30 @@ import {
   type OciLineage,
 } from "@/features/oci-hub/api"
 import { LineageFlow, type FlowKind, type FlowNode } from "@/components/model-hub/lineage-flow"
+import { CONSOLE_LINKS, useEntityLinks, type EntityLinks } from "@/lib/entity-links"
 
 /** 카탈로그 안에서 열 수 있는 리니지 대상이면 그 주소 (MLflow 모델 → MLflow 상세). */
-export function lineageHref(l: { source_type: string; source_id: string }): string | null {
-  if (l.source_type === "mlflow") return `/dashboard/models/${encodeURIComponent(l.source_id)}`
+export function lineageHref(l: { source_type: string; source_id: string }, links: EntityLinks = CONSOLE_LINKS): string | null {
+  if (l.source_type === "mlflow") return links.mlflowModel(l.source_id)
   return null
 }
 
-function toFlow(l: OciLineage): FlowNode {
+function toFlow(l: OciLineage, links: EntityLinks): FlowNode {
   return {
     id: String(l.id),
     label: l.source_name || l.source_id,
     kind: (["dataset", "mlflow", "model", "external"].includes(l.source_type) ? l.source_type : "external") as FlowKind,
     relation: LINEAGE_RELATION_LABELS[l.relation_type] ?? l.relation_type,
     description: l.description,
-    href: lineageHref(l),
+    href: lineageHref(l, links),
   }
 }
 
 function LineageGraph({ modelName, lineage }: { modelName: string; lineage: OciLineage[] }) {
+  const links = useEntityLinks()
   const center = useMemo(() => ({ label: modelName, kind: "oci" as const }), [modelName])
-  const inputs = useMemo(() => lineage.filter((l) => l.relation_type !== "produces").map(toFlow), [lineage])
-  const outputs = useMemo(() => lineage.filter((l) => l.relation_type === "produces").map(toFlow), [lineage])
+  const inputs = useMemo(() => lineage.filter((l) => l.relation_type !== "produces").map((l) => toFlow(l, links)), [lineage, links])
+  const outputs = useMemo(() => lineage.filter((l) => l.relation_type === "produces").map((l) => toFlow(l, links)), [lineage, links])
   return <LineageFlow center={center} inputs={inputs} outputs={outputs} />
 }
 
@@ -154,6 +156,7 @@ export function OciLineageTab({
   const [addOpen, setAddOpen] = useState(false)
   const [deleting, setDeleting] = useState<number | null>(null)
   const askConfirm = useConfirm()
+  const links = useEntityLinks()
   // 리니지가 바뀌면 그래프를 새로 그린다(useNodesState 는 초기값만 쓰므로 key 로 재마운트).
   const graphKey = lineage.map((l) => l.id).join(",")
 
@@ -209,8 +212,8 @@ export function OciLineageTab({
                     <td className="px-3 py-2">{LINEAGE_RELATION_LABELS[l.relation_type] ?? l.relation_type}</td>
                     <td className="px-3 py-2">{LINEAGE_SOURCE_LABELS[l.source_type] ?? l.source_type}</td>
                     <td className="px-3 py-2">
-                      {lineageHref(l) ? (
-                        <Link href={lineageHref(l)!} className="font-medium text-primary hover:underline">{l.source_name || l.source_id}</Link>
+                      {lineageHref(l, links) ? (
+                        <Link href={lineageHref(l, links)!} className="font-medium text-primary hover:underline">{l.source_name || l.source_id}</Link>
                       ) : (
                         <span className="font-medium">{l.source_name || l.source_id}</span>
                       )}

@@ -201,7 +201,7 @@ export function DatasetCategoryField({
             </Command>
             <div className="border-t px-3 py-2 text-xs">
               원하는 분류가 없으면{" "}
-              <a href="/dashboard/taxonomies" target="_blank" rel="noreferrer" className="text-primary hover:underline">
+              <a href="/console/taxonomies" target="_blank" rel="noreferrer" className="text-primary hover:underline">
                 분류 체계 화면에서 만들기 ↗
               </a>
             </div>

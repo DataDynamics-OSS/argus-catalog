@@ -1,0 +1,119 @@
+= Relationship Analyzer
+
+Relationship Analyzer(`argus-relationship-analyzer`)는 실제 쿼리 워크로드의 *JOIN 키* 를 분석해
+"어떤 컬럼이 어떤 컬럼과 자주 함께 조인되는가"(사용 기반 컬럼 관계)를 집계하는 배치 잡입니다.
+결과는 카탈로그 데이터셋 상세 화면의 *관계* 탭에 표시됩니다. 데이터 흐름을 나타내는 리니지와는 별개입니다.
+
+이 패키지는 SQL 파서(`argus-sql-parse`)와 카탈로그 DB 만 씁니다. 카탈로그 HTTP API 나 소스 시스템에는 접속하지 않습니다.
+Query Service 의 배치와 Metadata Sync 의 "전체 재계산" 도 내부적으로 이 패키지를 호출합니다.
+Query Service 를 운영한다면 따로 실행하지 않아도 됩니다.
+
+== 2단계 파이프라인
+
+.관계 관측과 전체 재집계
+image::diagrams/extensions-relationship-analyzer-01.png[관계 관측과 전체 재집계,role="diagram"]
+
+analyze (1단계)::
+워터마크(`relationship_ingest_offset`, 플랫폼별) 이후의 쿼리 이력을 읽어 JOIN 키 쌍을 뽑고 관측치로 적재합니다.
+명시적 조인(`JOIN … ON a.x = b.y`)과 암묵적 조인(`FROM a, b WHERE a.x = b.y`)을 모두 인식합니다.
+`query_id` + 컬럼 쌍이 UNIQUE 라서 같은 이벤트를 다시 처리해도 결과가 같습니다.
+
+rollup (2단계)::
+관측치의 테이블·컬럼 이름을 카탈로그의 데이터셋·필드 ID 로 해석하고 `join_count`, `explicit_count`·`implicit_count`,
+`distinct_users`, `first_seen_at`·`last_seen_at` 을 집계해 관계 테이블을 다시 만듭니다.
+*재계산이 필요하면 rollup 을 다시 실행하면 됩니다.*
+
+== 설치
+
+[source,bash]
+----
+cd extensions
+.venv/bin/python -m pip install -e ./argus-catalog-sqlglot-impala -e ./argus-sql-parse -e ./argus-relationship-analyzer
+----
+
+== 실행
+
+[source,bash]
+----
+export ARGUS_DB_TYPE=postgresql ARGUS_DB_HOST=db.internal ARGUS_DB_PASSWORD='***'
+
+argus-relationship-analyzer analyze     # 쿼리 이력 → 관측치 (증분)
+argus-relationship-analyzer rollup      # 관측치 → 관계 (전체 재집계)
+
+# 모듈로 실행해도 같습니다
+python -m argus_relationship_analyzer analyze
+----
+
+실행 결과는 마지막 줄에 JSON 으로 출력됩니다.
+
+[source,json]
+----
+{"events": 11, "observations": 5,
+ "per_partition": {"hive": {"events": 4, "observations": 3}, "starrocks": {"events": 2, "observations": 2}, "...": {}},
+ "failed_partitions": []}
+{"observations": 5, "purged_observations": 0, "relationships": 1, "unresolved_tables": []}
+----
+
+[cols="1,4"]
+|===
+| 종료 코드 | 의미
+
+| `0` | 정상
+| `1` | 실패한 파티션(플랫폼)이 있음. 예: DB 연결 실패. 워터마크는 그대로이므로 다음 실행에서 다시 시도합니다
+| `2` | 잘못된 인자 (예: `analyze`·`rollup` 이 아닌 모드)
+|===
+
+파싱 실패나 컬럼 이름 길이 초과처럼 *이벤트 하나* 의 문제는 로그만 남기고 그 이벤트만 건너뜁니다.
+
+== 설정 (환경 변수)
+
+[cols="3,2,4"]
+|===
+| 변수 | 기본값 | 설명
+
+| `ARGUS_DB_TYPE` | `postgresql` | `postgresql` · `mariadb` · `mysql` (MariaDB·MySQL 은 pymysql 사용)
+| `ARGUS_DB_HOST` / `ARGUS_DB_PORT` | `localhost` / `5432` (mariadb·mysql 은 `3306`) | DB 주소
+| `ARGUS_DB_NAME` / `ARGUS_DB_USER` / `ARGUS_DB_PASSWORD` | `argus_catalog` / `argus` / `argus` | DB 이름·계정
+| `ARGUS_RELATIONSHIP_INGEST_GRACE_SECONDS` | `120` | analyze 안전 지연. 수집(`received_at`) 후 이 시간이 지난 이벤트만 읽고, 너무 새로운 행을 만나면 그 자리에서 멈춥니다. 동시 적재 시 커밋 순서가 id 순서와 달라 생기는 누락을 막습니다. 가장 긴 수집 트랜잭션보다 길게 둡니다
+| `ARGUS_RELATIONSHIP_OBSERVATION_RETENTION_DAYS` | `90` | 관측치 보존 기간(일). rollup 이 시작할 때 이보다 오래된 관측치를 지웁니다(`0` 이면 지우지 않음). `join_count` 등은 보존 기간 안의 관측 기준이고, `first_seen_at` 은 기존 값을 유지합니다
+|===
+
+== 데이터 모델
+
+[cols="2,4"]
+|===
+| 테이블 | 역할
+
+| `argus_collector_*_query_history` | 쿼리 이력(읽기). Query Service 가 적재합니다
+| `relationship_observations` | 파싱한 관측치(추가 전용, 멱등). analyze 가 적재합니다
+| `relationship_ingest_offset` | analyze 워터마크 (플랫폼 → 마지막 이벤트 id)
+| `catalog_column_relationship` | 화면에 보이는 관계. rollup 이 다시 만듭니다
+|===
+
+DDL 은 `backend/packaging/config/argus-catalog-{postgresql,mariadb}.sql` 에 있습니다.
+
+== 배포 예 (Kubernetes CronJob)
+
+Query Service 없이 단독으로 돌린다면 analyze 를 1~5분, rollup 을 5분 간격으로 실행합니다.
+
+[source,yaml]
+----
+# analyze — 2분 간격
+schedule: "*/2 * * * *"
+command: ["argus-relationship-analyzer", "analyze"]
+---
+# rollup — 5분 간격
+schedule: "*/5 * * * *"
+command: ["argus-relationship-analyzer", "rollup"]
+----
+
+== 라이브러리로 쓰기
+
+[source,python]
+----
+from argus_relationship_analyzer import AnalyzerSettings, run_analyze, run_rollup
+
+s = AnalyzerSettings(database_url=db_url)   # DB URL 을 직접 지정
+run_analyze(s)
+run_rollup(s)
+----

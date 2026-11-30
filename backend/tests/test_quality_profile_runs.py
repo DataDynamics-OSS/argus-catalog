@@ -113,7 +113,7 @@ def test_direct_profile_handles_lob_and_legacy_types() -> None:
     count, cols, missing = profiling.read_profile(ora_cols, {"profile": {"row": [3, 2, 1, 3, 3, 1, 9, 5]}},
                                                   source_type="oracle")
     assert (count, missing) == (3, [])
-    assert [(c.null_count, c.unique_count, c.max_value) for c in cols] == [(1, 0, None), (2, 0, None), (0, 3, "9")]
+    assert [(c.null_count, c.unique_count, c.max_value) for c in cols] == [(1, None, None), (2, None, None), (0, 3, "9")]  # LOB 은 세지 않음 — None(DEF-DQ-005)
 
     ms_cols = [["t", "STRING", "TEXT"], ["nt", "STRING", "NTEXT"], ["img", "BINARY", "IMAGE"], ["x", "STRING", "XML"],
                ["b", "BOOLEAN", "BIT"]]
@@ -142,7 +142,7 @@ def test_read_profile_from_combined_row_and_top_values() -> None:
     assert code.top_values == [{"value": "Y", "count": 6}, {"value": "N", "count": 3}]
     assert (amt.unique_percent, amt.min_value, amt.mean_value) == (100.0, "1.50", 42.1235)
     assert (photo.null_count, photo.unique_count, photo.min_value, photo.top_values) == (7, 3, None, None)
-    assert (tags.null_count, tags.unique_count) == (10, 0)
+    assert (tags.null_count, tags.unique_count, tags.unique_percent) == (10, None, None)  # 복합 타입 — 세지 않음
     assert all(c.total_count == 10 for c in cols)
     assert code.column_type == "STRING"
 
@@ -169,7 +169,7 @@ def test_read_profile_from_per_column_queries_keeps_failed_columns_bare() -> Non
     })
     assert count == 4 and missing == ["amt"]
     assert cols[0].unique_count == 1 and cols[0].total_count == 4
-    assert cols[1].column_name == "amt" and cols[1].unique_count == 0 and cols[1].total_count == 4
+    assert cols[1].column_name == "amt" and cols[1].unique_count is None and cols[1].total_count == 4
     assert cols[3].null_count == 2
     # 아무 행도 얻지 못했으면 행 수 None
     assert profiling.read_profile(COLUMNS, {"profile": {"error": "x"}})[0] is None
@@ -290,7 +290,7 @@ def test_profile_run_falls_back_per_column_and_reports_partial(tmp_path, monkeyp
     assert done.status == "PARTIAL" and "doc" in done.error_message
     saved = json.loads(_latest_profile(sm, ds_id).profile_json)
     assert [(c["column_name"], c["unique_count"], c["top_values"]) for c in saved] == [
-        ("a", 1, [{"value": "x", "count": 3}]), ("doc", 0, None)]
+        ("a", 1, [{"value": "x", "count": 3}]), ("doc", None, None)]  # 실패한 컬럼은 세지 못함(DEF-DQ-005)
 
 
 def test_profile_run_fails_when_no_query_succeeds(tmp_path, monkeypatch) -> None:

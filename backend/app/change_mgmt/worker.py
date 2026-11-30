@@ -19,8 +19,12 @@ from temporalio.worker import Worker
 # ChangeRequest.dataset_id 는 catalog_datasets 를 FK 로 참조한다. 워커 프로세스가
 # 액티비티에서 CR 을 flush/commit 할 때 FK 대상 테이블 메타데이터가 같은 Base 에
 # 등록돼 있어야 하므로 catalog 모델을 먼저 로드한다 (FastAPI lifespan 과 동일 역할).
+import app.access.models  # noqa: F401
 import app.catalog.models  # noqa: F401
 import app.change_mgmt.models  # noqa: F401
+import app.notifications.models  # noqa: F401
+from app.access.activities import access_finish, access_open_step, access_record_decision
+from app.access.workflow import AccessRequestWorkflow
 from app.change_mgmt import temporal_client
 from app.change_mgmt.activities import (
     analyze_impact,
@@ -47,7 +51,8 @@ async def main() -> None:
     worker = Worker(
         client,
         task_queue=temporal_client.TASK_QUEUE,
-        workflows=[ChangeApprovalWorkflow],
+        # 이용 신청 결재(TODO-083)도 같은 워커 · 태스크 큐에서 돈다
+        workflows=[ChangeApprovalWorkflow, AccessRequestWorkflow],
         activities=[
             analyze_impact,
             record_decision,
@@ -56,6 +61,9 @@ async def main() -> None:
             wait_acks_summary,
             escalate_unacked_consumers,
             apply_change,
+            access_open_step,
+            access_record_decision,
+            access_finish,
         ],
     )
     logger.info("변경관리 워커 시작: queue=%s", temporal_client.TASK_QUEUE)

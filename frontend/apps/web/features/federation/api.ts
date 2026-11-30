@@ -370,6 +370,8 @@ export type FederatedBrowseDataset = {
   qualified_name: string | null
   origin: string | null
   field_count: number
+  /** 미러에 저장한 배포본 수(TODO-096) — peer 비노출 · 허브 표시 해제면 0. 구버전 허브 응답에는 없음 */
+  distribution_count?: number
   remote_created_at: string | null
   remote_updated_at: string | null
   harvested_at: string | null

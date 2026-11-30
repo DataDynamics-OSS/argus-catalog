@@ -59,16 +59,17 @@ AI_READY_AREAS: dict[str, str] = {
     "AI_UNIQUENESS": "유일성",
 }
 
-_RANGE = ("MIN_VALUE", "MAX_VALUE", "REGEX", "FUNCTION")
+# 금액 · 수량 · 율 — 범위(하한 · 상한)와 문자 컬럼의 숫자 값(NUMERIC, TODO-091)
+_RANGE = ("MIN_VALUE", "MAX_VALUE", "NUMERIC", "REGEX", "FUNCTION")
 
 INDICATORS: tuple[Indicator, ...] = (
     # 완결성 4
     Indicator("BROKEN_TEXT", "글자 깨짐", "COMPLETENESS", ("BROKEN_TEXT",), "값에 깨진 글자(대체 문자 �)나 낱자만 있는 한글(ㄱ·ㅏ)이 들어 있는지", ai_ready=("AI_VALIDITY", "형식 유효성")),
     Indicator("WHITESPACE", "공백·특수문자", "COMPLETENESS", ("WHITESPACE",), "값 앞뒤의 공백, 값 안의 탭·줄바꿈, 쓰면 안 되는 특수문자가 있는지", ai_ready=("AI_VALIDITY", "형식 유효성")),
     Indicator("REQUIRED", "필수값", "COMPLETENESS", ("NOT_NULL",), "반드시 있어야 하는 값이 비어 있는지(NULL)", ai_ready=("AI_COMPLETENESS", "필수 속성 충족도")),
-    Indicator("DUPLICATE", "중복데이터", "COMPLETENESS", ("UNIQUE",), "겹치면 안 되는 컬럼에 같은 값이 여러 번 있는지", ai_ready=("AI_UNIQUENESS", "데이터 유일성")),
+    Indicator("DUPLICATE", "중복데이터", "COMPLETENESS", ("UNIQUE", "CROSS_DUPLICATE"), "겹치면 안 되는 컬럼에 같은 값이 여러 번 있는지, 다른 테이블에 이미 있는 값이 또 들어 있는지(테이블 사이의 같은 데이터)", ai_ready=("AI_UNIQUENESS", "데이터 유일성")),
     # 유효성 7
-    Indicator("DATE", "날짜", "VALIDITY", ("DATE_FORMAT", "REGEX", "FUNCTION"), "문자·숫자로 저장한 날짜·일시가 정한 형식(예: YYYYMMDD)이고 달력에 있는 날짜인지 — 등록일, 생년월일, 처리일시",
+    Indicator("DATE", "날짜", "VALIDITY", ("DATE_FORMAT", "DATE_RANGE", "REGEX", "FUNCTION"), "문자·숫자로 저장한 날짜·일시가 정한 형식(예: YYYYMMDD)이고 달력에 있는 날짜인지, 정한 범위(너무 이른 날짜 · 미래 날짜가 아닌지) 안인지 — 등록일, 생년월일, 처리일시",
               domain="DATE", ai_ready=("AI_VALIDITY", "형식 유효성")),
     Indicator("NUMBER", "번호", "VALIDITY", ("REGEX", "FUNCTION"), "전화번호·우편번호·사업자등록번호처럼 자릿수와 모양이 정해진 번호가 그 모양에 맞는지",
               domain="NUMBER", ai_ready=("AI_VALIDITY", "형식 유효성")),
@@ -111,6 +112,7 @@ DOMAINS: dict[str, tuple[str, ...]] = {
     "ACCEPTED_VALUES": ("CODE", "YN"),
     "MIN_VALUE": ("QUANTITY", "AMOUNT", "RATE"),
     "MAX_VALUE": ("QUANTITY", "AMOUNT", "RATE"),
+    "NUMERIC": ("QUANTITY", "AMOUNT", "RATE"),
     "COLUMN_COMPARE": ("TIME_ORDER", "SEQUENCE"),
     # 정규식은 어느 분류의 값이든 모양을 볼 수 있다 — 적지 않으면 번호(예전부터의 기본). 컬럼 이름으로 추정하지 않는다
     "REGEX": ("NUMBER", "DATE", "YN", "CODE", "AMOUNT", "QUANTITY", "RATE", "PATTERN"),
@@ -131,11 +133,33 @@ _SUFFIX_DOMAINS: dict[str, str] = {
 }
 _WORD_RE = re.compile(r"[A-Za-z]+")
 
+# 데이터 표준(공통표준용어)에서 읽은 도메인 — ``standard_domains.refresh`` 가 채운다. 등록된 표준이 있으면 위 표보다 먼저 본다.
+#   terms    표준 용어의 물리명(대문자) → 도메인(용어의 표준 도메인 이름으로 정함)
+#   suffixes 분류어(SUFFIX) 표준 단어의 영문약어(대문자) → 도메인(단어의 한글명으로 정함)
+# 도메인은 이 모듈의 도메인 키(YN · CODE · AMOUNT · QUANTITY · RATE)와 추천에만 쓰는 DATE · NUMBER 다.
+_STANDARD: dict[str, dict[str, str]] = {"terms": {}, "suffixes": {}}
+# 이름 끝 단어로 도메인을 정하는 키 — DATE · NUMBER 는 할당 후보 추천(``hint_words``)에만 쓴다
+_GUESS_DOMAINS = frozenset({"YN", "CODE", "AMOUNT", "QUANTITY", "RATE"})
+
+
+def set_standard(terms: dict[str, str] | None, suffixes: dict[str, str] | None) -> None:
+    """데이터 표준에서 읽은 용어 · 분류어 → 도메인 표를 바꿔 끼운다(비우면 기존 끝 단어 표만 쓴다)."""
+    _STANDARD["terms"] = {k.upper(): v for k, v in (terms or {}).items()}
+    _STANDARD["suffixes"] = {k.upper(): v for k, v in (suffixes or {}).items()}
+
+
+def _standard_domain(column_name: str | None) -> str | None:
+    """데이터 표준으로 정한 컬럼의 도메인 — 물리명이 같은 표준 용어, 그다음 끝 단어가 분류어인 표준 단어. 모르면 None."""
+    name = (column_name or "").strip().upper()
+    if not name:
+        return None
+    return _STANDARD["terms"].get(name) or _STANDARD["suffixes"].get(_last_word(column_name))
+
 # 미리 정의해 컬럼에 할당할 수 있는 유형(``definitions.py``) — 컬럼 하나와 기준값만으로 정해지는 것.
-# 나머지(컬럼 간 비교·논리관계·계산식·참조관계·건수)는 테이블마다 내용이 달라 데이터셋에서 직접 만든다.
+# 나머지(컬럼 간 비교·논리관계·계산식·참조관계·테이블 간 중복·건수)는 테이블마다 내용이 달라 데이터셋에서 직접 만든다.
 DEFINABLE_TYPES: frozenset[str] = frozenset({
     "BROKEN_TEXT", "WHITESPACE", "NOT_NULL", "UNIQUE", "DATE_FORMAT", "REGEX", "ACCEPTED_VALUES", "MIN_VALUE", "MAX_VALUE",
-    "FUNCTION", "DUMMY_VALUE", "CONTINUITY", "DIVERSITY",
+    "FUNCTION", "DUMMY_VALUE", "CONTINUITY", "DIVERSITY", "DATE_RANGE", "NUMERIC",
 })
 
 # 분류 → 그 분류의 컬럼에 흔한 이름 끝 단어. 할당할 컬럼을 추천할 때 쓴다(``suggests``).
@@ -171,8 +195,17 @@ def resolve_domain(check_type: str | None, domain: str | None = None, column_nam
         return domain.upper()
     if check_type in _NO_GUESS:
         return choices[0]
-    guessed = _SUFFIX_DOMAINS.get(_last_word(column_name))
+    guessed = suffix_domain(column_name)
     return guessed if guessed in choices else choices[0]
+
+
+def suffix_domain(column_name: str | None) -> str | None:
+    """컬럼 이름으로 정한 도메인(여부 · 코드 · 금액 · 수량 · 율). 데이터 표준(물리명이 같은 표준 용어, 분류어 표준 단어)을
+    먼저 보고, 표준으로 정하지 못하면 끝 단어 표(``_SUFFIX_DOMAINS``). 알 수 없으면 None."""
+    standard = _standard_domain(column_name)
+    if standard in _GUESS_DOMAINS:
+        return standard
+    return _SUFFIX_DOMAINS.get(_last_word(column_name))
 
 
 def get(key: str | None) -> Indicator | None:
@@ -180,18 +213,32 @@ def get(key: str | None) -> Indicator | None:
     return _BY_KEY.get(str(key or "").strip().upper())
 
 
+def definable_types(indicator: Indicator) -> tuple[str, ...]:
+    """이 분류에서 품질 지표로 미리 정의할 수 있는 유형 — 중복데이터의 테이블 간 중복처럼 테이블마다 다른 유형은 뺀다."""
+    return tuple(t for t in indicator.check_types if t in DEFINABLE_TYPES)
+
+
 def definable() -> list[Indicator]:
-    """미리 정의할 수 있는 분류 — 유형이 모두 ``DEFINABLE_TYPES`` 인 것."""
-    return [i for i in INDICATORS if all(t in DEFINABLE_TYPES for t in i.check_types)]
+    """미리 정의할 수 있는 분류 — 미리 정의할 수 있는 유형(``definable_types``)이 하나라도 있는 것."""
+    return [i for i in INDICATORS if definable_types(i)]
 
 
 def hint_words(key: str) -> frozenset[str]:
-    """이 분류의 컬럼에 흔한 이름 끝 단어(대문자). 이름으로 추정하지 않는 분류는 빈 집합."""
-    return _SUFFIX_HINTS.get(key, frozenset()) | {w for w, d in _SUFFIX_DOMAINS.items() if d == key}
+    """이 분류의 컬럼에 흔한 이름 끝 단어(대문자) — 데이터 표준의 분류어 약어를 더한다. 이름으로 추정하지 않는 분류는 빈 집합."""
+    return (_SUFFIX_HINTS.get(key, frozenset()) | {w for w, d in _SUFFIX_DOMAINS.items() if d == key}
+            | {w for w, d in _STANDARD["suffixes"].items() if d == key})
+
+
+def standard_terms(key: str) -> frozenset[str]:
+    """이 분류의 도메인을 가진 표준 용어의 물리명(대문자) — 끝 단어가 분류어가 아니어도 할당 후보로 추천한다."""
+    return frozenset(t for t, d in _STANDARD["terms"].items() if d == key)
 
 
 def suggests(key: str, column_name: str | None) -> bool:
-    """컬럼 이름으로 보아 이 분류의 지표를 할당할 만한가(이름 끝 단어로 추정)."""
+    """컬럼 이름으로 보아 이 분류의 지표를 할당할 만한가 — 표준 용어의 도메인, 이름 끝 단어로 추정."""
+    standard = _STANDARD["terms"].get((column_name or "").strip().upper())
+    if standard is not None:
+        return standard == key  # 표준 용어로 도메인이 정해진 컬럼은 끝 단어로 다시 추정하지 않는다
     word = _last_word(column_name)
     if not word:
         return False

@@ -1,0 +1,259 @@
+= LDAP User Sync
+
+LDAP User Sync(`ldap-user-sync`)는 OpenLDAP 또는 Active Directory 의 사용자를 Argus Catalog 사용자와 맞춰 주는
+배치 CLI 입니다. LDAP 을 사용자 원천으로 삼아, 실행할 때마다 차이를 계산해 카탈로그 사용자를
+*추가 · 비활성화 · 재활성화 · 부서 갱신* 합니다.
+
+* 변경은 모두 카탈로그 REST API 를 *관리자 계정* 으로 호출해 수행합니다. DB 에 직접 접근하지 않습니다.
+* 한 번 실행하고 끝나는 배치이므로 cron 으로 돌립니다. `--dry-run` 으로 계획만 미리 볼 수 있습니다.
+* 관리자 계정처럼 LDAP 과 무관한 로컬 계정은 비활성화하지 않습니다.
+
+== 동작 규칙
+
+[cols="2,3"]
+|===
+| 조건 | 동작
+
+| LDAP 에 있고 카탈로그에 없음
+| *추가*. 초기 비밀번호는 생년월일(YYYYMMDD)이고, 첫 로그인 때 비밀번호를 바꾸도록 강제합니다. 생년월일이 없으면 *건너뜁니다*
+
+| 예전에 LDAP 에서 관리했는데 지금 LDAP 에서 사라짐 (아직 활성)
+| *비활성화*. 삭제하지 않으므로 데이터는 남습니다. 한 번에 너무 많으면 보류합니다(<<guard>>)
+
+| 이 도구가 비활성화했던 계정이 LDAP 에 다시 나타남
+| *재활성화* (`sync.reactivate_returning`). 관리자가 직접 비활성화한 계정은 되살리지 않습니다
+
+| 기존 사용자의 부서·조직이 LDAP 에서 바뀜
+| *갱신* (`sync.update_existing`)
+|===
+
+== 설치
+
+[source,bash]
+----
+cd extensions/ldap-user-sync
+python3.11 -m venv .venv
+.venv/bin/pip install -e .
+----
+
+Python 3.10+ 가 필요하며 `ldap3`, `requests`, `PyYAML` 을 씁니다. 설치하면 `ldap-user-sync` 명령이 생깁니다.
+
+== 빠른 시작
+
+[source,bash]
+----
+cp config.example.yml config.yml        # 환경에 맞게 수정
+export LDAP_BIND_PASSWORD='ldap-bind-secret'
+export CATALOG_ADMIN_PASSWORD='catalog-admin-secret'
+
+# 1) 계획만 확인 (아무것도 바꾸지 않음)
+.venv/bin/ldap-user-sync sync --config ./config.yml --dry-run
+
+# 2) 실제 동기화
+.venv/bin/ldap-user-sync sync --config ./config.yml
+----
+
+처음에는 반드시 `--dry-run` 으로 추가·비활성화 대상을 확인한 뒤 실행합니다.
+
+== 명령
+
+----
+ldap-user-sync sync --config <설정 YAML> [--dry-run] [--allow-mass-deactivation]
+----
+
+[cols="2,4"]
+|===
+| 인자 | 설명
+
+| `--config` | 설정 YAML 경로 (필수)
+| `--dry-run` | 계획만 출력합니다. 카탈로그 변경과 상태 파일 저장을 하지 않습니다
+| `--allow-mass-deactivation` | 대량 비활성화 가드를 이번 실행에서만 끕니다
+|===
+
+`--dry-run` 출력 예:
+
+----
+=== [DRY-RUN] 적용하지 않을 계획 ===
+  추가    : 2명  ['bob', 'carol']
+  비활성화: 1명  ['old_user']
+  재활성화: 0명  []
+  갱신    : 1명  ['alice']
+
+[DRY-RUN] 변경/상태저장을 수행하지 않았습니다.
+----
+
+실제 실행 결과 예:
+
+----
+=== 결과 === 추가 2 · 건너뜀(생년월일 없음) 0 · 비활성화 1 · 재활성화 0 · 갱신 1 · 오류 0
+----
+
+*종료 코드* 는 정상이면 `0`, 오류가 있거나 카탈로그 조회에 실패했거나 대량 비활성화 가드가 발동했으면 `1` 입니다.
+
+== 설정
+
+YAML 의 비밀 값은 평문 대신 `${ENV}` 또는 `${ENV:-기본값}` 으로 환경 변수에서 받기를 권장합니다.
+
+[source,yaml]
+----
+ldap:
+  directory_type: openldap                 # openldap | active_directory
+  server_url: ldap://ldap.example.com:389
+  start_tls: true
+  ca_certs_file: /etc/pki/ca.pem
+  bind_dn: cn=readonly,dc=example,dc=com
+  bind_password: ${LDAP_BIND_PASSWORD}
+  base_dn: ou=people,dc=example,dc=com
+  user_filter: "(objectClass=inetOrgPerson)"
+  attributes:
+    birth_date: schacDateOfBirth          # 초기 비밀번호용 생년월일 (YYYYMMDD)
+catalog:
+  base_url: http://catalog.example.com:4600/api/v1
+  username: ${CATALOG_ADMIN_USERNAME:-admin}
+  password: ${CATALOG_ADMIN_PASSWORD}
+sync:
+  default_role: argus-user
+  protected_usernames: [admin]
+  state_file: /var/lib/ldap-user-sync/state.json
+  max_deactivate_ratio: 0.1
+  deactivate_always_allow: 5
+----
+
+=== `ldap`
+
+[cols="2,2,4"]
+|===
+| 키 | 기본값 | 설명
+
+| `directory_type` | `openldap` | 속성 매핑 프리셋 (`openldap` · `active_directory`)
+| `server_url` | `ldap://localhost:389` | LDAP URI. `ldaps://` 면 SSL
+| `use_ssl` / `start_tls` | `false` | LDAPS / StartTLS. StartTLS 는 bind 전에 수행하므로 자격 증명이 암호화 채널로 갑니다
+| `ca_certs_file` | (빈 값) | 서버 인증서 검증용 CA 번들(PEM). 비우면 시스템 CA
+| `bind_dn` / `bind_password` | - | 검색용 bind 계정 (읽기 권한이면 충분)
+| `base_dn` | - | 사용자 OU. 이 아래를 SUBTREE 로 검색합니다
+| `user_filter` | `(objectClass=inetOrgPerson)` | 사용자로 볼 엔트리 필터
+| `page_size` | `500` | paged search 페이지 크기
+| `attributes` | 프리셋 | 카탈로그 필드 → LDAP 속성 매핑 (개별 지정 가능)
+| `department.sources` | `attributes.department` | 부서명을 찾는 순서 (<<department>>)
+|===
+
+속성 프리셋은 다음과 같습니다.
+
+[cols="2,2,2"]
+|===
+| 카탈로그 필드 | OpenLDAP | Active Directory
+
+| username | `uid` | `sAMAccountName`
+| email | `mail` | `mail`
+| first_name / last_name | `givenName` / `sn` | `givenName` / `sn`
+| department | `departmentNumber` | `department`
+| organization | `o` | `company`
+| phone | `telephoneNumber` | `telephoneNumber`
+| birth_date | `schacDateOfBirth` | (없음 — 직접 지정해야 합니다)
+|===
+
+=== `catalog`
+
+[cols="2,2,4"]
+|===
+| 키 | 기본값 | 설명
+
+| `base_url` | `http://localhost:4600/api/v1` | `/auth` 와 `/usermgr` 의 공통 접두어
+| `username` / `password` | `admin` | *관리자(`argus-admin`) 계정*. 추가·비활성화에 필요합니다
+| `timeout` | `30` | HTTP 타임아웃(초)
+|===
+
+=== `sync`
+
+[cols="2,2,4"]
+|===
+| 키 | 기본값 | 설명
+
+| `default_role` | `argus-user` | 새 사용자의 역할 (`argus-admin` · `argus-superuser` · `argus-user`)
+| `protected_usernames` | `[admin]` | 어떤 경우에도 추가·비활성화하지 않는 계정
+| `state_file` | `./ldap-user-sync-state.json` | LDAP 관리 계정 목록을 기록하는 상태 파일
+| `reactivate_returning` | `true` | LDAP 에 다시 나타난 계정 재활성화
+| `update_existing` | `true` | 부서·조직 변경 반영
+| `dry_run` | `false` | `true` 면 `--dry-run` 과 같음
+| `max_deactivate_ratio` | `0.1` | 대량 비활성화 가드 비율
+| `deactivate_always_allow` | `5` | 가드와 무관하게 늘 허용하는 비활성화 수
+| `allow_mass_deactivation` | `false` | 가드 끄기. 상시로 켜지 말고 CLI `--allow-mass-deactivation` 으로 1회만 씁니다
+|===
+
+[#department]
+== 부서명 찾기
+
+부서를 저장하는 위치는 조직마다 다릅니다. `ldap.department.sources` 에 우선순위 목록을 적으면 위에서부터 시도해 처음 값이
+나오는 소스를 씁니다. 생략하면 `attributes.department` 속성 하나만 봅니다.
+
+[source,yaml]
+----
+ldap:
+  department:
+    sources:
+      - attribute: departmentNumber          # 1순위: 사용자 속성
+      - dn_ou: 0                              # 2순위: DN 의 가장 안쪽 ou (uid=a,ou=Eng,ou=people,… → Eng)
+      - group:                                # 3순위: 소속 그룹 이름
+          base_dn: "ou=groups,dc=example,dc=com"
+          filter: "(objectClass=groupOfNames)"  # posixGroup 이면 (objectClass=posixGroup)
+          member_attr: member                    # posixGroup 이면 memberUid
+          name_attr: cn
+          match: dn                              # member=DN 이면 dn, memberUid=username 이면 uid
+----
+
+그룹 소스는 그룹을 한 번 검색해 "멤버 → 그룹명" 색인을 만든 뒤 사용자별로 찾습니다(LDAP 쿼리 1회 추가).
+
+== 초기 비밀번호와 토큰
+
+* 동기화된 사용자는 카탈로그 로컬 비밀번호로 로그인합니다(LDAP bind 인증 경로 없음). 그래서 초기 비밀번호를 생년월일
+  8자리로 넣고 `must_change_password` 를 켭니다. 사용자는 생일 8자리로 한 번 로그인한 뒤 새 비밀번호를 정합니다.
+  보안은 초기값을 숨기는 데가 아니라 "접근 전에 강제로 바꾸게 하는 것" 에 기대고 있습니다.
+* 생년월일 속성(`attributes.birth_date`)이 없는 사용자는 추가하지 않고 건너뜁니다. 결과의 `건너뜀(생년월일 없음)` 에 집계됩니다.
+* 관리자로 `POST /auth/login` 해서 access(8시간)·refresh(7일) 토큰을 받습니다. 요청마다 만료 30초 전이면 자동으로 갱신하고,
+  refresh 도 만료되면 다시 로그인합니다. `401` 을 받으면 토큰을 버리고 한 번 재시도합니다. 관리자 권한이 없으면(`403`) 바로 중단합니다.
+
+[#guard]
+== 비활성화 안전장치
+
+상태 파일::
+`sync.state_file` 에 "LDAP 에서 본 적 있는 계정"(`managed_usernames`)과 "이 도구가 비활성화한 계정"(`deactivated_usernames`)을
+누적합니다. 비활성화 대상은 *LDAP 관리 계정 중 지금 LDAP 에서 사라진 활성 계정* 으로만 한정됩니다. 상태 파일이 없으면 빈
+목록으로 시작하므로 *첫 실행은 추가만 하고 비활성화는 0건* 입니다. 파일은 임시 파일에 쓴 뒤 rename 하여 원자적으로 기록하고,
+깨져서 읽을 수 없으면 조용히 초기화하지 않고 실패합니다. 상태 파일은 백업해 둡니다.
+
+보호 계정::
+`protected_usernames` 의 계정은 어떤 경우에도 추가·비활성화하지 않습니다.
+
+대량 비활성화 가드::
+LDAP 조회 결과가 0명이거나, 비활성화 대상이 `max(deactivate_always_allow, 관리 사용자 수 × max_deactivate_ratio)` 를 넘으면
+그 실행의 *비활성화만 모두 보류* 하고(추가·갱신·재활성화는 진행) 종료 코드 1 로 끝납니다. LDAP 검색이 중간에 끊겨 일부만
+돌아와도 사용자가 대량으로 비활성화되지 않게 하는 장치입니다. 대규모 퇴사·OU 이전처럼 의도된 변경이라면 `--dry-run` 으로
+대상을 확인한 뒤 `--allow-mass-deactivation` 으로 한 번 실행합니다. LDAP 검색이 size/time limit 같은 오류로 끝나면 부분 결과로
+진행하지 않고 실패합니다.
+
+== cron 예시
+
+[source,cron]
+----
+0 * * * * CATALOG_ADMIN_PASSWORD=*** LDAP_BIND_PASSWORD=*** \
+  /opt/ldap-user-sync/.venv/bin/ldap-user-sync sync \
+  --config /etc/ldap-user-sync/config.yml >> /var/log/ldap-user-sync.log 2>&1
+----
+
+동기화 결과는 카탈로그의 xref:ops/users.adoc[사용자 관리] 화면에서 확인합니다.
+
+== 문제 해결
+
+[cols="2,3"]
+|===
+| 증상 | 원인 / 해결
+
+| `LDAP bind 실패` | `bind_dn`·`bind_password`·`server_url` 을 확인합니다. LDAPS 면 `use_ssl: true`
+| 사용자 0명 로드 | `base_dn`·`user_filter` 가 너무 좁습니다. 같은 필터로 `ldapsearch` 를 해 봅니다
+| `권한 부족(403)` | `catalog.username` 이 `argus-admin` 역할인지 확인합니다
+| `catalog 인증에 실패` | `base_url` 이 `/api/v1` 까지인지, 자격 증명과 로컬 인증 모드인지 확인합니다
+| 신규 사용자가 추가되지 않고 "건너뜀" | 생년월일 속성이 비었습니다. `attributes.birth_date` 를 조직의 속성으로 지정합니다
+| 부서가 비어 있음 | 부서가 사용자 속성에 없습니다. `department.sources` 에 `dn_ou`·`group` 을 추가합니다
+| 종료 코드 1 + `비활성화 보류` | 대량 비활성화 가드가 발동했습니다. `--dry-run` 으로 확인 후 의도된 변경이면 `--allow-mass-deactivation`
+| 의도하지 않은 비활성화 | `protected_usernames` 를 보강하고, 상태 파일이 보존되는지 확인합니다
+|===

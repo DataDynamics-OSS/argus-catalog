@@ -1,0 +1,122 @@
+app:
+  name: argus-catalog-metadata-sync
+  version: 0.1.0
+  debug: ${app.debug:false}
+
+server:
+  host: ${server.host:0.0.0.0}
+  port: ${server.port:4610}
+  # 관리 API 토큰 — 설정 시 /health·문서 외 모든 엔드포인트에 X-API-Token 필요.
+  # 비우면 무인증(기동 시 경고). env ARGUS_METADATA_SYNC_API_TOKEN 이 우선.
+  api_token: ${server.api_token:}
+  # true 면 수집 훅 적재 경로(/collector/*/query)도 토큰 요구(훅이 헤더를 보낼 수 있을 때).
+  api_token_protect_ingest: ${server.api_token_protect_ingest:false}
+  # 수집 hook 공유 토큰(X-Argus-Collector-Token) — 설정 시 POST /collector/{platform}/query 는 이 토큰만 검사.
+  # hook 4종의 토큰 설정과 같은 값. env ARGUS_METADATA_SYNC_COLLECTOR_TOKEN 이 우선.
+  collector_token: ${server.collector_token:}
+
+logging:
+  level: ${log.level:INFO}
+  dir: ${log.dir:logs}
+  filename: ${log.filename:argus-catalog-metadata-sync.log}
+  rolling:
+    type: daily
+    backup_count: 30
+
+cors:
+  origins: ${cors.origins:*}
+
+database:
+  type: ${db.type:postgresql}
+  host: ${db.host:localhost}
+  port: ${db.port:5432}
+  name: ${db.name:argus_catalog}
+  username: ${db.username:argus}
+  password: ${db.password:argus}
+  pool:
+    size: ${db.pool.size:5}
+    max_overflow: ${db.pool.max_overflow:10}
+    recycle: ${db.pool.recycle:3600}
+  echo: ${db.echo:false}
+
+catalog:
+  base_url: ${catalog.base_url:http://localhost:4600/api/v1/catalog}
+  timeout: ${catalog.timeout:30}
+  # 카탈로그 API 키(권장) — 카탈로그 설정 > API 키에서 발급(범위 catalog:write, 역할 관리자). env ARGUS_CATALOG_API_KEY 우선.
+  api_key: ${catalog.api_key:}
+  # (이전 방식) 카탈로그 푸시용 계정 — API 키가 없을 때만 쓴다. env ARGUS_CATALOG_USERNAME/PASSWORD 가 우선.
+  username: ${catalog.username:}
+  password: ${catalog.password:}
+
+datasources:
+  hive:
+    enabled: ${hive.enabled:true}
+    # catalog_datasources.datasource_id(또는 name/유일한 type) 와 매칭되는 식별자.
+    datasource_id: ${hive.datasource_id:hive}
+    metastore_host: ${hive.metastore_host:localhost}
+    metastore_port: ${hive.metastore_port:9083}
+    kerberos:
+      enabled: ${hive.kerberos.enabled:false}
+      principal: ${hive.kerberos.principal:hive/_HOST@REALM}
+      keytab: ${hive.kerberos.keytab:/etc/security/keytabs/hive.service.keytab}
+    databases: []
+    exclude_databases:
+      - sys
+      - information_schema
+    schedule:
+      interval_minutes: ${hive.schedule.interval_minutes:60}
+      enabled: ${hive.schedule.enabled:true}
+    origin: ${hive.origin:PROD}
+    sync_mode: ${hive.sync_mode:thrift}  # "thrift" or "sql"
+    metastore_db:
+      type: ${hive.metastore_db.type:mysql}
+      host: ${hive.metastore_db.host:localhost}
+      port: ${hive.metastore_db.port:3306}
+      name: ${hive.metastore_db.name:hive}
+      username: ${hive.metastore_db.username:hive}
+      password: ${hive.metastore_db.password:hive}
+      catalog: ${hive.metastore_db.catalog:hive}  # HMS 3.x DBS.CTLG_NAME (2.x 는 무시)
+
+  # Apache Iceberg REST Catalog (Polaris / Nessie / Lakekeeper / Tabular 등)
+  # — REST Catalog 스펙을 따르는 모든 카탈로그를 동일한 어댑터로 동기화.
+  iceberg-rest:
+    enabled: ${iceberg.rest.enabled:false}
+    # catalog_datasources.datasource_id 와 매칭되는 식별자.
+    datasource_id: ${iceberg.rest.datasource_id:iceberg-rest}
+    uri: ${iceberg.rest.uri:http://localhost:8181/api/catalog}
+    warehouse: ${iceberg.rest.warehouse:}
+    auth:
+      # none / oauth2 / bearer
+      type: ${iceberg.rest.auth.type:none}
+      # OAuth2 client_credentials: "<client_id>:<secret>" 형식
+      credential: ${iceberg.rest.auth.credential:}
+      scope: ${iceberg.rest.auth.scope:PRINCIPAL_ROLE:ALL}
+      # Bearer 토큰을 직접 쓰는 경우
+      token: ${iceberg.rest.auth.token:}
+    # 동기화 대상 네임스페이스 — 비우면 전체 순회
+    namespaces: []
+    exclude_namespaces: []
+    # py-io-impl, s3.endpoint, s3.access-key-id 등 추가 카탈로그/IO 옵션
+    properties: {}
+    schedule:
+      interval_minutes: ${iceberg.rest.schedule.interval_minutes:60}
+      enabled: ${iceberg.rest.schedule.enabled:true}
+    origin: ${iceberg.rest.origin:PROD}
+
+  impala:
+    enabled: ${impala.enabled:false}
+    datasource_id: ${impala.datasource_id:}
+    cloudera_manager:
+      host: ${impala.cm.host:localhost}
+      port: ${impala.cm.port:7180}
+      username: ${impala.cm.username:admin}
+      password: ${impala.cm.password:admin}
+      cluster_name: ${impala.cm.cluster_name:cluster}
+      service_name: ${impala.cm.service_name:impala}
+      api_version: ${impala.cm.api_version:19}
+      tls:
+        enabled: ${impala.cm.tls.enabled:false}
+        verify: ${impala.cm.tls.verify:true}
+    schedule:
+      interval_minutes: ${impala.schedule.interval_minutes:5}
+      enabled: ${impala.schedule.enabled:true}

@@ -19,6 +19,7 @@ import {
 import { useAuth } from "@/features/auth"
 import { changePassword } from "@/features/auth/api"
 import { errorMessage } from "@/lib/notify"
+import { landingPath } from "@/lib/portal-entry"
 
 // 새 비밀번호 정책: 8자 이상, 소문자 1개 이상, 숫자 1개 이상(관리자 재설정 다이얼로그와 동일).
 function validateNewPassword(pw: string): string | null {
@@ -37,13 +38,13 @@ export default function ChangePasswordRequiredPage() {
   const [error, setError] = useState("")
   const [loading, setLoading] = useState(false)
 
-  // 인증 안 됨 → 로그인. 이미 변경 완료(플래그 false)면 대시보드로.
+  // 인증 안 됨 → 로그인. 이미 변경 완료(플래그 false)면 역할별 첫 화면으로(TODO-UI-025).
   useEffect(() => {
     if (isLoading) return
     if (!isAuthenticated) {
       router.replace("/login")
     } else if (user && !user.must_change_password) {
-      router.replace("/dashboard")
+      router.replace(landingPath(user.is_admin))
     }
   }, [isLoading, isAuthenticated, user, router])
 
@@ -73,7 +74,7 @@ export default function ChangePasswordRequiredPage() {
     try {
       const tokens = await changePassword(accessToken, currentPassword, newPassword)
       await applyTokens(tokens) // 게이트 해제된 새 토큰으로 교체
-      router.replace("/dashboard")
+      router.replace(landingPath(user?.is_admin))
     } catch (err) {
       setError(errorMessage(err) ?? "비밀번호를 변경하지 못했습니다.")
     } finally {

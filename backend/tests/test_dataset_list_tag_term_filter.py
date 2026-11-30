@@ -31,7 +31,7 @@ async def _run() -> None:
         src = await service.create_datasource(db, DatasourceCreate(name="s", type="mysql"))
         ds = {}
         for n in ("a", "b", "c", "d"):
-            row = cm.Dataset(urn=f"{src.datasource_id}.{n}.dataset", name=n, datasource_id=src.id,
+            row = cm.Dataset(urn=f"urn:argus:dataset:{src.datasource_id}:{n}", name=n, datasource_id=src.id,
                              origin="PROD", qualified_name=f"{src.datasource_id}.{n}",
                              status="removed" if n == "d" else "active")
             db.add(row)
@@ -89,7 +89,7 @@ async def _run_tag_counts() -> None:
         await db.commit()
     async with make_db() as db:
         src = await service.create_datasource(db, DatasourceCreate(name="s", type="mysql"))
-        rows = {n: cm.Dataset(urn=f"{src.datasource_id}.{n}.dataset", name=n, datasource_id=src.id,
+        rows = {n: cm.Dataset(urn=f"urn:argus:dataset:{src.datasource_id}:{n}", name=n, datasource_id=src.id,
                               origin="PROD", qualified_name=f"{src.datasource_id}.{n}",
                               status="removed" if n == "c" else "active") for n in ("a", "b", "c")}
         db.add_all(rows.values())

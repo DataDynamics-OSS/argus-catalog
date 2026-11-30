@@ -793,10 +793,15 @@ async def _save_sample_parquet(datasource_id: str, dataset_name: str, parquet_by
 # 동기화 로직
 # ---------------------------------------------------------------------------
 
-def _generate_urn(datasource_id: str, path: str, entity_type: str = "dataset") -> str:
-    """URN ``{datasource_id}.{path}.{entity_type}`` 생성."""
-    # 환경(DEV/STAGING/PROD)은 URN 에 포함하지 않는다. app.catalog.service._generate_urn 과 동일 포맷.
-    return f"{datasource_id}.{path}.{entity_type}"
+def _table_segments(table: "TableInfo", pg_database: str | None) -> list[str]:
+    """원천 테이블 → URN 경로 단계(design/urn-design.md 3장).
+
+    MySQL · MariaDB: ``데이터베이스.테이블``. PostgreSQL: ``데이터베이스.스키마.테이블`` — 내장 수집은 접속 데이터베이스
+    하나를 읽고 ``table.database`` 에 스키마를 담는다.
+    """
+    if pg_database:
+        return [pg_database, table.database, table.name]
+    return [table.database, table.name]
 
 
 # 내장 동기화가 지원하는 데이터 소스 유형(그 밖은 metadata-sync 가 담당)
@@ -984,9 +989,11 @@ async def sync_datasource_metadata(
     logger.info("데이터베이스 전반에서 테이블 %d개 발견: %s",
                 len(tables), result.databases_scanned)
 
-    # 4. 데이터셋 + 스키마 필드 upsert (신규 데이터셋은 데이터 소스의 SYNC 카탈로그에 소속)
-    from app.catalog.catalogs_service import sync_catalog_id
-    catalog_id = await sync_catalog_id(session, datasource.id)
+    # 4. 데이터셋 + 스키마 필드 upsert (신규 데이터셋은 데이터 소스의 SYNC 카탈로그에 소속, URN 범위는 그 키)
+    from app.catalog.service import dataset_identity, dataset_urn_scope
+    catalog_id, catalog_key = await dataset_urn_scope(session, datasource)
+    pg_db = (config.get("database") or "postgres") if is_pg else None
+    urn_by_name: dict[str, str] = {}
     # 수동 데이터셋에 원천 매핑된 테이블은 수집하지 않는다 — 한 테이블에 데이터셋 하나(TODO-CAT-001)
     from app.catalog.source_maps import mapped_paths
     manual_mapped = await mapped_paths(session, datasource.id)
@@ -996,23 +1003,11 @@ async def sync_datasource_metadata(
             result.tables_skipped += 1
             logger.debug("수동 매핑 테이블 건너뜀: datasource=%s path=%s", datasource_id_str, path)
             continue
-        urn = _generate_urn(datasource_id_str, path)
-        qualified_name = f"{datasource_id_str}.{path}"
+        urn, qualified_name = dataset_identity(catalog_key, _table_segments(table, pg_db))
+        urn_by_name[path] = urn
 
-        # 데이터셋이 이미 존재하는지 확인 (신 URN 또는 데이터 소스 + 이름 기준)
-        ds_row = await session.execute(
-            select(Dataset).where(Dataset.urn == urn)
-        )
-        dataset = ds_row.scalars().first()
-        if not dataset:
-            # 폴백: datasource_id + name 으로 조회 (구 URN 포맷 마이그레이션용)
-            ds_row = await session.execute(
-                select(Dataset).where(
-                    Dataset.datasource_id == datasource.id,
-                    Dataset.name == f"{table.database}.{table.name}",
-                )
-            )
-            dataset = ds_row.scalars().first()
+        # 데이터셋이 이미 있는지 — URN 기준
+        dataset = (await session.execute(select(Dataset).where(Dataset.urn == urn))).scalars().first()
 
         table_type = "VIEW" if "VIEW" in table.table_type.upper() else "TABLE"
         # 데이터셋 환경은 데이터 소스 환경을 미러한다 (데이터 소스 환경 변경 시 소속 데이터셋도
@@ -1143,9 +1138,9 @@ async def sync_datasource_metadata(
         empty_desc_ids = []
         for table in tables:
             if not table.table_comment:
-                urn = _generate_urn(
-                    datasource_id_str, f"{table.database}.{table.name}",
-                )
+                urn = urn_by_name.get(f"{table.database}.{table.name}")
+                if urn is None:
+                    continue
                 ds_result = await session.execute(
                     select(Dataset.id, Dataset.description).where(Dataset.urn == urn)
                 )

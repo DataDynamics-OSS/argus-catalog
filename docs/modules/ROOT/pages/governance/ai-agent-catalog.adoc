@@ -56,8 +56,8 @@ toc::[]
 |===
 | 메뉴 | 주소 | 용도
 
-| AI 카탈로그 → AI Agent | `/dashboard/ai-agents` | 에이전트 목록 · 등록 · 미등록 에이전트
-| 에이전트 상세 | `/dashboard/ai-agents?agent=<이름>` | 상세 화면. 주소로 바로 열 수 있어 링크로 공유하기 좋습니다.
+| AI 카탈로그 → AI Agent | `/console/ai-agents` | 에이전트 목록 · 등록 · 미등록 에이전트
+| 에이전트 상세 | `/console/ai-agents?agent=<이름>` | 상세 화면. 주소로 바로 열 수 있어 링크로 공유하기 좋습니다.
 |===
 
 === 누가 무엇을 할 수 있나요
@@ -258,7 +258,7 @@ image::governance-ai-agent-catalog/import-preview.png[미리 보기 — 변경 �
 
 image::governance-ai-agent-catalog/managed-notice.png[정의 파일로 관리되는 에이전트 상세, 900]
 
-상세 화면 오른쪽 위 **정의 파일 보기** 는 현재 내용을 정의 파일 형식으로 보여 주며, **복사** · **내려받기** 할 수 있습니다.
+상세 화면 오른쪽 위 **정의 파일 보기** 는 현재 내용을 정의 파일 형식으로 보여 주며, 뷰어 오른쪽 위 복사 단추로 복사하고 **내려받기** 로 파일을 받습니다.
 기존 에이전트를 파일 관리로 옮기거나 다른 환경에 옮길 때 씁니다.
 
 image::governance-ai-agent-catalog/manifest-view.png[정의 파일 보기, 600]

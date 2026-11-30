@@ -32,7 +32,7 @@ image::diagrams/plugin-reference-01.png[백엔드·프론트 확장 지점,role=
 | `settings.enabled_plugins` ← `plugins.enabled`(쉼표 구분)
 
 | 프론트 호스트 라우트
-| `app/dashboard/x/[...slug]/page.tsx`
+| `app/console/x/[...slug]/page.tsx`
 | `pluginScreens[slug]` 조회 → 렌더, 없으면 `notFound()`. 메뉴 `adminOnly`·권한 매트릭스로 접근을 막으면 *접근 권한 없음* 표시
 
 | 프론트 메뉴 병합
@@ -112,7 +112,7 @@ plugins:
 |===
 | 필드 | 타입 | 의미
 
-| `slug` | `string` | `/dashboard/x/<slug>` 로 매핑. 예: `acme/billing`
+| `slug` | `string` | `/console/x/<slug>` 로 매핑. 예: `acme/billing`
 | `component` | `ComponentType` | 렌더링할 화면 컴포넌트
 |===
 
@@ -124,7 +124,7 @@ plugins:
 
 | `id` | `string` | 아이템 식별자. 권한 메뉴 키는 `plugin.<id>` 가 된다
 | `title` | `string` | 메뉴 표시 이름
-| `url` | `string` | `/dashboard/x/<slug>` (화면 slug 와 일치)
+| `url` | `string` | `/console/x/<slug>` (화면 slug 와 일치)
 | `icon` | `string` | icon-map 또는 플러그인 `icons` 의 키
 | `adminOnly` | `boolean?` | 관리자 전용 노출
 |===
@@ -135,8 +135,8 @@ plugins:
 |===
 | 메뉴 `url` | 화면 `slug`
 
-| `/dashboard/x/acme/billing` | `acme/billing`
-| `/dashboard/x/<a>/<b>/<c>` | `<a>/<b>/<c>`
+| `/console/x/acme/billing` | `acme/billing`
+| `/console/x/<a>/<b>/<c>` | `<a>/<b>/<c>`
 |===
 
 == 호환성 메모

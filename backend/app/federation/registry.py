@@ -36,6 +36,17 @@ def _escape_like(term: str) -> str:
 # Peer 레지스트리 CRUD
 # ---------------------------------------------------------------------------
 
+def _count_distributions(raw: str | None) -> int:
+    """미러에 저장한 배포본 JSON 배열의 항목 수 — 비었거나 깨졌으면 0."""
+    if not raw:
+        return 0
+    try:
+        items = json.loads(raw)
+    except ValueError:
+        return 0
+    return len(items) if isinstance(items, list) else 0
+
+
 def _parse_display_fields(raw: str | None) -> list[str] | None:
     """display_fields JSON 문자열 → capability 키 리스트(검증). 손상 시 None(전부 표시)."""
     if not raw:
@@ -298,6 +309,7 @@ async def browse_instance_datasets(
                 qualified_name=ds.qualified_name,
                 origin=ds.origin,
                 field_count=ds.field_count,
+                distribution_count=_count_distributions(ds.distributions),
                 remote_created_at=ds.remote_created_at,
                 remote_updated_at=ds.remote_updated_at,
                 harvested_at=ds.harvested_at,
@@ -332,9 +344,11 @@ async def resolve_federated_urn(
 
     구분자 ``::`` 가 없거나 인스턴스를 찾지 못하면 None.
     """
-    if "::" not in federated_urn:
+    from app.core.urn import split_federated_key
+    parts = split_federated_key(federated_urn)
+    if parts is None:
         return None
-    instance_key, remote_urn = federated_urn.split("::", 1)
+    instance_key, remote_urn = parts
     instance = await get_instance_by_key(session, instance_key)
     if instance is None or not remote_urn:
         logger.debug("federated URN 해석 실패: instance_key=%s", instance_key)

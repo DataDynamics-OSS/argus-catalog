@@ -30,6 +30,7 @@ import {
   fmtDuration,
   fmtTime,
   intervalLabel,
+  listingText,
   PHASE_LABEL,
   percent,
   SCHEDULE_INTERVALS,
@@ -182,8 +183,11 @@ export function SyncPanel({
                 ? "범위를 먼저 선택하세요"
                 : "범위 없음"}
           </span>
-          {settings.updated_by && (
-            <span className="text-xs">({settings.updated_by}, {fmtTime(settings.updated_at)})</span>
+          {/* 범위를 바꾼 사람 · 시각 — 예약을 바꿔도 바뀌지 않는다(TODO-031) */}
+          {(settings.scope_updated_by ?? settings.updated_by) && (
+            <span className="text-xs">
+              ({settings.scope_updated_by ?? settings.updated_by}, {fmtTime(settings.scope_updated_at ?? settings.updated_at)})
+            </span>
           )}
         </div>
         {/* 수집 권한이 없으면 버튼 대신 권한 안내(DEF-069) */}
@@ -260,6 +264,7 @@ export function SyncPanel({
                       <span className="flex gap-1">
                         <StatusBadge tone={STATUS_TONE[r.status]}>{STATUS_LABEL[r.status]}</StatusBadge>
                         {r.trigger_type === "SCHEDULE" && <Badge variant="outline">예약</Badge>}
+                        {r.scope_override && <Badge variant="outline" title="저장된 범위가 아닌 다른 범위로 한 번만 수집했습니다">이번 한 번만</Badge>}
                       </span>
                     </TableCell>
                     <TableCell className="tabular-nums">{fmtTime(r.finished_at ?? r.started_at ?? r.queued_at)}</TableCell>
@@ -377,6 +382,7 @@ function ScheduleRow({ settings, canSync, blocked = false, datasourceId, onSaved
         {noScope ? (canSync ? "범위를 먼저 선택하세요" : "범위 없음")
           : enabled ? `다음 예정 ${fmtTime(settings.next_scheduled_at)} (마지막 실행 기준, 수동 실행 포함)`
             : "꺼짐 — 수동으로만 수집"}
+        {settings.schedule_updated_by && ` (${settings.schedule_updated_by}, ${fmtTime(settings.schedule_updated_at)})`}
       </span>
     </div>
   )
@@ -396,7 +402,8 @@ export function ActiveRun({ run, canSync, busy, onCancel, onOpen }: {
     <div className="grid gap-2 rounded border p-2">
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <StatusBadge tone={STATUS_TONE[run.status]}>{STATUS_LABEL[run.status]}</StatusBadge>
-        {run.phase && <span>{PHASE_LABEL[run.phase] ?? run.phase}</span>}
+        {run.phase && <span>{listingText(run) ?? PHASE_LABEL[run.phase] ?? run.phase}</span>}
+        {run.scope_override && <span>이번 한 번만</span>}
         {silent && (
           <StatusBadge tone="danger" title="2분 넘게 진행 보고가 없습니다. 5분이 지나면 실패로 처리합니다.">
             응답 없음 {Math.floor((run.silent_seconds ?? 0) / 60)}분

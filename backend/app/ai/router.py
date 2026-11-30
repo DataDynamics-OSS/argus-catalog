@@ -30,6 +30,8 @@ from app.ai.schemas import (
     GenerateRequest,
     GenerateSummaryResponse,
     PIIDetectionResponse,
+    SqlReferenceCheckRequest,
+    SqlReferenceCheckResponse,
     SuggestionItem,
     TagSuggestionResponse,
 )
@@ -229,6 +231,23 @@ async def assistant_chat(body: dict, _user: CurrentUser, request: Request,
 
     return StreamingResponse(stream(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+# ---------------------------------------------------------------------------
+# SQL 테이블 · 컬럼 카탈로그 대조 (TODO-038)
+# ---------------------------------------------------------------------------
+
+@router.post("/sql/references", response_model=SqlReferenceCheckResponse,
+             dependencies=[Depends(require_feature("ai.assistant"))])
+async def check_sql_references(req: SqlReferenceCheckRequest, _user: CurrentUser,
+                               session: AsyncSession = Depends(get_session)):
+    """SQL 이 쓰는 테이블 · 컬럼이 카탈로그에 있는지 대조한다 — 어시스턴트 ``validate_sql`` 도구가 사용자 토큰으로 부른다.
+
+    실행하지 않고 파싱만 한다. 없는 테이블 · 컬럼을 돌려주고, 해석하지 못하면 테이블만 본다(``columns_checked=false``).
+    """
+    from app.ai.sql_references import check_references
+
+    return await check_references(session, req.sql, req.dialect)
 
 
 # ---------------------------------------------------------------------------

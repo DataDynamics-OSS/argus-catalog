@@ -22,6 +22,7 @@ import logging
 
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import func, or_, select
+from sqlalchemy import update as sa_update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -299,6 +300,7 @@ async def delete_model(session: AsyncSession, name: str) -> bool:
     m = await get_oci_model(session, name)
     if not m:
         return False
+    await fail_stale_imports(session, model_id=m.id)
     if (await session.execute(select(OciModelVersion.id).where(
         OciModelVersion.model_id == m.id, OciModelVersion.status == "importing",
     ))).first():
@@ -508,6 +510,8 @@ async def delete_version(session: AsyncSession, name: str, version: int) -> bool
     ))).scalars().first()
     if not v:
         return False
+    if v.status == "importing" and await fail_stale_imports(session, model_id=m.id):
+        await session.refresh(v)
     if v.status == "importing":
         raise OciConflictError(f"v{version} 은(는) 가져오기가 진행 중이라 삭제할 수 없습니다. 완료(또는 실패) 후 다시 시도하세요.")
     bucket = m.bucket or settings.os_bucket
@@ -549,6 +553,7 @@ async def finalize_push(
     model = await get_oci_model(session, name)
     if not model:
         return None
+    await fail_stale_imports(session, model_id=model.id)
 
     existing = (await session.execute(
         select(OciModelVersion).where(
@@ -670,10 +675,13 @@ async def start_hf_import(session: AsyncSession, **kwargs) -> ImportResponse:
         )
         session.add(model)
         await session.flush()
-    elif (await session.execute(select(OciModelVersion.id).where(
-        OciModelVersion.model_id == model.id, OciModelVersion.status == "importing",
-    ))).first():
-        raise OciConflictError(f"'{name}' 은(는) 이미 가져오기가 진행 중입니다.")
+    else:
+        # 진행 표시가 멈춘(끊긴) 가져오기는 먼저 실패로 정리해 새 가져오기를 막지 않게 한다
+        await fail_stale_imports(session, model_id=model.id)
+        if (await session.execute(select(OciModelVersion.id).where(
+            OciModelVersion.model_id == model.id, OciModelVersion.status == "importing",
+        ))).first():
+            raise OciConflictError(f"'{name}' 은(는) 이미 가져오기가 진행 중입니다.")
 
     # 다음 버전 번호 — 실패한 버전 번호도 건너뛴다(같은 S3 키 재사용 방지)
     max_ver = (await session.execute(
@@ -750,11 +758,16 @@ async def _run_hf_import(model_id: int, name: str, version: int, hf_model_id: st
     from app.core.database import async_session
     from app.models import model_store
 
+    # 가져오는 동안(동시 실행 차례를 기다리는 동안 포함) 진행 표시를 갱신한다 — 끝나면(실패·취소 포함) 멈춘다
+    heartbeat = asyncio.create_task(_import_heartbeat(model_id, version))
     try:
         metadata = await model_store.import_from_huggingface(
             hf_model_id=hf_model_id, model_name=name, version=version, revision=revision,
         )
-    except Exception as e:  # noqa: BLE001 — 어떤 실패든 버전 상태로 남긴다
+    except BaseException as e:
+        heartbeat.cancel()
+        if not isinstance(e, Exception):  # 취소(종료) 등은 그대로 올린다
+            raise
         # 원문(내부 주소 · 경로 포함)은 서버 로그에만 남기고, 화면에는 안내 문구만 보인다
         logger.error("HF 가져오기 실패: %s -> %s v%d: %s: %s", hf_model_id, name, version, type(e).__name__, e)
         reason = _hf_import_failure_reason(e, hf_model_id, revision)
@@ -771,6 +784,7 @@ async def _run_hf_import(model_id: int, name: str, version: int, hf_model_id: st
                 ver.extra_metadata = {**(ver.extra_metadata or {}), "error": reason[:1000]}
                 await session.commit()
         return
+    heartbeat.cancel()
 
     ver_metadata = {
         "source": f"huggingface:{hf_model_id}",
@@ -815,17 +829,61 @@ async def _run_hf_import(model_id: int, name: str, version: int, hf_model_id: st
                 name, version, metadata["file_count"], metadata["total_size"])
 
 
-async def fail_stale_imports(session: AsyncSession) -> int:
-    """서버 재시작 등으로 끊긴 가져오기(importing)를 failed 로 정리한다 — 기동 시 호출. 반환: 정리한 건수."""
-    rows = (await session.execute(
-        select(OciModelVersion).where(OciModelVersion.status == "importing")
-    )).scalars().all()
+#: 가져오는 동안 버전 행의 ``updated_at`` 을 갱신하는 주기(초)
+IMPORT_HEARTBEAT_SECONDS = 60
+#: 이 시간(초) 동안 ``updated_at`` 이 갱신되지 않은 importing 버전만 끊긴 가져오기로 본다
+STALE_IMPORT_SECONDS = 15 * 60
+
+
+async def _import_heartbeat(model_id: int, version: int) -> None:
+    """가져오기가 살아 있음을 버전 행 ``updated_at`` 으로 주기적으로 알린다(취소될 때까지).
+
+    다른 프로세스가 기동하며 ``fail_stale_imports`` 를 돌려도, 이 표시가 살아 있는 가져오기는 실패로 바꾸지 않는다.
+    갱신마다 짧은 트랜잭션 하나만 쓴다 — 가져오는 내내 DB 연결을 붙잡지 않는다. 갱신 실패는 다음 회차에 다시 한다."""
+    from app.core.database import async_session
+
+    while True:
+        await asyncio.sleep(IMPORT_HEARTBEAT_SECONDS)
+        try:
+            async with async_session() as session:
+                await session.execute(
+                    sa_update(OciModelVersion)
+                    .where(OciModelVersion.model_id == model_id, OciModelVersion.version == version,
+                           OciModelVersion.status == "importing")
+                    .values(updated_at=func.now())
+                    .execution_options(synchronize_session=False)
+                )
+                await session.commit()
+            logger.debug("가져오기 진행 표시 갱신: model_id=%d v%d", model_id, version)
+        except Exception as e:  # noqa: BLE001 — 진행 표시 실패가 가져오기를 멈추지 않게
+            logger.warning("가져오기 진행 표시 갱신 실패 model_id=%d v%d: %s", model_id, version, e)
+
+
+async def fail_stale_imports(session: AsyncSession, *, model_id: int | None = None,
+                             stale_seconds: int | None = None) -> int:
+    """끊긴 가져오기(importing)를 failed 로 정리한다. 반환: 정리한 건수.
+
+    진행 표시(``updated_at``, 가져오는 동안 ``IMPORT_HEARTBEAT_SECONDS`` 마다 갱신)가 ``STALE_IMPORT_SECONDS``
+    넘게 멈춘 버전만 대상이다 — 프로세스가 여럿일 때 한 프로세스가 재시작해도 다른 프로세스가 진행 중인
+    가져오기는 건드리지 않는다(DEF-MDL-004). 기동 때 전체를, 같은 모델에 새 가져오기 · 삭제 · 확정을 할 때
+    그 모델(``model_id``)만 정리한다 — 그래서 주기 작업 없이도 끊긴 가져오기가 다음 작업을 막지 않는다.
+    """
+    stale = STALE_IMPORT_SECONDS if stale_seconds is None else stale_seconds
+    cutoff = _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(seconds=stale)
+    query = select(OciModelVersion).where(
+        OciModelVersion.status == "importing",
+        func.coalesce(OciModelVersion.updated_at, OciModelVersion.created_at) < cutoff,
+    )
+    if model_id is not None:
+        query = query.where(OciModelVersion.model_id == model_id)
+    rows = (await session.execute(query)).scalars().all()
     for v in rows:
         v.status = "failed"
-        v.extra_metadata = {**(v.extra_metadata or {}), "error": "서버 재시작으로 가져오기가 중단되었습니다. 다시 가져오세요."}
+        v.extra_metadata = {**(v.extra_metadata or {}),
+                            "error": "가져오기가 중단되었습니다(서버 재시작 등). 다시 가져오세요."}
     if rows:
         await session.commit()
-        logger.warning("중단된 OCI 가져오기 %d건을 failed 로 정리", len(rows))
+        logger.warning("중단된 OCI 가져오기 %d건을 failed 로 정리 (진행 표시가 %d초 넘게 멈춤)", len(rows), stale)
     return len(rows)
 
 

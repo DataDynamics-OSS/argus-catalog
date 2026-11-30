@@ -52,6 +52,8 @@ import {
   type DataAccessMode,
 } from "../api"
 import { TagInput } from "@/components/tag-input"
+// 리니지로 연결된 행은 관계(의존 · 호출됨 · 연관)를 같은 이름으로(DEF-AGT-001)
+import { AGENT_LINK_RELATION_LABEL } from "@/features/ai-agents/data/schema"
 
 // ---------------------------------------------------------------------------
 // 표시 이름
@@ -108,9 +110,9 @@ export function RiskTierBadge({ tier }: { tier: string | null | undefined }) {
   )
 }
 
-export const agentHref = (name: string) => `/dashboard/ai-agents?agent=${encodeURIComponent(name)}`
-export const datasetHref = (id: number) => `/dashboard/datasets/${id}`
-export const modelHref = (name: string) => `/dashboard/models/${encodeURIComponent(name)}`
+export const agentHref = (name: string) => `/console/ai-agents?agent=${encodeURIComponent(name)}`
+export const datasetHref = (id: number) => `/console/datasets/${id}`
+export const modelHref = (name: string) => `/console/models/${encodeURIComponent(name)}`
 
 
 // ---------------------------------------------------------------------------
@@ -519,7 +521,7 @@ export function AgentUsagePanel({
                   </TableCell>
                   <TableCell className="text-xs">{VIA_LABEL[u.via] ?? u.via}</TableCell>
                   <TableCell>
-                    <Badge variant="outline">{ACCESS_LABEL[u.relation] ?? u.relation}</Badge>
+                    <Badge variant="outline">{ACCESS_LABEL[u.relation] ?? AGENT_LINK_RELATION_LABEL[u.relation] ?? u.relation}</Badge>
                   </TableCell>
                   <TableCell className="text-xs">{u.owner_email ?? "-"}</TableCell>
                 </TableRow>

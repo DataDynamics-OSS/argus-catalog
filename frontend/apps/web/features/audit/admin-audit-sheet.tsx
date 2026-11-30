@@ -33,7 +33,7 @@ import { errorMessage } from "@/lib/notify"
 import { usePermissions } from "@/features/permissions/use-permissions"
 import { SearchInput } from "@/components/search-input"
 
-export type AuditCategory = "users" | "settings" | "permissions" | "operations" | "catalogs"
+export type AuditCategory = "users" | "settings" | "permissions" | "operations" | "catalogs" | "access"
 
 type AuditItem = {
   id: number
@@ -55,6 +55,7 @@ export const CATEGORY_LABEL: Record<AuditCategory, string> = {
   permissions: "권한 관리",
   operations: "운영 작업",
   catalogs: "카탈로그",
+  access: "이용 신청",
 }
 
 const ACTION_LABEL: Record<string, string> = {
@@ -91,6 +92,7 @@ const ACTION_LABEL: Record<string, string> = {
   "source-map.modify": "원천 매핑 변경",
   "source-map.delete": "원천 매핑 해제",
   "source-map.import-schema": "원천 스키마 가져오기",
+  "datasets.bulk_import": "데이터셋 일괄 등록",
 }
 
 // 설정 범주(update_config 의 category) → 설정 화면 탭 이름

@@ -19,7 +19,8 @@ import { StatusBadge } from "@workspace/ui/components/status-badge"
 import { Checkbox } from "@workspace/ui/components/checkbox"
 import { DataTableColumnHeader } from "@/components/data-table/column-header"
 import { LongText } from "@/components/long-text"
-import { USER_STATUS_TONE, roles, statusLabels } from "../data/data"
+import { USER_STATUS_TONE, statusLabels } from "../data/data"
+import { roleOptionLabel, useRoleOptions } from "../use-role-options"
 import { type User } from "../data/schema"
 import { DataTableRowActions } from "./data-table-row-actions"
 
@@ -239,7 +240,7 @@ export const usersColumns: ColumnDef<User>[] = [
    *   - Admin → UserCheck icon
    *   - User  → Users icon
    *
-   * The role definition is looked up from the `roles` array in `data.ts`.
+   * 이름은 useRoleOptions(기본 역할 + 사용자 정의 역할)에서 찾는다(DEF-AUTH-002).
    * Supports faceted filtering to show only admins or only regular users.
    * 서버 정렬 가능 (역할 코드 순), always visible.
    */
@@ -248,17 +249,7 @@ export const usersColumns: ColumnDef<User>[] = [
     header: ({ column }) => (
       <DataTableColumnHeader column={column} title="역할" className="justify-center" />
     ),
-    cell: ({ row }) => {
-      const { role } = row.original
-      // 사용자 정의 역할(TODO-124)은 기본 목록에 없어 역할 코드를 그대로 보여 준다(이름은 필터 · 수정 화면에서)
-      const userType = roles.find(({ value }) => value === role)
-
-      return (
-        <div className="flex items-center justify-center">
-          <span className="text-sm">{userType?.label ?? role}</span>
-        </div>
-      )
-    },
+    cell: ({ row }) => <RoleCell role={row.original.role} />,
     filterFn: (row, id, value) => {
       return value.includes(row.getValue(id))
     },
@@ -276,3 +267,13 @@ export const usersColumns: ColumnDef<User>[] = [
     cell: DataTableRowActions,
   },
 ]
+
+/** 역할 이름 — 사용자 정의 역할(TODO-124)도 식별자 대신 이름으로(DEF-AUTH-002). 목록은 한 번만 불러와 행끼리 나눠 쓴다. */
+function RoleCell({ role }: { role: string }) {
+  const options = useRoleOptions()
+  return (
+    <div className="flex items-center justify-center">
+      <span className="text-sm">{roleOptionLabel(options, role)}</span>
+    </div>
+  )
+}

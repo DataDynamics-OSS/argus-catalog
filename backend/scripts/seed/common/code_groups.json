@@ -1,0 +1,485 @@
+[
+  {
+    "group_name": "여부코드",
+    "group_english": "Yes/No Code",
+    "description": "예/아니오 구분.",
+    "values": [
+      {
+        "code_value": "Y",
+        "code_name": "예",
+        "code_english": "Yes",
+        "description": "",
+        "sort_order": 1
+      },
+      {
+        "code_value": "N",
+        "code_name": "아니오",
+        "code_english": "No",
+        "description": "",
+        "sort_order": 2
+      }
+    ]
+  },
+  {
+    "group_name": "성별코드",
+    "group_english": "Gender Code",
+    "description": "성별 구분. 알 수 없음 · 밝히지 않음을 따로 둔다.",
+    "values": [
+      {
+        "code_value": "M",
+        "code_name": "남성",
+        "code_english": "Male",
+        "description": "",
+        "sort_order": 1
+      },
+      {
+        "code_value": "F",
+        "code_name": "여성",
+        "code_english": "Female",
+        "description": "",
+        "sort_order": 2
+      },
+      {
+        "code_value": "U",
+        "code_name": "알 수 없음",
+        "code_english": "Unknown",
+        "description": "",
+        "sort_order": 3
+      }
+    ]
+  },
+  {
+    "group_name": "국가코드",
+    "group_english": "Country Code",
+    "description": "ISO 3166-1 alpha-2 국가 코드(주요 거래국).",
+    "values": [
+      {
+        "code_value": "KR",
+        "code_name": "대한민국",
+        "code_english": "Korea, Republic of",
+        "description": "",
+        "sort_order": 1
+      },
+      {
+        "code_value": "US",
+        "code_name": "미국",
+        "code_english": "United States",
+        "description": "",
+        "sort_order": 2
+      },
+      {
+        "code_value": "JP",
+        "code_name": "일본",
+        "code_english": "Japan",
+        "description": "",
+        "sort_order": 3
+      },
+      {
+        "code_value": "CN",
+        "code_name": "중국",
+        "code_english": "China",
+        "description": "",
+        "sort_order": 4
+      },
+      {
+        "code_value": "VN",
+        "code_name": "베트남",
+        "code_english": "Viet Nam",
+        "description": "",
+        "sort_order": 5
+      },
+      {
+        "code_value": "SG",
+        "code_name": "싱가포르",
+        "code_english": "Singapore",
+        "description": "",
+        "sort_order": 6
+      },
+      {
+        "code_value": "DE",
+        "code_name": "독일",
+        "code_english": "Germany",
+        "description": "",
+        "sort_order": 7
+      },
+      {
+        "code_value": "GB",
+        "code_name": "영국",
+        "code_english": "United Kingdom",
+        "description": "",
+        "sort_order": 8
+      }
+    ]
+  },
+  {
+    "group_name": "통화코드",
+    "group_english": "Currency Code",
+    "description": "ISO 4217 통화 코드.",
+    "values": [
+      {
+        "code_value": "KRW",
+        "code_name": "원",
+        "code_english": "Korean Won",
+        "description": "",
+        "sort_order": 1
+      },
+      {
+        "code_value": "USD",
+        "code_name": "미국 달러",
+        "code_english": "US Dollar",
+        "description": "",
+        "sort_order": 2
+      },
+      {
+        "code_value": "EUR",
+        "code_name": "유로",
+        "code_english": "Euro",
+        "description": "",
+        "sort_order": 3
+      },
+      {
+        "code_value": "JPY",
+        "code_name": "엔",
+        "code_english": "Japanese Yen",
+        "description": "",
+        "sort_order": 4
+      },
+      {
+        "code_value": "CNY",
+        "code_name": "위안",
+        "code_english": "Chinese Yuan Renminbi",
+        "description": "",
+        "sort_order": 5
+      },
+      {
+        "code_value": "GBP",
+        "code_name": "파운드",
+        "code_english": "Pound Sterling",
+        "description": "",
+        "sort_order": 6
+      }
+    ]
+  },
+  {
+    "group_name": "언어코드",
+    "group_english": "Language Code",
+    "description": "ISO 639-1 언어 코드.",
+    "values": [
+      {
+        "code_value": "ko",
+        "code_name": "한국어",
+        "code_english": "Korean",
+        "description": "",
+        "sort_order": 1
+      },
+      {
+        "code_value": "en",
+        "code_name": "영어",
+        "code_english": "English",
+        "description": "",
+        "sort_order": 2
+      },
+      {
+        "code_value": "ja",
+        "code_name": "일본어",
+        "code_english": "Japanese",
+        "description": "",
+        "sort_order": 3
+      },
+      {
+        "code_value": "zh",
+        "code_name": "중국어",
+        "code_english": "Chinese",
+        "description": "",
+        "sort_order": 4
+      },
+      {
+        "code_value": "vi",
+        "code_name": "베트남어",
+        "code_english": "Vietnamese",
+        "description": "",
+        "sort_order": 5
+      }
+    ]
+  },
+  {
+    "group_name": "시도코드",
+    "group_english": "Province Code",
+    "description": "행정표준코드 시도 2자리(2024년 전북특별자치도 출범 반영).",
+    "values": [
+      {
+        "code_value": "11",
+        "code_name": "서울특별시",
+        "code_english": "Seoul",
+        "description": "",
+        "sort_order": 1
+      },
+      {
+        "code_value": "26",
+        "code_name": "부산광역시",
+        "code_english": "Busan",
+        "description": "",
+        "sort_order": 2
+      },
+      {
+        "code_value": "27",
+        "code_name": "대구광역시",
+        "code_english": "Daegu",
+        "description": "",
+        "sort_order": 3
+      },
+      {
+        "code_value": "28",
+        "code_name": "인천광역시",
+        "code_english": "Incheon",
+        "description": "",
+        "sort_order": 4
+      },
+      {
+        "code_value": "29",
+        "code_name": "광주광역시",
+        "code_english": "Gwangju",
+        "description": "",
+        "sort_order": 5
+      },
+      {
+        "code_value": "30",
+        "code_name": "대전광역시",
+        "code_english": "Daejeon",
+        "description": "",
+        "sort_order": 6
+      },
+      {
+        "code_value": "31",
+        "code_name": "울산광역시",
+        "code_english": "Ulsan",
+        "description": "",
+        "sort_order": 7
+      },
+      {
+        "code_value": "36",
+        "code_name": "세종특별자치시",
+        "code_english": "Sejong",
+        "description": "",
+        "sort_order": 8
+      },
+      {
+        "code_value": "41",
+        "code_name": "경기도",
+        "code_english": "Gyeonggi-do",
+        "description": "",
+        "sort_order": 9
+      },
+      {
+        "code_value": "43",
+        "code_name": "충청북도",
+        "code_english": "Chungcheongbuk-do",
+        "description": "",
+        "sort_order": 10
+      },
+      {
+        "code_value": "44",
+        "code_name": "충청남도",
+        "code_english": "Chungcheongnam-do",
+        "description": "",
+        "sort_order": 11
+      },
+      {
+        "code_value": "46",
+        "code_name": "전라남도",
+        "code_english": "Jeollanam-do",
+        "description": "",
+        "sort_order": 12
+      },
+      {
+        "code_value": "47",
+        "code_name": "경상북도",
+        "code_english": "Gyeongsangbuk-do",
+        "description": "",
+        "sort_order": 13
+      },
+      {
+        "code_value": "48",
+        "code_name": "경상남도",
+        "code_english": "Gyeongsangnam-do",
+        "description": "",
+        "sort_order": 14
+      },
+      {
+        "code_value": "50",
+        "code_name": "제주특별자치도",
+        "code_english": "Jeju",
+        "description": "",
+        "sort_order": 15
+      },
+      {
+        "code_value": "51",
+        "code_name": "강원특별자치도",
+        "code_english": "Gangwon",
+        "description": "2023-06 출범(이전 42)",
+        "sort_order": 16
+      },
+      {
+        "code_value": "52",
+        "code_name": "전북특별자치도",
+        "code_english": "Jeonbuk",
+        "description": "2024-01 출범(이전 45)",
+        "sort_order": 17
+      }
+    ]
+  },
+  {
+    "group_name": "요일코드",
+    "group_english": "Day of Week Code",
+    "description": "ISO 8601 요일 번호.",
+    "values": [
+      {
+        "code_value": "1",
+        "code_name": "월요일",
+        "code_english": "Monday",
+        "description": "",
+        "sort_order": 1
+      },
+      {
+        "code_value": "2",
+        "code_name": "화요일",
+        "code_english": "Tuesday",
+        "description": "",
+        "sort_order": 2
+      },
+      {
+        "code_value": "3",
+        "code_name": "수요일",
+        "code_english": "Wednesday",
+        "description": "",
+        "sort_order": 3
+      },
+      {
+        "code_value": "4",
+        "code_name": "목요일",
+        "code_english": "Thursday",
+        "description": "",
+        "sort_order": 4
+      },
+      {
+        "code_value": "5",
+        "code_name": "금요일",
+        "code_english": "Friday",
+        "description": "",
+        "sort_order": 5
+      },
+      {
+        "code_value": "6",
+        "code_name": "토요일",
+        "code_english": "Saturday",
+        "description": "",
+        "sort_order": 6
+      },
+      {
+        "code_value": "7",
+        "code_name": "일요일",
+        "code_english": "Sunday",
+        "description": "",
+        "sort_order": 7
+      }
+    ]
+  },
+  {
+    "group_name": "처리상태코드",
+    "group_english": "Processing Status Code",
+    "description": "요청 처리의 진행 상태.",
+    "values": [
+      {
+        "code_value": "REQ",
+        "code_name": "요청",
+        "code_english": "Requested",
+        "description": "",
+        "sort_order": 1
+      },
+      {
+        "code_value": "PRC",
+        "code_name": "처리중",
+        "code_english": "Processing",
+        "description": "",
+        "sort_order": 2
+      },
+      {
+        "code_value": "CMP",
+        "code_name": "완료",
+        "code_english": "Completed",
+        "description": "",
+        "sort_order": 3
+      },
+      {
+        "code_value": "FAIL",
+        "code_name": "실패",
+        "code_english": "Failed",
+        "description": "",
+        "sort_order": 4
+      },
+      {
+        "code_value": "CNCL",
+        "code_name": "취소",
+        "code_english": "Cancelled",
+        "description": "",
+        "sort_order": 5
+      }
+    ]
+  },
+  {
+    "group_name": "승인상태코드",
+    "group_english": "Approval Status Code",
+    "description": "결재 · 승인 상태.",
+    "values": [
+      {
+        "code_value": "WAIT",
+        "code_name": "승인대기",
+        "code_english": "Waiting",
+        "description": "",
+        "sort_order": 1
+      },
+      {
+        "code_value": "APRV",
+        "code_name": "승인",
+        "code_english": "Approved",
+        "description": "",
+        "sort_order": 2
+      },
+      {
+        "code_value": "RJCT",
+        "code_name": "반려",
+        "code_english": "Rejected",
+        "description": "",
+        "sort_order": 3
+      }
+    ]
+  },
+  {
+    "group_name": "사용상태코드",
+    "group_english": "Usage Status Code",
+    "description": "기준정보의 사용 상태.",
+    "values": [
+      {
+        "code_value": "ACTIVE",
+        "code_name": "사용",
+        "code_english": "Active",
+        "description": "",
+        "sort_order": 1
+      },
+      {
+        "code_value": "INACTIVE",
+        "code_name": "미사용",
+        "code_english": "Inactive",
+        "description": "",
+        "sort_order": 2
+      },
+      {
+        "code_value": "RETIRED",
+        "code_name": "폐기",
+        "code_english": "Retired",
+        "description": "",
+        "sort_order": 3
+      }
+    ]
+  }
+]

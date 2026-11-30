@@ -51,8 +51,8 @@ toc::[]
 |===
 | 메뉴 | 주소 | 용도
 
-| 거버넌스 → 알림 → **알림** 탭 | `/dashboard/alerts` | 알림 목록, 필터, 상세, 상태 처리
-| 거버넌스 → 알림 → **규칙** 탭 | `/dashboard/alerts` | 규칙 목록, 추가·수정·켜기/끄기·삭제, 도움말
+| 거버넌스 → 알림 → **알림** 탭 | `/console/alerts` | 알림 목록, 필터, 상세, 상태 처리
+| 거버넌스 → 알림 → **규칙** 탭 | `/console/alerts` | 규칙 목록, 추가·수정·켜기/끄기·삭제, 도움말
 | 화면 위쪽 벨 | 모든 화면 | 미확인 알림 수와 최신 알림 5건
 |===
 
@@ -118,7 +118,7 @@ image::governance-alerts/detail.png[알림 상세 — 컬럼 추가 1개, 정보
 
 image::governance-alerts/detail-mapping.png[매핑 컬럼 삭제 알림 — 영향 데이터셋 it_alert.dst, 800]
 
-TIP: 알림 주소 `/dashboard/alerts?alert=<알림 ID>` 를 열면 그 알림의 상세 창이 바로 뜹니다. 메신저로 담당자에게 알림을 넘길 때 쓰세요.
+TIP: 알림 주소 `/console/alerts?alert=<알림 ID>` 를 열면 그 알림의 상세 창이 바로 뜹니다. 메신저로 담당자에게 알림을 넘길 때 쓰세요.
 
 == 알림 처리
 
@@ -159,7 +159,14 @@ image::governance-alerts/bulk.png[2건 선택 — 일괄 처리 버튼과 오래
 
 == 헤더 벨
 
-화면 위쪽 벨의 빨간 숫자는 **미확인 알림 수**입니다(100건 이상이면 `99+`). 벨을 누르면 치명·경고 건수와 **최신 알림 5건**이 나오고, 항목을 누르면 그 알림의 상세가 열립니다. **전체 알림 보기** 로 알림 화면에 갈 수 있습니다.
+벨은 모든 사용자에게 보이고 두 탭이 있습니다. 숫자는 **읽지 않은 내 알림 수**와(알림 메뉴 권한이 있으면) **미확인 알림 수**를 더한 값입니다
+(100건 이상이면 `99+`). 미확인 치명 알림이 있으면 빨강, 미확인 알림이 있으면 주황, 내 알림만 있으면 기본 색입니다.
+
+* **내 알림** [[help-my-notifications]] — 나에게 온 알림만 보입니다(알림 메뉴 권한과 상관없음). 댓글에서 누군가 나를 @멘션했을 때,
+  그리고 내가 구독자 · 소유자 · 신고자로 받는 알림 규칙의 알림(채널 *앱 내*)이 쌓입니다. 최근 10건을 보이고, 읽지 않은 것은 점과 굵은 글씨입니다.
+  항목을 누르면 읽음으로 바뀌고 그 화면(멘션 · 신고 처리 결과는 그 댓글, 그 밖은 대상 데이터셋)으로 갑니다. **모두 읽음으로** 로 한 번에 읽습니다.
+* **열린 알림** — 알림 메뉴 권한이 있을 때만. 치명·경고 건수와 **최신 알림 5건**이 나오고, 항목을 누르면 그 알림의 상세가 열립니다.
+  **전체 알림 보기** 로 알림 화면에 갈 수 있습니다.
 
 image::governance-alerts/bell.png[헤더 벨 — 미확인 건수와 최신 알림, 800]
 
@@ -355,6 +362,8 @@ Webhook 이 오지 않습니다.::
 | `GET /alerts` | 목록(`status`, `severity`, `alert_type`, `dataset_id`, `page`, `page_size`)
 | `GET /alerts/{id}` | 상세
 | `GET /alerts/summary` | 미확인 건수(전체·치명·경고·정보) — 헤더 벨
+| `GET /notifications/me?limit=30&unread_only=false` | 내 알림(본인 것만) — `{items, unread}`
+| `POST /notifications/me/{id}/read`, `POST /notifications/me/read-all` | 내 알림 읽음 → `{updated, unread}`
 | `PUT /alerts/{id}/status` | 상태 변경 `{"status": "ACKNOWLEDGED"\|"RESOLVED"\|"DISMISSED"\|"OPEN"}`
 | `POST /alerts/bulk-status` | 일괄 상태 변경 `{"ids": [...], "status": "..."}` → `{updated, skipped}`
 | `DELETE /alerts/closed?older_than_days=90` | 오래된 알림 정리(관리자)

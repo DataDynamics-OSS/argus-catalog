@@ -43,7 +43,7 @@ function RowActions({ row }: { row: DatasetSummary }) {
         </Button>
       </DropdownMenuTrigger></Tip>
       <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
-        <LinkMenuItems href={`/dashboard/datasets/${row.id}`} urn={row.urn} />
+        <LinkMenuItems href={`/console/datasets/${row.id}`} urn={row.urn} />
         {canDelete && (
           <>
             <DropdownMenuSeparator />
@@ -79,7 +79,7 @@ export const datasetsColumns: ColumnDef<DatasetSummary>[] = [
               없으면 정규화 경로만 메인으로. */}
           <div className="flex min-w-0 items-baseline gap-2">
             <Link
-              href={`/dashboard/datasets/${row.original.id}`}
+              href={`/console/datasets/${row.original.id}`}
               className={cn("shrink-0 text-sm font-medium hover:underline", !logical && "uppercase")}
               onClick={(e) => e.stopPropagation()}
             >

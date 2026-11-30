@@ -26,8 +26,8 @@ const BAD_TOKEN = { instance_key: 'team-marketing', name: '마케팅팀 카탈�
 const UNREACHABLE = { instance_key: 'team-sales', name: '영업팀 카탈로그', base_url: 'http://catalog-sales:4600' };
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const fedTab = tab => `/dashboard/federation${tab ? `?tab=${tab}` : ''}`;
-const detailUrl = furn => `/dashboard/federation/datasets?urn=${encodeURIComponent(furn)}`;
+const fedTab = tab => `/console/federation${tab ? `?tab=${tab}` : ''}`;
+const detailUrl = furn => `/console/federation/datasets?urn=${encodeURIComponent(furn)}`;
 
 let token, peerToken;
 const hub = (method, p, body) => api(token, method, p, body);
@@ -337,7 +337,7 @@ async function main() {
 
       // 가져온 로컬 데이터셋 — Federation Imports 데이터 소스와 페더레이션 태그
       await page.getByText('로컬 데이터셋 열기').click();
-      await page.waitForURL(/\/dashboard\/datasets\/\d+/);
+      await page.waitForURL(/\/console\/datasets\/\d+/);
       await page.getByText('Federation Imports').first().waitFor();
       await settle(page);
       await shot(page, 'federation/import-local-copy');

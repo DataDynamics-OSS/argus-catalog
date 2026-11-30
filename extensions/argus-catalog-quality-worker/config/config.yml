@@ -1,0 +1,53 @@
+app:
+  name: argus-catalog-quality-worker
+
+# 상태 확인용 HTTP(/health) — bin/status.sh·systemd·컨테이너 헬스체크가 부른다. 진단 요청은 받지 않는다.
+server:
+  host: ${server.host:127.0.0.1}
+  port: ${server.port:4630}
+
+logging:
+  level: ${log.level:INFO}
+  dir: ${log.dir:logs}
+  # 비우면 콘솔(stdout)에 쓴다
+  filename: ${log.filename:argus-catalog-quality-worker.log}
+  rolling:
+    type: daily
+    backup_count: 30
+
+# 카탈로그 서버 — 워커는 카탈로그 DB 에 붙지 않고 이 API 로만 일한다.
+catalog:
+  # env ARGUS_CATALOG_BASE_URL 이 우선(컨테이너용)
+  base_url: ${catalog.base_url:http://localhost:4600/api/v1}
+  # 카탈로그 설정 > API 키에서 발급(범위 catalog:write, 역할 관리자). env ARGUS_CATALOG_API_KEY 가 우선.
+  api_key: ${catalog.api_key:}
+  timeout: ${catalog.timeout:30}
+  # 카탈로그가 사설 인증서의 HTTPS 면 false
+  verify_ssl: ${catalog.verify_ssl:true}
+
+worker:
+  # 워커 이름 — 비우면 <호스트 이름>-<pid>. 데이터 품질 화면에 이 이름으로 보인다.
+  id: ${worker.id:}
+  # 대기열이 비었을 때 다시 확인하는 간격(초)
+  poll_seconds: ${worker.poll_seconds:5}
+  # 실행 중 진행 보고·취소 확인 간격(초). 카탈로그는 보고가 2분 끊기면 "응답 없음", 5분 끊기면 실패로 본다.
+  heartbeat_seconds: ${worker.heartbeat_seconds:5}
+
+# Trino 접속 — 주소·계정은 카탈로그의 Trino 데이터 소스 설정에서 받아 온다. 여기는 통신 옵션만.
+trino:
+  # Trino 가 사설 인증서의 HTTPS 일 때가 흔해 기본은 검증하지 않는다
+  verify_ssl: ${trino.verify_ssl:false}
+  request_timeout: ${trino.request_timeout:30}
+
+# 원천 직접 진단 — Trino 연결이 없는 데이터셋(PostgreSQL·MySQL·MariaDB)은 워커가 원천 DB 를 직접 읽어 평가한다.
+# 접속 정보는 카탈로그의 데이터 소스 설정에서 받아 온다. 드라이버: asyncpg(PostgreSQL), aiomysql(MySQL·MariaDB).
+direct:
+  # 한 실행에서 읽을 최대 행 수 — 넘으면 앞부분만 평가하고 결과 설명·실행 메시지에 남긴다
+  max_rows: ${direct.max_rows:5000000}
+  # 한 번에 가져올 행 수(서버 쪽 커서)
+  fetch_size: ${direct.fetch_size:5000}
+  connect_timeout: ${direct.connect_timeout:10}
+  # 읽기 쿼리 하나의 제한 시간(초)
+  query_timeout: ${direct.query_timeout:3600}
+  # 커스텀 Python 플러그인 디렉터리(<module>.py) — 상대 경로는 워커를 실행한 디렉터리(설치 디렉터리) 기준
+  checks_dir: ${direct.checks_dir:custom_checks}

@@ -5,7 +5,7 @@
 
 import type { ChatTurn, ToolCall } from "./use-assistant-stream"
 
-export const datasetHref = (id: number | string) => `/dashboard/datasets/${id}`
+export const datasetHref = (id: number | string) => `/console/datasets/${id}`
 
 export type Obj = Record<string, unknown>
 export const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v)
@@ -36,6 +36,18 @@ export function datasetRefs(call: ToolCall): { id: number; name: string }[] {
       break
     case "get_erd":
       for (const t of arr(r.tables)) push(t.dataset_id, t.name)
+      break
+    case "get_dataset_owners":
+      push(r.id, r.name)
+      break
+    case "validate_sql":
+      for (const t of arr(r.tables)) push(t.dataset_id, t.name)
+      break
+    case "get_change_requests":
+      for (const c of arr(r.change_requests)) push(c.dataset_id, c.dataset_name)
+      break
+    case "get_recent_alerts":
+      for (const a of arr(r.alerts)) push(a.dataset_id, a.dataset_name)
       break
   }
   return out

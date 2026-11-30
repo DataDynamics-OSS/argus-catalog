@@ -35,10 +35,12 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass, field, replace
+from datetime import date
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.catalog import ingest
 from app.catalog.models import Dataset, DatasetSchema
 from app.core.config import settings
 from app.quality import indicators as quality_indicators
@@ -104,7 +106,7 @@ async def _resolve_reference(
     session: AsyncSession, expected: str | None, engine_datasource_id: int, engine: str = runs.TRINO_ENGINE,
     source_type: str | None = None, database: str | None = None,
 ):
-    """REFERENTIAL 기대값 → (참조 테이블, 컬럼) 또는 해석하지 못한 사유.
+    """REFERENTIAL · CROSS_DUPLICATE 기대값 → (참조(비교) 테이블, 컬럼) 또는 해석하지 못한 사유.
 
     Trino 경로는 참조 데이터셋도 같은 Trino 데이터 소스로 읽을 수 있어야 하고, 원천 직접 경로는 참조 데이터셋이
     **같은 원본 데이터 소스**에 있어야 한다(원본에 조인 쿼리 하나를 낸다).
@@ -280,6 +282,9 @@ async def _snapshot(session: AsyncSession, run: QualityRun) -> tuple[dict, trino
     python_connection: dict | None = None
     python_error: str | None = None
     check_types = target.check_types
+    # 기관 공통 기본값(설정 — 데이터 품질) — 비운 여부 허용 값 · 날짜 형식을 채운다(설정을 나중에 바꿔도 이 실행은 그대로).
+    # 기본값이 필요한 규칙이 있을 때만 설정을 읽는다
+    defaults_cache: dict[str, service.RuleDefaults] = {}
     for rule in rules:
         if rule.check_type not in rule_direct.ENGINE_CHECK_TYPES:
             continue  # 정밀 진단이 모르는 유형(예전 데이터) — 직전 결과를 이어받는다
@@ -300,7 +305,7 @@ async def _snapshot(session: AsyncSession, run: QualityRun) -> tuple[dict, trino
             skipped.append(rule.rule_name or f"{rule.check_type}({rule.column_name or ''})")
             continue
         reference = None
-        if rule.check_type == "REFERENTIAL":
+        if rule.check_type in rule_sql.REFERENCE_TYPES:
             resolved = await _resolve_reference(
                 session, rule.expected_value, target.datasource_id, target.engine, target.source_type,
                 _source_database(target.source_type, dataset.qualified_name))
@@ -309,7 +314,7 @@ async def _snapshot(session: AsyncSession, run: QualityRun) -> tuple[dict, trino
         items.append({
             "id": rule.id, "check_type": rule.check_type, "column_name": rule.column_name,
             # 표준 코드 그룹을 가리키는 허용 값은 지금의 코드 값으로 풀어 남긴다
-            "expected_value": await resolve_code_group(session, rule.check_type, rule.expected_value),
+            "expected_value": await _with_defaults(session, rule, defaults_cache),
             "threshold": float(rule.threshold) if rule.threshold is not None else 100.0,
             "reference": reference,
             # 리포트용 — 규칙이나 지표가 나중에 바뀌어도 이 실행은 당시의 분류로 집계한다
@@ -328,12 +333,30 @@ async def _snapshot(session: AsyncSession, run: QualityRun) -> tuple[dict, trino
         snapshot["python_source"] = python_source
     if python_error:
         snapshot["python_error"] = python_error
-    if any(i["check_type"] == "FRESHNESS" for i in items):
+    if any(i["check_type"] in ("FRESHNESS", "DATE_RANGE") for i in items):
         # 최신성의 시간대 없는 시각 값을 해석할 원천 데이터 시간대 — 판정도 이 값으로(설정을 나중에 바꿔도 이 실행은 그대로)
         snapshot["source_timezone"] = await service.get_source_timezone_name(session)
+    if any(i["check_type"] == "DATE_RANGE" for i in items):
+        # 날짜 범위의 TODAY — 진단을 요청한 날(원천 데이터 시간대). 같은 바탕은 언제나 같은 SQL 이 된다
+        snapshot["today"] = rule_sql.source_today(snapshot["source_timezone"]).isoformat()
     if skipped:
         snapshot["skipped"] = skipped
     return snapshot, connection, python_connection
+
+
+async def _with_defaults(session: AsyncSession, rule: QualityRule, cache: dict) -> str | None:
+    """규칙의 기대값 — 표준 코드 그룹은 지금의 코드 값으로, 비운 여부 허용 값 · 날짜 형식은 기관 공통 기본값으로 푼 것."""
+    expected = await resolve_code_group(session, rule.check_type, rule.expected_value)
+    if rule.check_type not in ("ACCEPTED_VALUES", "DATE_FORMAT", "DATE_RANGE"):
+        return expected
+    domain = quality_indicators.resolve_domain(rule.check_type, rule.domain, rule.column_name)
+    probe = rule_sql.with_defaults(rule.check_type, expected, domain, ["?"], "?")
+    if probe == expected:
+        return expected  # 기본값이 필요 없는 규칙 — 설정을 읽지 않는다
+    if "defaults" not in cache:
+        cache["defaults"] = await service.get_rule_defaults(session)
+    defaults = cache["defaults"]
+    return rule_sql.with_defaults(rule.check_type, expected, domain, defaults.yn_values, defaults.date_format)
 
 
 def compile_snapshot(snapshot: dict) -> _Plan:
@@ -349,6 +372,7 @@ def compile_snapshot(snapshot: dict) -> _Plan:
         plan.python_source_type = python_source.get("source_type")
         plan.python_table = TableRef(*python_source["table"])
     scope = rule_sql.DIRECT_SCOPE if plan.direct else rule_sql.TRINO_SCOPE
+    today = date.fromisoformat(snapshot["today"]) if snapshot.get("today") else None
     for item in snapshot.get("rules") or []:
         spec = RuleSpec(
             id=item["id"], check_type=item["check_type"], column_name=item.get("column_name"),
@@ -362,20 +386,21 @@ def compile_snapshot(snapshot: dict) -> _Plan:
                 _plan_python(plan, spec)
             continue
         compiled = rule_sql.compile_rule(spec, table, types, reference, scope=scope,
-                                         source_timezone=snapshot.get("source_timezone"))
+                                         source_timezone=snapshot.get("source_timezone"), today=today)
         if compiled is None:
             continue
         if isinstance(compiled, Outcome):
             plan.outcomes[spec.id] = compiled
-        elif plan.direct and spec.check_type == "REFERENTIAL":
+        elif plan.direct and spec.check_type in rule_sql.REFERENCE_TYPES:
             # 같은 원본 안의 조인 — 원본의 SQL 방언으로 바꿔 따로 낸다. 판정은 Trino 경로와 같다
             parent, parent_column = reference
+            overlap = spec.check_type == "CROSS_DUPLICATE"
             sql = rule_direct.referential_sql(
                 plan.source_type or "", (table.schema, table.table), spec.column_name or "",
-                (parent.schema, parent.table), parent_column)
+                (parent.schema, parent.table), parent_column, overlap=overlap)
             sample = rule_direct.referential_sample_sql(
                 plan.source_type or "", (table.schema, table.table), spec.column_name or "",
-                (parent.schema, parent.table), parent_column, rule_sql.SAMPLE_ROWS)
+                (parent.schema, parent.table), parent_column, rule_sql.SAMPLE_ROWS, overlap=overlap)
             plan.separate.append(replace(compiled, own_sql=sql, sample_sql=sample))
         elif plan.direct and spec.check_type in ("DIVERSITY", "COMPOSITE_UNIQUE"):
             # 값(키) 묶음별 집계 — 원본의 SQL 방언으로 바꿔 따로 낸다. 판정은 Trino 경로와 같다
@@ -401,7 +426,7 @@ def compile_snapshot(snapshot: dict) -> _Plan:
                 plan.aggregate.append(replace(compiled, exprs=agg.exprs, sample_sql=agg.sample_sql))
                 continue
             try:
-                probe = rule_direct.probe(spec, types)
+                probe = rule_direct.probe(spec, types, today)
             except (rule_sql.ExpressionError, ValueError) as e:
                 plan.outcomes[spec.id] = Outcome(False, "N/A", str(e))
                 continue
@@ -446,7 +471,7 @@ def plan_steps(plan: _Plan) -> list[dict]:
             steps.append(_direct_step(plan))
         steps.extend({"key": rule_key(c.rule_id), "label": f"{c.label} — {display}", "sql": c.own_sql, "fallback": []}
                      for c in plan.separate)
-        return steps
+        return rule_direct.big_count_steps(plan.source_type, steps)  # SQL Server 는 COUNT_BIG(DEF-DQ-006)
     if plan.scan:
         steps.append({
             "key": SCAN_KEY,
@@ -510,7 +535,7 @@ def _read_step(plan: _Plan, scan: list[Compiled], *, key: str) -> dict:
     return {
         "key": key,
         "label": f"원천 읽기 {table.display} (규칙 {count}개)",
-        "sql": rule_direct.select_sql(source_type, table.schema, table.table, columns),
+        "sql": rule_direct.select_sql(source_type, table.schema, table.table, columns, plan.types),
         "columns": columns,
         "char_columns": [c for c in columns if rule_direct.is_char(plan.types.get(c))],
         "probes": probes,
@@ -589,9 +614,12 @@ async def claim(
 
 
 def _profile_step(snapshot: dict) -> dict:
-    return profiling.profile_step(
+    direct = snapshot.get("engine") == runs.DIRECT_ENGINE
+    step = profiling.profile_step(
         TableRef(*snapshot["table"]), snapshot.get("columns") or [],
-        direct=snapshot.get("engine") == runs.DIRECT_ENGINE, source_type=snapshot.get("source_type"))
+        direct=direct, source_type=snapshot.get("source_type"))
+    # SQL Server 원천 직접은 COUNT_BIG — 21억 행이 넘는 테이블(DEF-DQ-006)
+    return rule_direct.big_count_steps(snapshot.get("source_type") if direct else None, [step])[0]
 
 
 async def _fail_unplannable(session: AsyncSession, run_id: int, error: Exception) -> None:
@@ -934,11 +962,16 @@ def _scanned_rows(plan: _Plan, results: dict[str, dict], truncated: bool) -> int
 
 
 async def _update_row_count(session: AsyncSession, dataset_id: int, rows: int | None) -> None:
-    """품질 워커가 센 전체 행 수로 데이터셋의 행 수를 갱신한다."""
+    """품질 워커가 센 전체 행 수로 데이터셋의 행 수를 갱신한다.
+
+    이전에 센 행 수와 달라졌으면 그 사이에 적재가 있었던 것 — 최종 적재 시각을 지금으로 올린다(TODO-155,
+    ``catalog.ingest``). 처음 세는 경우(이전 값 없음)는 적재 여부를 몰라 두고, 이미 더 늦은 시각이 적혀 있으면 그대로 둔다."""
     if rows is None:
         return
     dataset = await session.get(Dataset, dataset_id)
     if dataset is not None and dataset.row_count != rows:
+        if dataset.row_count is not None and ingest.advance_last_ingested(dataset):
+            logger.info("행 수 변화로 최종 적재 시각 기록: dataset_id=%d rows %s → %s", dataset_id, dataset.row_count, rows)
         dataset.row_count = rows
 
 

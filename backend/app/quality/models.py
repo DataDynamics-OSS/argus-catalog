@@ -7,6 +7,7 @@ from sqlalchemy import (
     Column,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
@@ -93,9 +94,12 @@ class QualityResult(Base):
     # ROW_COUNT 등)는 NULL. 데이터 소스 단위 오류율(Σ 오류 / Σ 진단)의 재료다.
     checked_count = Column(BigInteger)
     error_count = Column(BigInteger)
-    # 이 결과를 만든 진단 실행 — 예전 간이 진단 · 품질 배치 반입이 남긴 결과는 NULL
+    # 이 결과를 만든 진단 실행 — 예전 간이 진단 · 외부 반입이 남긴 결과는 NULL
     run_id = Column(Integer, ForeignKey("catalog_quality_runs.id", ondelete="SET NULL"), index=True)
     checked_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    # 규칙마다 가장 최근 결과를 찾는 조회(service._latest_results) (TODO-094)
+    __table_args__ = (Index("ix_quality_result_rule_checked", "rule_id", "checked_at", "id"),)
 
 
 class QualityScore(Base):
@@ -152,7 +156,9 @@ class QualityRun(Base):
     rules_evaluated = Column(Integer, nullable=False, default=0)  # 이번 실행에서 평가한 규칙 수
     checked_count = Column(BigInteger)  # Σ 진단 건수
     error_count = Column(BigInteger)    # Σ 오류 건수
-    score = Column(Numeric(5, 2))       # 실행 직후 기록된 품질 점수
+    # 실행 직후 기록된 품질 점수 — 이 실행이 평가한 규칙만으로 낸 값(통과 ÷ 평가 × 100). 데이터셋 점수(catalog_quality_score)는
+    # 이어받은 결과까지 넣어 따로 낸다
+    score = Column(Numeric(5, 2))
     query_ids = Column(Text)            # 엔진 쿼리 ID JSON 배열
     # 실행 계획의 바탕(규칙·컬럼 타입·참조 대상) JSON — 워커가 돌려준 결과를 낸 쿼리와 같은 기준으로 판정한다
     plan_json = Column(Text)
@@ -190,6 +196,8 @@ class QualityJob(Base):
     enabled = Column(Boolean, nullable=False, default=True)
     # 진단과 함께 프로파일(컬럼 통계 수집)도 대기열에 넣는다 — 규칙이 없는 대상 데이터셋도 프로파일한다
     include_profile = Column(Boolean, nullable=False, default=False)
+    # 작업 실행의 오류율(%)이 이 값을 넘으면 알림(QUALITY_JOB_FAILED) — NULL 이면 실패만 알린다(TODO-089)
+    alert_error_rate = Column(Numeric(7, 4))
     next_run_at = Column(DateTime(timezone=True), index=True)  # 스케줄러가 볼 다음 실행 시각 (없으면 주기 실행 안 함)
     created_by = Column(String(200))
     updated_by = Column(String(200))
@@ -213,7 +221,9 @@ class QualityJobRun(Base):
     runs_total = Column(Integer, nullable=False, default=0)      # 대기열에 넣은 데이터셋 실행 수
     runs_succeeded = Column(Integer, nullable=False, default=0)
     runs_failed = Column(Integer, nullable=False, default=0)     # 실패·일부 실패·중지 — 응답은 중지를 runs_cancelled 로 뺀다
-    skipped_json = Column(Text)  # 실행하지 않은 데이터셋 JSON 배열 — {"dataset_id", "name", "reason"}
+    # 진단하지 않은 데이터셋 JSON 객체 — {"no_rules": 규칙 없는 데이터셋 수, "skipped": 시작하지 못한 데이터셋 수,
+    #   "items": [{"dataset_id", "name", "reason"}, …](앞의 jobs.MAX_SKIPPED_ITEMS 개)}
+    skipped_json = Column(Text)
     checked_count = Column(BigInteger)
     error_count = Column(BigInteger)
     message = Column(Text)

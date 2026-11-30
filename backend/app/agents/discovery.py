@@ -19,8 +19,8 @@ import datetime as _dt
 import logging
 import re
 
-from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.models import AIAgent, AIAgentDiscovery
@@ -31,6 +31,7 @@ from app.agents.schemas import (
     PaginatedAIAgentDiscoveries,
 )
 from app.core.sql import LIKE_ESCAPE, like_contains
+from app.core.urn import agent_urn
 
 logger = logging.getLogger(__name__)
 
@@ -78,55 +79,108 @@ async def record(
     if source not in SOURCES or not NAME_PATTERN.match(name or ""):
         logger.warning("미등록 에이전트 기록 건너뜀(형식 불일치): %r", (name or "")[:80])
         return False
-    try:
-        return await _record(session, name, source, reported_by, consumer)
-    except Exception:
-        await session.rollback()
-        logger.exception("미등록 에이전트 기록 실패: %s", name)
-        return False
+    for attempt in range(DEADLOCK_RETRIES + 1):
+        try:
+            return await _record(session, name, source, reported_by, consumer)
+        except OperationalError as e:
+            await session.rollback()
+            if attempt < DEADLOCK_RETRIES and _is_deadlock(e):
+                # MariaDB/InnoDB 는 같은 새 이름의 INSERT … ON DUPLICATE KEY UPDATE 가 동시에 오면 교착으로 한쪽을 되돌린다 — 다시 시도
+                logger.debug("미등록 에이전트 기록 교착 — 다시 시도(%d): %s", attempt + 1, name)
+                continue
+            logger.exception("미등록 에이전트 기록 실패: %s", name)
+            return False
+        except Exception:
+            await session.rollback()
+            logger.exception("미등록 에이전트 기록 실패: %s", name)
+            return False
+    return False
 
 
-async def _record(session, name, source, reported_by, consumer, _retry: bool = True) -> bool:
-    """발견 기록 upsert 본체. 새 이름이면 24시간 상한을 검사하고, 동시 삽입 충돌 시 한 번만 재시도한다."""
-    row =(await session.execute(select(AIAgentDiscovery).where(AIAgentDiscovery.name == name))).scalars().first()
+DEADLOCK_RETRIES = 3  # 교착(동시 첫 기록)으로 되돌려졌을 때 다시 시도하는 횟수
+
+
+def _is_deadlock(e: OperationalError) -> bool:
+    """MySQL/MariaDB 1213(교착) · 1205(잠금 대기 초과), PostgreSQL 40P01(교착)."""
+    orig = getattr(e, "orig", None)
+    code = getattr(orig, "args", [None])[0] if orig is not None else None
+    return code in (1213, 1205) or getattr(orig, "sqlstate", None) == "40P01" or "deadlock" in str(e).lower()
+
+
+def _insert_or_count(dialect: str, values: dict):
+    """새 이름이면 행을 넣고, 동시에 다른 요청이 먼저 넣었으면 그 행의 횟수에 더하는 INSERT 문(원자적)."""
+    table = AIAgentDiscovery.__table__
+    add = ("seen_count", "invocation_count", "hook_event_count")
+    if dialect in ("mysql", "mariadb"):
+        from sqlalchemy.dialects.mysql import insert as my_insert
+
+        stmt = my_insert(table).values(**values)
+        new = stmt.inserted
+        sets = {c: table.c[c] + new[c] for c in add}
+        sets.update(last_seen_at=new.last_seen_at, reported_by=new.reported_by,
+                    last_consumer=func.coalesce(new.last_consumer, table.c.last_consumer))
+        return stmt.on_duplicate_key_update(sets)
+    if dialect == "sqlite":
+        from sqlalchemy.dialects.sqlite import insert as lite_insert
+
+        stmt = lite_insert(table).values(**values)
+    else:
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+        stmt = pg_insert(table).values(**values)
+    new = stmt.excluded
+    sets = {c: table.c[c] + new[c] for c in add}
+    sets.update(last_seen_at=new.last_seen_at, reported_by=new.reported_by,
+                last_consumer=func.coalesce(new.last_consumer, table.c.last_consumer))
+    return stmt.on_conflict_do_update(index_elements=["name"], set_=sets)
+
+
+async def _record(session, name, source, reported_by, consumer) -> bool:
+    """발견 기록 반영 본체 — 횟수는 DB 에서 원자적으로 더한다(동시 요청에도 유실 없음).
+
+    1) 이미 있는 이름: 등록했던 에이전트가 삭제된 행이면 처리 전으로 되돌리고, 횟수·마지막 시각을 UPDATE 로 더한다.
+    2) 없는 이름: 24시간 상한을 검사한 뒤 INSERT … ON CONFLICT(이름) DO UPDATE — 같은 이름이 동시에 처음 들어와도
+       한쪽은 넣고 다른 쪽은 더한다.
+    """
+    from app.agents.metering import _dialect
+
+    d = AIAgentDiscovery
     now = _now()
-    if row is None:
+    inv, hook = (1, 0) if source == "invocation" else (0, 1)
+    last_consumer = consumer[:200] if consumer else None
+    # 등록했던 에이전트가 삭제된 뒤 다시 들어오면 처리 전으로 되돌린다(FK 가 agent_id 를 NULL 로 바꾸지만, 바꾸지
+    # 않는 DB 설정도 있어 에이전트가 있는지도 본다)
+    agent_gone = d.agent_id.is_(None) | ~select(AIAgent.id).where(AIAgent.id == d.agent_id).exists()
+    reset = await session.execute(
+        update(d).where(d.name == name, d.status == "registered", agent_gone)
+        .values(status="new", agent_id=None, status_changed_by=None, status_changed_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    if reset.rowcount:
+        logger.info("미등록 에이전트 재발견(등록 에이전트 삭제됨) — 처리 전으로 되돌림: %s", name)
+    values = dict(last_seen_at=now, reported_by=reported_by)
+    if last_consumer:
+        values["last_consumer"] = last_consumer
+    res = await session.execute(
+        update(d).where(d.name == name).values(
+            seen_count=d.seen_count + 1, invocation_count=d.invocation_count + inv,
+            hook_event_count=d.hook_event_count + hook, **values,
+        ).execution_options(synchronize_session=False)
+    )
+    if not res.rowcount:
         since = now - _dt.timedelta(hours=24)
-        recent = await session.scalar(
-            select(func.count(AIAgentDiscovery.id)).where(AIAgentDiscovery.first_seen_at >= since)
-        ) or 0
+        recent = await session.scalar(select(func.count(d.id)).where(d.first_seen_at >= since)) or 0
         if recent >= MAX_NEW_PER_DAY:
+            await session.rollback()
             logger.warning("미등록 에이전트 기록 상한 도달(24시간 %d건) — 건너뜀: %s (보낸 계정 %s)",
                            recent, name, reported_by)
             return False
-        row = AIAgentDiscovery(name=name, first_seen_at=now, last_seen_at=now, seen_count=0,
-                               invocation_count=0, hook_event_count=0, status="new")
-        session.add(row)
+        await session.execute(_insert_or_count(_dialect(session), dict(
+            name=name, first_seen_at=now, last_seen_at=now, seen_count=1, invocation_count=inv,
+            hook_event_count=hook, reported_by=reported_by, last_consumer=last_consumer, status="new",
+        )))
         logger.info("미등록 에이전트 발견: %s (출처 %s, 보낸 계정 %s)", name, source, reported_by)
-    elif row.status == "registered" and (
-        row.agent_id is None or await session.get(AIAgent, row.agent_id) is None
-    ):
-        # 등록했던 에이전트가 삭제된 뒤 다시 들어오면 처리 전으로 되돌린다
-        row.status, row.agent_id, row.status_changed_by, row.status_changed_at = "new", None, None, now
-        logger.info("미등록 에이전트 재발견(등록 에이전트 삭제됨) — 처리 전으로 되돌림: %s", name)
-    row.seen_count += 1
-    if source == "invocation":
-        row.invocation_count += 1
-    else:
-        row.hook_event_count += 1
-    row.last_seen_at = now
-    row.reported_by = reported_by
-    if consumer:
-        row.last_consumer = consumer[:200]
-    try:
-        await session.commit()
-    except IntegrityError:
-        # 같은 이름이 동시에 처음 들어온 경우 — 다른 요청이 만든 행에 다시 반영
-        await session.rollback()
-        if not _retry:
-            raise
-        logger.warning("미등록 에이전트 기록 동시 삽입 충돌 — 재시도: %s", name)
-        return await _record(session, name, source, reported_by, consumer, _retry=False)
+    await session.commit()
     logger.debug("미등록 에이전트 기록 갱신: %s (출처 %s)", name, source)
     return True
 
@@ -203,7 +257,7 @@ async def register(
         if problem:
             raise RequiredFieldsError(problem)
         agent = AIAgent(
-            name=row.name, urn=f"{row.name}.agent", status="draft", version="0.1.0",
+            name=row.name, urn=agent_urn(row.name), status="draft", version="0.1.0",
             owner_email=owner, department=dept, category=category,
             created_by=user.username, updated_by=user.username,
             managed_by="discovered", usage_count=0, is_multi_agent=False, streaming=False, hitl_required=False,

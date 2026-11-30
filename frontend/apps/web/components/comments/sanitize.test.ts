@@ -96,6 +96,19 @@ describe("sanitizeRichHtml — 악성 입력", () => {
     expect(root.textContent).toContain("본문")
   })
 
+  it("입력 칸 · 단추 · 선택 상자는 남지 않고 체크리스트 체크박스만 남는다 (DEF-CMT-001)", () => {
+    const root = parse(
+      '<form><input placeholder="비밀번호"><button>보내기</button></form><textarea>x</textarea>'
+      + '<select><option>a</option></select><input type="password">'
+      + '<ul data-type="taskList"><li><label><input type="checkbox" checked></label><p>할 일</p></li></ul>',
+    )
+    expect(root.querySelector("button, textarea, select, option")).toBeNull()
+    const inputs = root.querySelectorAll("input")
+    expect(inputs).toHaveLength(1)
+    expect(inputs[0]?.getAttribute("type")).toBe("checkbox")
+    expect(root.innerHTML).not.toContain("비밀번호")
+  })
+
   it("빈 값", () => {
     expect(sanitizeRichHtml(null)).toBe("")
     expect(sanitizeRichHtml(undefined)).toBe("")
@@ -118,11 +131,11 @@ describe("sanitizeRichHtml — 정상 서식은 남는다", () => {
   })
 
   it("링크 — http(s) · mailto · 상대 경로의 href 와 속성", () => {
-    const root = parse('<p><a href="https://example.com/a?b=1" target="_blank" rel="noopener noreferrer nofollow">밖</a><a href="/dashboard/datasets/1">안</a><a href="mailto:a@example.com">메일</a></p>')
+    const root = parse('<p><a href="https://example.com/a?b=1" target="_blank" rel="noopener noreferrer nofollow">밖</a><a href="/console/datasets/1">안</a><a href="mailto:a@example.com">메일</a></p>')
     const [out, inner, mail] = [...root.querySelectorAll("a")]
     expect(out?.getAttribute("href")).toBe("https://example.com/a?b=1")
     expect(out?.getAttribute("rel")).toBe("noopener noreferrer nofollow")
-    expect(inner?.getAttribute("href")).toBe("/dashboard/datasets/1")
+    expect(inner?.getAttribute("href")).toBe("/console/datasets/1")
     expect(mail?.getAttribute("href")).toBe("mailto:a@example.com")
   })
 
@@ -170,5 +183,47 @@ describe("sanitizeRichHtml — 정상 서식은 남는다", () => {
     expect(root.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(true)
     expect(root.querySelector("pre > code")?.textContent).toContain("SELECT 1")
     expect([...root.querySelectorAll("td")].map((td) => td.textContent)).toEqual(["id", "키"])
+  })
+})
+
+describe("sanitizeRichHtml — 외부 자원 (TODO-169)", () => {
+  const ORIGIN = "https://argus.example.com"
+  const read = (html: string) => {
+    const root = document.createElement("div")
+    root.innerHTML = sanitizeRichHtml(html, ORIGIN)
+    return root
+  }
+
+  it("다른 출처 이미지는 불러오지 않고 '외부 이미지' 링크로 바꾼다", () => {
+    const root = read('<p><img src="http://tracker.example.net/p.gif?u=1" alt="x"></p>')
+    expect(root.querySelector("img")).toBeNull()
+    const a = root.querySelector("a[data-external-image]")!
+    expect(a.getAttribute("href")).toBe("http://tracker.example.net/p.gif?u=1")
+    expect(a.textContent).toBe("외부 이미지 (tracker.example.net)")
+    expect(a.getAttribute("target")).toBe("_blank")
+    expect(a.getAttribute("rel")).toBe("noopener noreferrer")
+  })
+
+  it("같은 출처 · 상대 경로 · data: 이미지는 그대로 둔다", () => {
+    const root = read('<img src="/api/v1/x.png"><img src="https://argus.example.com/y.png">' +
+      '<img src="data:image/png;base64,iVBORw0KGgo=">')
+    expect(root.querySelectorAll("img")).toHaveLength(3)
+    expect(root.querySelector("a")).toBeNull()
+  })
+
+  it("다른 출처 링크는 새 탭, 같은 출처 · 상대 경로 링크는 같은 탭", () => {
+    const root = read('<a href="https://docs.example.org/a">외부</a><a href="/console/datasets/1">안</a>' +
+      '<a href="https://argus.example.com/dashboard">같은 출처</a><a href="mailto:a@example.com">메일</a>')
+    const [ext, rel, same, mail] = Array.from(root.querySelectorAll("a"))
+    expect([ext!.getAttribute("target"), ext!.getAttribute("rel")]).toEqual(["_blank", "noopener noreferrer"])
+    expect(rel!.hasAttribute("target")).toBe(false)
+    expect(same!.hasAttribute("target")).toBe(false)
+    expect(mail!.hasAttribute("target")).toBe(false)
+  })
+
+  it("편집기 멘션은 그대로 남는다 (TODO-081)", () => {
+    const root = read('<p><span class="mention" data-type="mention" data-id="kim" data-label="김">@김</span></p>')
+    const span = root.querySelector('span[data-type="mention"]')!
+    expect([span.getAttribute("data-id"), span.textContent]).toEqual(["kim", "@김"])
   })
 })

@@ -73,7 +73,7 @@ image::diagrams/plugin-index-01.png[코어와 고객사 플러그인의 연결,r
 | `plugins.enabled` 설정(어떤 플러그인을 켤지)
 
 | 프론트
-| `frontend/apps/web/app/dashboard/x/[...slug]/page.tsx`
+| `frontend/apps/web/app/console/x/[...slug]/page.tsx`
 | 모든 플러그인 화면을 받는 *단일 호스트 라우트*
 
 | 프론트
@@ -104,7 +104,7 @@ plugins/registry.ts (활성 플러그인 배열)
         ├─ pluginMenus   → lib/menu.ts 가 사이드바에 병합
         ├─ pluginIcons   → lib/icon-map.ts 가 아이콘 fallback
         ├─ (pluginMenus) → lib/permission-registry.ts 가 권한 행 추가
-        └─ pluginScreens → /dashboard/x/[...slug] 가 slug 로 컴포넌트 조회·렌더
+        └─ pluginScreens → /console/x/[...slug] 가 slug 로 컴포넌트 조회·렌더
 ----
 
 == 격리 원칙

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest"
 
-import { excludesToText, intervalLabel, isExcluded, scopeSummary, scopeToText, textToExcludes, textToScope } from "@/features/datasources/sync-format"
+import {
+  excludesToText, intervalLabel, isExcluded, listingText, scopeSummary, scopeToText, textToExcludes, textToScope, triggerText,
+} from "@/features/datasources/sync-format"
 
 describe("수집 범위 입력란 변환", () => {
   it("한 줄·쉼표 구분, 공백·중복 제거, 점은 경로 구분", () => {
@@ -67,5 +69,19 @@ describe("intervalLabel", () => {
     expect(intervalLabel(1440)).toBe("1일")
     expect(intervalLabel(10080)).toBe("7일")
     expect(intervalLabel(null)).toBe("-")
+  })
+})
+
+describe("수집 실행 표시 보완(TODO-031)", () => {
+  it("이번 한 번만 실행을 저장 범위 실행과 구분", () => {
+    expect(triggerText({ trigger_type: "MANUAL", scope_override: false })).toBe("수동")
+    expect(triggerText({ trigger_type: "MANUAL", scope_override: true })).toBe("수동 · 이번 한 번만")
+    expect(triggerText({ trigger_type: "SCHEDULE" })).toBe("예약")
+  })
+
+  it("대상 조회 진행은 LISTING 단계에서 컨테이너 수를 알 때만", () => {
+    expect(listingText({ phase: "LISTING", listing_done: 1, listing_total: 3 })).toBe("대상 조회 1 / 3")
+    expect(listingText({ phase: "LISTING", listing_done: null, listing_total: null })).toBeNull()
+    expect(listingText({ phase: "COLLECTING", listing_done: 3, listing_total: 3 })).toBeNull()
   })
 })

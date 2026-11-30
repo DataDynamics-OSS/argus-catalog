@@ -39,7 +39,7 @@ async def _seed(db) -> int:
     ds = cm.Datasource(datasource_id="d1", name="ds", type="mysql", origin="PROD")
     db.add(ds)
     await db.flush()
-    d = cm.Dataset(urn="d1.t.dataset", name="t", datasource_id=ds.id, origin="PROD", status="active")
+    d = cm.Dataset(urn="urn:argus:dataset:d1:t", name="t", datasource_id=ds.id, origin="PROD", status="active")
     db.add(d)
     await db.flush()
     db.add_all([
@@ -68,7 +68,7 @@ def test_export_detail_distributions():
         Session = await _make_session()
         async with Session() as db:
             ds_id = await _seed(db)
-            base = {"dataset_id": ds_id, "urn": "d1.t.dataset", "name": "t"}
+            base = {"dataset_id": ds_id, "urn": "urn:argus:dataset:d1:t", "name": "t"}
             out = await service.augment_and_filter_detail(db, dict(base), ["distributions"])
             dists = out["distributions"]
             assert [d["title"] for d in dists] == ["첫째", "둘째"]           # ordinal 순
@@ -86,7 +86,7 @@ def test_import_copies_distributions():
         async with Session() as db:
             src_id = await _seed(db)
             ds = (await db.execute(select(cm.Datasource))).scalars().first()
-            dst = cm.Dataset(urn="d1.copy.dataset", name="copy", datasource_id=ds.id, origin="PROD", status="active")
+            dst = cm.Dataset(urn="urn:argus:dataset:d1:copy", name="copy", datasource_id=ds.id, origin="PROD", status="active")
             db.add(dst)
             await db.commit()
 

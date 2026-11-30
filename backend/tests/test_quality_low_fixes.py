@@ -147,6 +147,37 @@ def test_report_download_takes_browser_timezone(tmp_path) -> None:
     assert client.get(f"/api/v1/quality/job-runs/{jr_id}/report.pdf", params={"tz": "Asia/Seoul"}).status_code == 200
 
 
+def test_report_download_uses_display_timezone_setting(tmp_path) -> None:
+    """TODO-157 — 요청에 시간대가 없으면 서버 표시 시간대 설정(``catalog_display_timezone``), 있으면 그 시간대."""
+    from app.settings.models import CatalogConfiguration
+
+    sm = _make_sessionmaker(str(tmp_path / "q.db"))
+    asyncio.run(_seed(sm, []))
+
+    async def job_run(s):
+        conn = await s.connection()
+        await conn.run_sync(lambda c: CatalogConfiguration.__table__.create(c, checkfirst=True))
+        s.add(CatalogConfiguration(category="catalog", config_key="catalog_display_timezone", config_value="UTC"))
+        job = QualityJob(name="작업", targets_json="[]", schedule_type="NONE")
+        s.add(job)
+        await s.flush()
+        jr = QualityJobRun(job_id=job.id, trigger_type="MANUAL", status="SUCCEEDED",
+                           started_at=datetime(2026, 11, 15, 1, 0, tzinfo=timezone.utc))
+        s.add(jr)
+        await s.flush()
+        return jr.id
+    jr_id = _run(sm, job_run)
+    from openpyxl import load_workbook
+
+    def started(params: dict) -> dict:
+        res = TestClient(_app(sm)).get(f"/api/v1/quality/job-runs/{jr_id}/report.xlsx", params=params)
+        assert res.status_code == 200, res.text
+        return {r[0]: r[1] for r in load_workbook(io.BytesIO(res.content))["요약"].iter_rows(values_only=True) if r[0]}
+
+    assert started({})["시작 (UTC)"] == "2026-11-15 01:00:00", "설정값(UTC)"
+    assert started({"tz": "Asia/Seoul"})["시작 (KST)"] == "2026-11-15 10:00:00", "요청에 적은 시간대가 우선"
+
+
 # ---------------------------------------------------------------------------
 # DEF-156 — 중지는 실패와 따로
 # ---------------------------------------------------------------------------

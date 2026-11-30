@@ -1,0 +1,7 @@
+{
+  "dict_name": "물류 표준사전",
+  "description": "택배 · 운송 · 창고(WMS) 업무의 표준 단어 · 도메인 · 용어 · 코드. 집하 · 간선 · 배송 단계와 입출고 · 재고 관리를 다룬다.",
+  "version": "1.0.0",
+  "effective_date": "2026-01-01",
+  "created_by": "argus-system"
+}

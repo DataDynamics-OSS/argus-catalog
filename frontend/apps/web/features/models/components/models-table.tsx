@@ -81,7 +81,7 @@ export function ModelsTable({ data, isLoading }: ModelsTableProps) {
         toast.info("삭제된 모델입니다. 복원한 뒤 상세를 볼 수 있습니다.")
         return
       }
-      router.push(`/dashboard/models/${encodeURIComponent(name)}`)
+      router.push(`/console/models/${encodeURIComponent(name)}`)
     },
     [router, showDeleted],
   )

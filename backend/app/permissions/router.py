@@ -90,6 +90,12 @@ DEFAULT_DENY_FEATURES: set[str] = {
     "taxonomies.map",
     # 카탈로그 등록 · 연결, 수동 데이터셋 원천 매핑(TODO-CAT-001) — 데이터 소스 관리 권한 없이 맡길 수 있게
     "catalogs.manage",
+    # 데이터셋 이용 권한 이행 표시 · 대장 조회(TODO-083 1-b) — 원천 권한을 다루는 담당에게만
+    "access.fulfill", "access.ledger",
+    # 정보공유(TODO-UI-004) — 공지 · FAQ 쓰기, 남의 활용 사례 관리
+    "notices.write", "faq.write", "usecases.manage",
+    # 데이터 요청 지원센터(TODO-UI-007) — 모든 제공 요청 · 오류 신고 처리 · 담당 지정
+    "requests.manage",
     "settings.llm", "settings.embedding", "settings.assistant", "settings.ai-ready", "settings.notify",
     "settings.mail", "settings.object-storage", "settings.metadata-sync", "settings.cache", "settings.api-keys",
 }
@@ -104,7 +110,7 @@ SETTINGS_DELEGATE_FEATURES: tuple[str, ...] = (
 # MLflow·OCI 모델 파일(저장소 전체 탐색)도 관리자 전용 — 일반 사용자는 모델 상세의 파일 탭으로 본다.
 # 플러그인이 관리자 전용 메뉴를 선언하면 여기에 더해진다(register_plugin_permissions) — 그래서 frozenset 이 아니다.
 ADMIN_MENUS: set[str] = {"users", "settings", "permissions", "mlflow-files", "oci-files", "sync-runs", "quality-runs",
-                         "audit"}
+                         "audit", "access-ledger", "portal-notices", "portal-use-cases", "portal-faq"}
 
 # 관리 메뉴 중 기능 권한을 명시 허용받은 역할에도 여는 메뉴 → 그 기능 key.
 # 메타데이터 수집(진행·결과 화면)은 수집 권한(datasources.sync)을 받은 사람도 본다(TODO-074) —
@@ -120,6 +126,12 @@ ADMIN_MENU_GRANTS: dict[str, tuple[str, ...]] = {
     "users": ("users.manage",),
     "settings": SETTINGS_DELEGATE_FEATURES,
     "audit": ("audit.view",),
+    # 이용 권한 대장(TODO-083 1-b) — 대장 조회 · CSV 는 access.ledger 를 받으면 연다(정책 저장은 관리자만)
+    "access-ledger": ("access.ledger",),
+    # 포털 운영(TODO-UI-024) — 정보공유 글을 모아 관리하는 콘솔 화면. 글 API(/board)는 포털과 같이 쓰고 같은 기능 키로 강제한다
+    "portal-notices": ("notices.write",),
+    "portal-use-cases": ("usecases.manage",),
+    "portal-faq": ("faq.write",),
 }
 
 # 편집 기능 → 소속 메뉴(TODO-124). 메뉴가 보기 전용인 역할은 이 기능을 쓸 수 없다(서버 · 화면 모두).
@@ -128,6 +140,7 @@ ADMIN_MENU_GRANTS: dict[str, tuple[str, ...]] = {
 # 프런트 permission-registry 의 menuKey(view 표시가 없는 기능)와 일치해야 한다 — tests/test_permission_stage4.py 가 비교한다.
 WRITE_FEATURE_MENUS: dict[str, str] = {
     **dict.fromkeys(("datasets.edit", "datasets.schema-edit", "datasets.sample-manage", "datasets.delete", "datasets.create",
+                     "access.request", "access.fulfill",
                      "lineage.edit", "comments.write", "quality.rules-manage", "quality.run", "quality.schedule",
                      "ai.generate", "standards.map", "aiready.judge", "taxonomies.map"), "datasets"),
     "data-reports.handle": "data-reports",
@@ -189,6 +202,10 @@ FEATURE_KEYS: set[str] = {
     "apis.edit", "apis.delete", "apis.try-it", "alerts.purge",
     "changes.create", "changes.approve", "changes.consumers",
     "ai.assistant", "ai.generate",
+    # 정보공유(TODO-UI-004)
+    "notices.write", "faq.write", "usecases.write", "usecases.manage",
+    # 데이터 요청 지원센터(TODO-UI-007)
+    "requests.manage",
     # 등록 — 미설정이면 전 역할 허용(막고 싶은 역할만 해제)
     "datasets.create", "models.register", "oci.register", "agents.register", "mcp.register", "apis.register",
     "models.promote", "mcp.credential",
@@ -202,6 +219,8 @@ FEATURE_KEYS: set[str] = {
     "taxonomies.map",
     # 카탈로그 등록 · 연결, 수동 데이터셋 원천 매핑(TODO-CAT-001, 명시 허용형)
     "catalogs.manage",
+    # 데이터셋 이용 신청(TODO-083, 기본 허용형), 이행 표시 · 대장(1-b, 명시 허용형)
+    "access.request", "access.fulfill", "access.ledger",
 }
 
 

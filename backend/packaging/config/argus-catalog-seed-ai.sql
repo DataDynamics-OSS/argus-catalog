@@ -30,17 +30,17 @@ INSERT INTO catalog_registered_models
      max_version_number, status, created_by)
 VALUES
     ('argus.ml.film_recommender',
-     'argus.ml.film_recommender.PROD.model',
+     'urn:argus:model:argus.ml.film_recommender',
      '영화 추천 모델 — 회원의 대여 이력(rental)과 장르 선호를 학습해 다음 대여 후보를 추천한다. 협업 필터링(implicit ALS) 기반.',
      'mjkim', 'local', 'file:///var/lib/argus-catalog-server/model-artifacts/argus.ml.film_recommender',
      2, 'active', 'admin'),
     ('argus.ml.churn_predictor',
-     'argus.ml.churn_predictor.PROD.model',
+     'urn:argus:model:argus.ml.churn_predictor',
      '회원 이탈 예측 모델 — 최근 90일 대여 빈도·연체 이력·결제 패턴으로 휴면 전환 확률을 예측한다. scikit-learn GradientBoosting.',
      'jypark', 'local', 'file:///var/lib/argus-catalog-server/model-artifacts/argus.ml.churn_predictor',
      1, 'active', 'admin'),
     ('argus.ml.rental_demand_forecast',
-     'argus.ml.rental_demand_forecast.PROD.model',
+     'urn:argus:model:argus.ml.rental_demand_forecast',
      '대여 수요 예측 모델 — 점포·장르별 일간 대여량을 2주 선행 예측해 재고 배치에 활용한다. 시계열(Prophet) 기반.',
      'tkoh', 'local', 'file:///var/lib/argus-catalog-server/model-artifacts/argus.ml.rental_demand_forecast',
      1, 'active', 'admin')
@@ -153,9 +153,9 @@ SELECT m.id, l.source_type, l.source_id, l.source_name, l.relation_type, l.descr
 FROM (VALUES
     ('ml-film-recommender-onnx', 'mlflow', 'argus.ml.film_recommender', 'argus.ml.film_recommender v2',
      'converted_from', 'MLflow Production 버전을 ONNX 로 변환'),
-    ('ml-film-recommender-onnx', 'dataset', 'sakila-mysql.sakila.rental.dataset', 'sakila.rental',
+    ('ml-film-recommender-onnx', 'dataset', 'urn:argus:dataset:sakila-mysql:sakila.rental', 'sakila.rental',
      'trained_on', '대여 트랜잭션 이력으로 학습'),
-    ('ml-film-recommender-onnx', 'dataset', 'sakila-mysql.sakila.film.dataset', 'sakila.film',
+    ('ml-film-recommender-onnx', 'dataset', 'urn:argus:dataset:sakila-mysql:sakila.film', 'sakila.film',
      'trained_on', '영화 메타데이터(장르·등급) 피처로 사용')
 ) AS l(model_name, source_type, source_id, source_name, relation_type, description)
 JOIN catalog_oci_models m ON m.name = l.model_name
@@ -175,7 +175,7 @@ INSERT INTO catalog_ai_agents
      is_multi_agent, hitl_required, usage_count,
      capabilities, supported_languages, use_cases, tags, created_by)
 VALUES
-    ('catalog.metadata-assistant', 'catalog.metadata-assistant.agent', '카탈로그 메타데이터 도우미',
+    ('catalog.metadata-assistant', 'urn:argus:agent:catalog.metadata-assistant', '카탈로그 메타데이터 도우미',
      '데이터셋 설명·요약·태그를 생성하고 자연어로 카탈로그를 검색해 주는 도우미 에이전트. Argus Catalog 의 AI 자동 생성 기능을 대화형으로 제공한다.',
      '1.2.0', 'active', 'mjkim@data-dynamics.io', '공정데이터팀',
      'productivity', 'llm-qwen2.5-7b-instruct', 'internal', 'langgraph', 'sandboxed',
@@ -185,7 +185,7 @@ VALUES
      '["ko", "en"]'::json,
      '["데이터셋 설명 초안 작성", "비슷한 데이터셋 찾기", "PII 컬럼 후보 안내"]'::json,
      '["catalog", "demo"]'::json, 'admin'),
-    ('cs.rental-support', 'cs.rental-support.agent', '대여 고객지원 에이전트',
+    ('cs.rental-support', 'urn:argus:agent:cs.rental-support', '대여 고객지원 에이전트',
      'DVD 대여 고객 문의(대여 이력·연체·환불)를 처리하는 고객지원 에이전트. 환불 처리 같은 중요 액션은 사람 승인(HITL)을 거친다.',
      '0.9.0', 'active', 'khshin@data-dynamics.io', '물류운영팀',
      'customer-support', 'llm-qwen2.5-7b-instruct', 'internal', 'langgraph', 'sandboxed',
@@ -195,7 +195,7 @@ VALUES
      '["ko", "en"]'::json,
      '["대여 이력 조회 응대", "연체 안내", "환불 접수(승인 필요)"]'::json,
      '["sakila", "demo"]'::json, 'admin'),
-    ('ops.quality-watchdog', 'ops.quality-watchdog.agent', '품질 감시 에이전트',
+    ('ops.quality-watchdog', 'urn:argus:agent:ops.quality-watchdog', '품질 감시 에이전트',
      '품질 진단 결과를 모니터링해 점수 하락·규칙 실패를 감지하면 담당자에게 알리는 운영 에이전트. 야간 품질 진단 작업 뒤 자동 실행된다.',
      '1.0.1', 'active', 'iuhong@data-dynamics.io', '물류데이터팀',
      'operations', 'llm-qwen2.5-7b-instruct', 'internal', 'crewai', 'restricted',

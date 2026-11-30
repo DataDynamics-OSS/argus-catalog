@@ -34,8 +34,9 @@ class ColumnProfile(BaseModel):
     total_count: int = 0
     null_count: int = 0
     null_percent: float = 0.0
-    unique_count: int = 0
-    unique_percent: float = 0.0
+    # 세지 않은 컬럼(LOB · XML · 복합 타입 등)은 None — 0 이면 "모두 중복" 처럼 읽힌다(DEF-DQ-005)
+    unique_count: int | None = None
+    unique_percent: float | None = None
     min_value: str | None = None
     max_value: str | None = None
     mean_value: float | None = None
@@ -71,6 +72,10 @@ SUPPORTED_CHECK_TYPES = (
     "DUMMY_VALUE", "CONTINUITY",
     # AI-Ready 품질 지표(TODO-096) — 데이터 · 라벨 다양성(최빈값 비율 상한), 여러 컬럼 키 유일성(테이블 수준). 정밀 진단 전용
     "DIVERSITY", "COMPOSITE_UNIQUE",
+    # 날짜 범위(너무 이른 · 미래 날짜), 문자 컬럼의 숫자 값(금액 · 수량 · 율) — TODO-091. 정밀 진단 전용
+    "DATE_RANGE", "NUMERIC",
+    # 테이블 사이의 같은 데이터(중복데이터) — 다른 데이터셋의 컬럼에도 있는 값의 행. 정밀 진단 전용 (TODO-091)
+    "CROSS_DUPLICATE",
 )
 # 심각도 — 알림 평가(alert.service._SEVERITY_RANK)·품질 탭 선택지와 동일
 SUPPORTED_SEVERITIES = ("BREAKING", "WARNING", "INFO")
@@ -214,19 +219,23 @@ class QualityDefinitionWrite(BaseModel):
             keys = ", ".join(i.key for i in quality_indicators.definable())
             raise ValueError(f"미리 정의할 수 있는 진단 기준이 아닙니다: {self.category} ({keys})")
         self.category = category.key
-        self.check_type = self.check_type or category.check_types[0]
-        if self.check_type not in category.check_types:
-            raise ValueError(f"{category.name} 진단 기준의 유형이 아닙니다: {self.check_type} ({', '.join(category.check_types)})")
+        types = quality_indicators.definable_types(category)
+        self.check_type = self.check_type or types[0]
+        if self.check_type not in types:
+            raise ValueError(f"{category.name} 진단 기준에서 미리 정의할 수 있는 유형이 아닙니다: {self.check_type} ({', '.join(types)})")
         expected = (self.expected_value or "").strip()
         self.expected_value = expected or None
-        if self.check_type in ("DATE_FORMAT", "REGEX", "ACCEPTED_VALUES", "MIN_VALUE", "MAX_VALUE", "FUNCTION") and not expected:
+        # 비우면 기관 공통 기본값(설정 › 데이터 품질)을 진단 요청 때 채운다 — 날짜 형식, 여부 분류의 허용 값 (TODO-091)
+        org_default = self.check_type == "DATE_FORMAT" or (self.check_type == "ACCEPTED_VALUES" and category.domain == "YN")
+        if self.check_type in ("DATE_FORMAT", "DATE_RANGE", "REGEX", "ACCEPTED_VALUES", "MIN_VALUE", "MAX_VALUE", "FUNCTION") \
+                and not expected and not org_default:
             raise ValueError("기준값을 적어야 합니다")
         if self.check_type in ("MIN_VALUE", "MAX_VALUE"):
             try:
                 float(expected)
             except ValueError:
                 raise ValueError(f"기준값은 숫자여야 합니다: {expected}") from None
-        if self.check_type == "ACCEPTED_VALUES" and rule_sql.code_group_ref(expected) is None \
+        if self.check_type == "ACCEPTED_VALUES" and expected and rule_sql.code_group_ref(expected) is None \
                 and not rule_sql.accepted_values(expected):
             raise ValueError("허용 값을 하나 이상 적어야 합니다")
         rule_sql.check_expression(self.check_type, self.expected_value)
@@ -328,6 +337,8 @@ class QualitySqlPreviewRequest(BaseModel):
     column_name: str | None = None
     threshold: float = Field(100.0, ge=0, le=100)
     dataset_id: int | None = None
+    # 도메인(indicators.DOMAINS) — 비운 여부 허용 값을 기관 기본값으로 채울지 정한다. 비우면 컬럼 이름으로 정한다
+    domain: str | None = Field(None, max_length=32)
 
     _v_check_type = field_validator("check_type")(_check_check_type)
 
@@ -388,6 +399,8 @@ class QualityResultResponse(BaseModel):
     indicator: str | None = None
     # 이 결과를 만든 진단 실행 — 예전 간이 진단 · 품질 배치 반입이 남긴 결과는 None
     run_id: int | None = None
+    # 규칙에 할당된 품질 지표 이름 — 직접 만든 규칙은 None. 실행 상세의 규칙별 결과(get_run_results)만 채운다(TODO-094)
+    definition_name: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -465,11 +478,12 @@ class QualityEngineStatus(BaseModel):
     """이 데이터셋을 정밀 진단할 수 있는지와, 안 되면 그 이유.
 
     ``engine`` 은 경로 — ``TRINO``(Trino 연결로 SQL) 또는 ``DIRECT``(품질 워커가 원천 DB 를 직접 읽음). ``DIRECT`` 면
-    ``engine_datasource_*`` 는 원천 데이터 소스다.
+    ``engine_datasource_*`` 는 원천 데이터 소스다. 쓸 수 없으면(``available=False``) 경로가 없으므로 ``None`` —
+    예전엔 기본값 ``TRINO`` 가 실려 화면이 "Trino 로 평가" 라고 안내했다(DEF-DQ-002).
     """
     available: bool
     reason: str | None = None
-    engine: str = "TRINO"
+    engine: str | None = None
     engine_datasource_id: int | None = None
     engine_datasource_name: str | None = None
     engine_table: str | None = None
@@ -491,6 +505,8 @@ class QualityIndicatorResponse(BaseModel):
     domain: str | None = None
     # 이 분류로 품질 지표를 미리 정의해 컬럼에 할당할 수 있는가(definitions.py) — 아니면 데이터셋에서 직접 규칙을 만든다
     definable: bool = False
+    # 품질 지표로 미리 정의할 수 있는 유형(check_types 가운데) — 테이블 간 중복처럼 테이블마다 다른 유형은 빠진다
+    definable_types: list[str] = []
     # AI-Ready 품질 지표(가이드라인 §2.3) — 지표 키(AI_VALIDITY 등)·이름·세부 지표. 건수처럼 해당 없으면 None
     ai_ready: str | None = None
     ai_ready_name: str | None = None
@@ -693,6 +709,24 @@ class QualityJobTarget(BaseModel):
     label: str | None = None
 
 
+class QualityJobMappingAssign(BaseModel):
+    """작업 저장과 함께 할당할 것 — 지표 하나와 그 지표를 줄 컬럼들(작업의 데이터셋)."""
+    definition_id: int
+    columns: list[str] = Field(..., min_length=1, max_length=2000)
+
+
+class QualityJobMappingUnassign(BaseModel):
+    """작업 저장과 함께 할당을 해제할 것 — 지표 하나와 그 지표의 규칙 ID 들(작업의 데이터셋 것만 해제)."""
+    definition_id: int
+    rule_ids: list[int] = Field(..., min_length=1, max_length=2000)
+
+
+class QualityJobMapping(BaseModel):
+    """작업 등록 화면의 "컬럼별 품질 지표" 바뀐 것 — 작업 저장과 같은 트랜잭션에서 반영한다(TODO-092)."""
+    assign: list[QualityJobMappingAssign] = Field(default_factory=list, max_length=300)
+    unassign: list[QualityJobMappingUnassign] = Field(default_factory=list, max_length=300)
+
+
 class QualityJobWrite(BaseModel):
     """품질 진단 작업 등록·수정."""
     name: str = Field(..., max_length=200)
@@ -709,6 +743,25 @@ class QualityJobWrite(BaseModel):
     timezone: str = Field("Asia/Seoul", max_length=64)
     enabled: bool = True
     include_profile: bool = False   # 진단과 함께 프로파일(컬럼 통계)도 대기열에 넣는다
+    # 작업 실행의 오류율(%)이 이 값을 넘으면 알림(알림 규칙 QUALITY_JOB_FAILED) — 비우면 실패만 알린다
+    alert_error_rate: float | None = Field(None, ge=0, le=100)
+    # 함께 반영할 컬럼별 지표 매핑(할당 · 해제) — 대상이 데이터셋 하나일 때만. 하나라도 실패하면 작업도 저장하지 않는다
+    mapping: QualityJobMapping | None = None
+
+
+class QualitySchedulePreviewRequest(BaseModel):
+    """작업 등록 화면의 주기 미리보기 — 주기 항목만."""
+    schedule_type: str = "NONE"
+    schedule_time: str | None = None
+    schedule_day: int | None = None
+    schedule_interval_hours: int | None = None
+    timezone: str = Field("Asia/Seoul", max_length=64)
+
+
+class QualitySchedulePreview(BaseModel):
+    """주기대로 돌 다음 실행 시각(UTC, 앞에서부터) — 주기가 없으면 빈 목록."""
+    timezone: str
+    next_runs: list[datetime] = Field(default_factory=list)
 
 
 class QualityJobSkipped(BaseModel):
@@ -756,6 +809,7 @@ class QualityJobRunResponse(BaseModel):
     profiles_total: int = 0
     profiles_succeeded: int = 0
     profiles_failed: int = 0
+    profiles_cancelled: int = 0   # 중지된 프로파일 실행 — 실패와 따로(DEF-DQ-001)
     message: str | None = None
     requested_by: str | None = None
     cancel_requested_by: str | None = None
@@ -796,6 +850,7 @@ class QualityJobResponse(BaseModel):
     timezone: str
     enabled: bool
     include_profile: bool = False
+    alert_error_rate: float | None = None
     next_run_at: datetime | None = None
     last_run: QualityJobRunResponse | None = None
     created_by: str | None = None
@@ -823,55 +878,8 @@ class QualityJobResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
-class QualityJobPreviewRequest(BaseModel):
-    targets: list[QualityJobTarget] = Field(default_factory=list)
-    indicators: list[str] = Field(default_factory=list, max_length=50)
-    definition_ids: list[int] = Field(default_factory=list, max_length=300)
-
-
-class QualityJobPreview(BaseModel):
-    """지금 이 대상·지표로 실행하면 — 대상 데이터셋 수와 그중 규칙이 있어 진단되는 수."""
-    datasets_total: int = 0
-    datasets_with_rules: int = 0
-
-
-class QualityJobRuleItem(BaseModel):
-    """대상 데이터셋에 있는 규칙 하나 — 등록 화면이 "이 지표로 실제 무엇을 보는지" 보여 준다."""
-    rule_id: int
-    rule_name: str
-    dataset_id: int
-    dataset_name: str | None = None
-    check_type: str
-    column_name: str | None = None
-    expected_value: str | None = None   # 날짜 형식·허용 값·범위·정규식·조건 등 사용자가 정한 기준
-    definition_id: int | None = None    # 할당된 품질 지표(없으면 직접 정한 규칙)
-
-
-class QualityJobIndicatorRules(BaseModel):
-    """지표 하나에 대해 대상 데이터셋이 가진 활성 규칙."""
-    indicator: str
-    # 품질 지표로 묶었을 때(group_by=definition) 그 지표 ID — 지표 없이 직접 만든 규칙의 묶음은 None
-    definition_id: int | None = None
-    rules_total: int = 0
-    datasets: int = 0                   # 이 지표의 규칙이 있는 데이터셋 수
-    rules: list[QualityJobRuleItem] = Field(default_factory=list)   # 앞에서부터 일부만
-    truncated: bool = False             # rules 가 rules_total 보다 적다
-
-
-class QualityJobRulesRequest(BaseModel):
-    targets: list[QualityJobTarget] = Field(default_factory=list)
-    # 묶는 기준 — indicator(분류) 또는 definition(미리 정의한 품질 지표)
-    group_by: Literal["indicator", "definition"] = "indicator"
-
-
-class QualitySchemaOption(BaseModel):
-    """대상 선택기 — 카탈로그의 스키마와 데이터셋 수."""
-    schema_name: str
-    datasets: int = 0
-
-
 # ---------------------------------------------------------------------------
-# 품질 배치 리포트
+# 품질 진단 작업 리포트
 # ---------------------------------------------------------------------------
 
 class QualityReportGroup(BaseModel):
@@ -952,7 +960,18 @@ class QualityJobRunReport(BaseModel):
     failed_rules: int = 0
     # 이 실행이 평가했지만 규칙이 지워져 결과가 남지 않은 수 — 표와 요약 건수가 그만큼 다를 수 있다
     rules_missing: int = 0
+    # 화면 API 는 규칙별 결과를 실패 먼저 정렬해 rules_offset 부터 일부만 담는다(큰 배치의 응답 크기, TODO-089) —
+    # 나머지는 GET /job-runs/{id}/report/rules 로. 엑셀 · PDF 는 전부(rules_offset 0, rules 가 rules_total 개)
+    rules_offset: int = 0
     previous: QualityReportPrevious | None = None
+
+
+class QualityReportRulePage(BaseModel):
+    """리포트의 규칙별 결과 한 쪽 — 실패한 규칙 먼저, 같은 결과끼리는 데이터셋 · 규칙 순."""
+    job_run_id: int
+    offset: int = 0
+    total: int = 0
+    items: list[QualityReportRule] = Field(default_factory=list)
 
 
 class QualityJobTrendPoint(BaseModel):

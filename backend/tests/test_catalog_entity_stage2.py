@@ -71,7 +71,7 @@ async def _test_engine_dataset_requires_sync() -> None:
 
         # 엔진을 통해서만 닿는 카탈로그를 만들고 SYNC 로 연결하면 수집 가능
         pg_behind = await catalogs_router.create_catalog(None, CatalogCreate(name="pg via trino", kind="postgresql"), db)
-        assert pg_behind.catalog_key.startswith("postgresql-") and not pg_behind.auto_created
+        assert pg_behind.catalog_key == "pg-via-trino" and not pg_behind.auto_created
         await catalogs_router.add_connection(None, pg_behind.id, CatalogConnectionCreate(
             datasource_id=trino.id, role="SYNC", remote_name="pg"), db)
         created = await service.create_dataset(db, DatasetCreate(name="t", datasource_id=trino.id))

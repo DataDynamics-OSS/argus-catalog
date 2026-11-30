@@ -1,0 +1,35 @@
+# argus-catalog-query-service — 쿼리 수집 API + 내장 배치(lineage/관계)
+# bin/systemd/install.sh 가 @HOME@ @USER@ @GROUP@ 을 채워 /etc/systemd/system 에 둡니다.
+[Unit]
+Description=Argus Catalog Query Service (query collection API and lineage/relationship batch)
+Documentation=file://@HOME@/README.md
+After=network-online.target
+Wants=network-online.target
+PartOf=argus-catalog-query-service.target
+
+[Service]
+Type=simple
+User=@USER@
+Group=@GROUP@
+WorkingDirectory=@HOME@
+# config/env.sh 를 읽고 같은 명령을 exec 합니다 (bin/start.sh 와 동일한 실행 방식)
+ExecStart=/bin/bash @HOME@/bin/run.sh query-service
+# 설정을 다시 읽지 않습니다. 설정을 바꾸면 restart 합니다
+Restart=on-failure
+RestartSec=5s
+KillSignal=SIGTERM
+TimeoutStopSec=30s
+# 로그는 config/env.sh 의 ARGUS_QS_LOG_FILE(기본 @HOME@/logs) 로 갑니다. 시작 실패·트레이스백은 journald 에 남습니다
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=argus-catalog-query-service
+# 보호 설정: 홈 디렉토리의 logs/ 만 쓸 수 있습니다
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=read-only
+ReadWritePaths=@HOME@/logs
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

@@ -29,7 +29,7 @@ from app.permissions import router as perm
 from app.quality import jobs, service
 from app.quality import router as quality_router
 from app.quality.models import QualityJob, QualityScore
-from app.quality.schemas import ColumnProfile
+from app.quality.schemas import ColumnProfile, QualityRuleUpdate
 from tests.test_quality_scoring_fixes import (  # noqa: F401
     _imp,
     _make_sessionmaker,
@@ -179,6 +179,44 @@ def test_delete_rule_recomputes_score_and_status(tmp_path, _no_alerts) -> None: 
     ds = _run(sm, lambda s: s.get(cm.Dataset, ds_id))
     assert ds.quality_status == "GOOD" and float(ds.quality_score) == 100.0
     assert len(alerts) == n_alerts  # 재계산은 알림을 다시 만들지 않는다
+
+
+def test_toggle_rule_active_recomputes_score(tmp_path, _no_alerts) -> None:  # noqa: F811
+    """TODO-082 — 규칙을 끄고 켜면 점수 · 품질 상태를 다시 계산하고, 모두 꺼도 점수 이력은 지우지 않는다."""
+    alerts = _no_alerts
+    sm = _make_sessionmaker(str(tmp_path / "q.db"))
+    ds_id, (r_ok, r_bad) = asyncio.run(_seed(sm, [
+        {"check_type": "NOT_NULL"}, {"check_type": "CUSTOM_SQL", "column": None, "severity": "BREAKING"},
+    ]))
+    _run(sm, lambda s: service.import_results(s, ds_id, _imp((r_ok, True), (r_bad, False))))
+    before = _run(sm, lambda s: service.get_latest_score(s, ds_id))
+    n_alerts = len(alerts)
+
+    def toggle(rule_id, active):
+        return _run(sm, lambda s: service.update_rule(s, rule_id, QualityRuleUpdate(is_active=active)))
+
+    # 실패한 규칙을 끄면 남은 규칙으로 100점 · 양호
+    toggle(r_bad, "false")
+    after = _run(sm, lambda s: service.get_latest_score(s, ds_id))
+    assert (float(after.score), after.total_rules, after.failed_rules) == (100.0, 1, 0)
+    assert after.id == before.id and after.scored_at == before.scored_at   # 이력 행 추가 없음
+    ds = _run(sm, lambda s: s.get(cm.Dataset, ds_id))
+    assert (ds.quality_status, float(ds.quality_score)) == ("GOOD", 100.0)
+
+    # 다시 켜면 그 규칙의 최신 결과로 50점 · 나쁨
+    toggle(r_bad, "true")
+    after = _run(sm, lambda s: service.get_latest_score(s, ds_id))
+    assert (float(after.score), after.total_rules) == (50.0, 2)
+    assert _run(sm, lambda s: s.get(cm.Dataset, ds_id)).quality_status == "BAD"
+
+    # 모두 끄면 점수 · 이력을 그대로 둔다(규칙 삭제와 다름 — 다시 켤 수 있다)
+    toggle(r_bad, "false")
+    toggle(r_ok, "false")
+    assert _run(sm, lambda s: _scores(s, ds_id)) == 1
+    assert float(_run(sm, lambda s: service.get_latest_score(s, ds_id)).score) == 100.0
+    # 이름만 바꾸는 수정은 다시 계산하지 않는다(활성 상태 그대로)
+    _run(sm, lambda s: service.update_rule(s, r_ok, QualityRuleUpdate(rule_name="이름만")))
+    assert len(alerts) == n_alerts   # 재계산은 알림을 다시 만들지 않는다
 
 
 def test_delete_all_rules_returns_dataset_to_unevaluated(tmp_path, monkeypatch, _no_alerts) -> None:  # noqa: F811

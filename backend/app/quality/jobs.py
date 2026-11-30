@@ -5,7 +5,7 @@
 
 - **품질 진단 작업**(``catalog_quality_jobs``)은 정의다: 대상(카탈로그·스키마·데이터셋), 품질 지표, 주기.
 - **작업 실행**(``catalog_quality_job_runs``)은 작업이 한 번 돈 것이다. ``launch`` 가 대상을 데이터셋으로 풀어
-  데이터셋마다 진단 실행(``catalog_quality_runs``)을 대기열에 넣는다. 쿼리는 품질 워커가 낸다 — 워커는 배치를 모른다.
+  데이터셋마다 진단 실행(``catalog_quality_runs``)을 대기열에 넣는다. 쿼리는 품질 워커가 낸다 — 워커는 작업을 모른다.
 - **집계·마감**은 ``settle`` 이 한다: 작업 실행 아래 데이터셋 실행의 상태를 세어 적고, 모두 끝났으면 마감한다.
   워커의 보고마다 부르지 않고 스케줄러 tick 과 조회 시점에 부른다(데이터 소스 수집 실행의 "응답 없음" 판정과 같은 방식).
 - **스케줄러**(``job_scheduler_loop``)는 서버 안에서 1분마다 ``next_run_at`` 이 지난 작업을 실행한다. 서버가 여러 대여도
@@ -22,7 +22,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.models import Catalog, Dataset
@@ -30,27 +30,27 @@ from app.quality import indicators as quality_indicators
 from app.quality import runs
 from app.quality.models import QualityDefinition, QualityJob, QualityJobRun, QualityRule, QualityRun
 from app.quality.rule_direct import ENGINE_CHECK_TYPES
-from app.quality.rule_sql import TRINO_CHECK_TYPES
 from app.quality.schemas import (
-    QualityJobIndicatorRules,
-    QualityJobPreview,
+    QualityAssignRequest,
+    QualityColumnRef,
+    QualityJobMapping,
     QualityJobResponse,
-    QualityJobRuleItem,
     QualityJobRunResponse,
     QualityJobSkipped,
     QualityJobTarget,
     QualityJobWrite,
-    QualitySchemaOption,
 )
 
 logger = logging.getLogger(__name__)
 
 TICK_SECONDS = 60
+PURGE_INTERVAL_SECONDS = 3600  # 배치 이력 보존 기간 정리 주기
 SCHEDULE_TYPES = ("NONE", "HOURLY", "DAILY", "WEEKLY", "MONTHLY")
 TARGET_TYPES = ("catalog", "schema", "dataset")
 MAX_TARGETS = 500
 # 작업 실행에 남기는 "실행하지 못한 데이터셋" 목록의 상한 (넘는 것은 개수만)
 MAX_SKIPPED_ITEMS = 200
+# 끝난 작업 실행 상태 — 이력 거르기 · 보존 기간 정리가 쓴다
 JOB_RUN_FINAL = ("SUCCEEDED", "PARTIAL", "FAILED", "CANCELLED", "SKIPPED")
 _TIME = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
@@ -128,6 +128,26 @@ def next_run_after(job: QualityJob, after: datetime, planned: datetime | None = 
             year, month = (local.year + 1, 1) if local.month == 12 else (local.year, local.month + 1)
             candidate = in_month(year, month)
     return candidate.astimezone(timezone.utc)
+
+
+def preview_schedule(req, now: datetime | None = None, count: int = 3) -> list[datetime]:
+    """주기 입력(``QualityJobWrite`` 의 주기 항목)으로 다음 실행 시각 ``count`` 개(UTC) — 작업 등록 화면의 미리보기.
+
+    스케줄러와 같은 ``next_run_after`` 로 계산한다. 주기가 없으면 빈 목록, 입력이 틀리면 ``ValueError``.
+    """
+    validate_schedule(req)
+    job = QualityJob(
+        enabled=True, schedule_type=req.schedule_type, schedule_time=req.schedule_time,
+        schedule_day=req.schedule_day, schedule_interval_hours=req.schedule_interval_hours, timezone=req.timezone)
+    out: list[datetime] = []
+    after = now or runs._now()
+    for _ in range(count):
+        nxt = next_run_after(job, after, out[-1] if out else None)
+        if nxt is None:
+            break
+        out.append(nxt)
+        after = nxt
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -236,81 +256,6 @@ async def _with_rules(
     return found
 
 
-async def preview(
-    session: AsyncSession, targets: list[QualityJobTarget], indicator_keys: list[str],
-    definition_ids: list[int] | None = None,
-) -> QualityJobPreview:
-    """등록 화면용 — 지금 이 대상·지표로 실행하면 몇 개 데이터셋이 진단되는지."""
-    keys = quality_indicators.normalize(indicator_keys)
-    dataset_ids = await resolve_dataset_ids(session, targets)
-    return QualityJobPreview(
-        datasets_total=len(dataset_ids),
-        datasets_with_rules=len(await _with_rules(session, dataset_ids, keys, definition_ids)))
-
-
-# 등록 화면에 지표마다 보여 줄 규칙 수 — 나머지는 개수만 알린다
-RULES_PER_INDICATOR = 50
-
-
-async def rules_overview(
-    session: AsyncSession, targets: list[QualityJobTarget], group_by: str = "indicator",
-) -> list[QualityJobIndicatorRules]:
-    """등록 화면용 — 대상 데이터셋이 지표마다 어떤 규칙(컬럼·기준)을 갖고 있는지. 규칙이 있는 지표만, 정해진 순서로.
-
-    ``group_by="definition"`` 이면 분류 대신 미리 정의한 품질 지표로 묶는다(ID 순). 지표 없이 직접 만든 규칙은
-    ``definition_id`` 가 None 인 묶음 하나로 맨 뒤에 둔다.
-    """
-    by_definition = group_by == "definition"
-    dataset_ids = await resolve_dataset_ids(session, targets)
-    grouped: dict[str, QualityJobIndicatorRules] = {}
-    seen: dict[str, set[int]] = {}
-    for start in range(0, len(dataset_ids), 500):
-        rows = await session.execute(
-            select(QualityRule, Dataset.name)
-            .join(Dataset, Dataset.id == QualityRule.dataset_id)
-            .where(QualityRule.dataset_id.in_(dataset_ids[start:start + 500]),
-                   QualityRule.is_active == "true", QualityRule.check_type.in_(TRINO_CHECK_TYPES))
-            .order_by(Dataset.name, QualityRule.dataset_id, QualityRule.column_name, QualityRule.id))
-        for rule, dataset_name in rows.all():
-            indicator = quality_indicators.indicator_of(rule.check_type, rule.domain, rule.column_name)
-            if indicator is None:
-                continue
-            key = (str(rule.definition_id) if rule.definition_id is not None else "") if by_definition else indicator.key
-            group = grouped.setdefault(key, QualityJobIndicatorRules(
-                indicator="" if by_definition else indicator.key,
-                definition_id=rule.definition_id if by_definition else None))
-            group.rules_total += 1
-            seen.setdefault(key, set()).add(rule.dataset_id)
-            if len(group.rules) < RULES_PER_INDICATOR:
-                group.rules.append(QualityJobRuleItem(
-                    rule_id=rule.id, rule_name=rule.rule_name, dataset_id=rule.dataset_id, dataset_name=dataset_name,
-                    check_type=rule.check_type, column_name=rule.column_name, expected_value=rule.expected_value,
-                    definition_id=rule.definition_id))
-    out = []
-    order = sorted(grouped, key=lambda k: (k == "", int(k or 0))) if by_definition \
-        else [i.key for i in quality_indicators.INDICATORS]
-    for key in order:
-        group = grouped.get(key)
-        if group is None:
-            continue
-        group.datasets = len(seen[key])
-        group.truncated = group.rules_total > len(group.rules)
-        out.append(group)
-    return out
-
-
-async def list_schemas(session: AsyncSession, catalog_id: int) -> list[QualitySchemaOption]:
-    """카탈로그의 스키마 이름과 데이터셋 수 — 대상 선택기."""
-    rows = await session.execute(
-        select(Dataset.qualified_name).where(Dataset.catalog_id == catalog_id, Dataset.status == "active"))
-    counts: dict[str, int] = {}
-    for (qualified_name,) in rows.all():
-        schema = _schema_of(qualified_name)
-        if schema:
-            counts[schema] = counts.get(schema, 0) + 1
-    return [QualitySchemaOption(schema_name=name, datasets=n) for name, n in sorted(counts.items())]
-
-
 async def _label_targets(session: AsyncSession, jobs: list[QualityJob]) -> dict[int, list[QualityJobTarget]]:
     """작업별 대상에 표시 이름(카탈로그·데이터셋 이름)을 붙인다."""
     parsed = {job.id: _targets_of(job) for job in jobs}
@@ -356,7 +301,7 @@ async def _fill_children(session: AsyncSession, responses: list[QualityJobRunRes
     if not by_id:
         return
     rows = (await session.execute(
-        select(QualityRun, Dataset.name)
+        select(QualityRun, Dataset.name).options(runs.WITHOUT_PLAN)
         .outerjoin(Dataset, Dataset.id == QualityRun.dataset_id)
         .where(QualityRun.job_run_id.in_(by_id)).order_by(QualityRun.id)
     )).all()
@@ -369,7 +314,9 @@ async def _fill_children(session: AsyncSession, responses: list[QualityJobRunRes
         profiles = [run for run, _ in both if _is_profile(run)]
         resp.profiles_total = len(profiles)
         resp.profiles_succeeded = sum(1 for r in profiles if r.status == "SUCCEEDED")
-        resp.profiles_failed = sum(1 for r in profiles if r.status in ("FAILED", "PARTIAL", "CANCELLED"))
+        # 중지는 실패와 따로 센다 — 진단 실행(runs_cancelled, DEF-156)과 같게(DEF-DQ-001)
+        resp.profiles_failed = sum(1 for r in profiles if r.status in ("FAILED", "PARTIAL"))
+        resp.profiles_cancelled = sum(1 for r in profiles if r.status == "CANCELLED")
         resp.progress_done = sum(run.progress_done or 0 for run, _ in both)
         totals = [run.progress_total for run, _ in both]
         resp.progress_total = sum(totals) if all(t is not None for t in totals) else None
@@ -421,7 +368,7 @@ async def settle(session: AsyncSession, job_runs: list[QualityJobRun]) -> None:
         if job_run.status != "RUNNING":
             continue
         both = list((await session.execute(
-            select(QualityRun).where(QualityRun.job_run_id == job_run.id))).scalars().all())
+            select(QualityRun).options(runs.WITHOUT_PLAN).where(QualityRun.job_run_id == job_run.id))).scalars().all())
         await runs.settle_stale(session, both)
         # 작업은 프로파일 실행까지 끝나야 마감한다. 성공 · 실패 · 건수는 진단 실행으로 센다
         checks = [r for r in both if not _is_profile(r)]
@@ -441,7 +388,7 @@ async def settle(session: AsyncSession, job_runs: list[QualityJobRun]) -> None:
         if not checks:
             succeeded = sum(1 for r in profiles if r.status == "SUCCEEDED")
             partial = sum(1 for r in profiles if r.status == "PARTIAL")
-        profiles_failed = sum(1 for r in profiles if r.status != "SUCCEEDED") if checks else 0
+        profiles_failed = sum(1 for r in profiles if r.status in ("FAILED", "PARTIAL")) if checks else 0  # 중지 제외(DEF-DQ-001)
         _, skipped_total, _ = _skipped_of(job_run)
         cancelled = any(r.status == "CANCELLED" for r in both)
         # 취소를 눌렀어도 그 전에 다 끝났으면(취소된 실행이 없으면) 실제 결과대로 마감한다
@@ -463,7 +410,38 @@ async def settle(session: AsyncSession, job_runs: list[QualityJobRun]) -> None:
         job_run.finished_at = runs._now()
         logger.info("품질 진단 작업 실행 종료: job_run_id=%d job_id=%d status=%s 성공 %d / 실패 %d",
                     job_run.id, job_run.job_id, job_run.status, job_run.runs_succeeded, job_run.runs_failed)
+        await notify_finished(session, job_run, sorted({r.dataset_id for r in both if r.dataset_id is not None}))
     await session.flush()
+
+
+def _error_rate(job_run: QualityJobRun) -> float | None:
+    if not job_run.checked_count:
+        return None
+    return round((job_run.error_count or 0) / job_run.checked_count * 100, 4)
+
+
+async def notify_finished(session: AsyncSession, job_run: QualityJobRun, dataset_ids: list[int]) -> None:
+    """끝난 작업 실행이 실패 · 일부 실패이거나 오류율이 작업의 임계(``alert_error_rate``)를 넘으면 알림 규칙
+    ``QUALITY_JOB_FAILED`` 로 알린다(TODO-089). 알림 평가가 실패해도 마감은 그대로 둔다(savepoint)."""
+    if job_run.status not in ("SUCCEEDED", "PARTIAL", "FAILED"):
+        return
+    job = await session.get(QualityJob, job_run.job_id)
+    if job is None:
+        return
+    threshold = float(job.alert_error_rate) if job.alert_error_rate is not None else None
+    rate = _error_rate(job_run)
+    if job_run.status == "SUCCEEDED" and (threshold is None or rate is None or rate <= threshold):
+        return
+    try:
+        from app.alert.service import evaluate_quality_job_alerts
+
+        async with session.begin_nested():
+            await evaluate_quality_job_alerts(
+                session, job_id=job.id, job_name=job.name, job_run_id=job_run.id, status=job_run.status,
+                error_rate=rate, threshold=threshold, dataset_ids=dataset_ids, message=job_run.message,
+                owners=[job.created_by] if job.created_by else None)
+    except Exception as e:  # noqa: BLE001 — 알림 실패가 작업 마감을 막지 않는다
+        logger.warning("품질 진단 작업 알림 평가 실패: job_run_id=%d %r", job_run.id, e)
 
 
 def _problem_summary(failed: int, skipped: int, profiles_failed: int = 0) -> str:
@@ -569,6 +547,8 @@ async def launch(
                                else "선택한 진단 기준의 활성 규칙이 있는 데이터셋이 없습니다.")
         else:
             job_run.message = f"진단을 시작한 데이터셋이 없습니다(실행하지 못한 데이터셋 {skipped_total}개)."
+        await session.flush()
+        await notify_finished(session, job_run, dataset_ids)
     await session.flush()
     logger.info("품질 진단 작업 실행 시작: job_run_id=%d job_id=%d trigger=%s 대상 %d / 대기열 %d (프로파일 %d) / 규칙 없음 %d / 못 넣음 %d",
                 job_run.id, job.id, trigger_type, len(dataset_ids), queued, profiled,
@@ -586,7 +566,7 @@ async def _blocked_by_other_run(session: AsyncSession, job: QualityJob) -> bool:
     if len(dataset_ids) != 1:
         return False
     active = list((await session.execute(
-        select(QualityRun).where(
+        select(QualityRun).options(runs.WITHOUT_PLAN).where(
             QualityRun.dataset_id == dataset_ids[0], QualityRun.status.in_(runs.ACTIVE_STATUSES))
     )).scalars().all())
     await runs.settle_stale(session, active)
@@ -630,13 +610,24 @@ async def cancel_job_run(session: AsyncSession, job_run_id: int, requested_by: s
         job_run, await session.scalar(select(QualityJob.name).where(QualityJob.id == job_run.job_id))))
 
 
+JOB_RUN_STATUSES = ("RUNNING", *JOB_RUN_FINAL)
+
+
 async def list_job_runs(
     session: AsyncSession, job_id: int | None = None, limit: int = 30, cursor: int = 0,
+    statuses: list[str] | None = None, started_from: datetime | None = None, started_to: datetime | None = None,
 ) -> list[QualityJobRunResponse]:
-    """작업 이력 — 최근 것부터."""
+    """작업 이력 — 최근 것부터. ``statuses`` 는 그 상태만, ``started_from`` · ``started_to`` 는 시작 시각의 범위
+    (``started_from`` 이상, ``started_to`` 미만)."""
     stmt = select(QualityJobRun).order_by(QualityJobRun.id.desc()).offset(max(cursor, 0)).limit(limit)
     if job_id is not None:
         stmt = stmt.where(QualityJobRun.job_id == job_id)
+    if statuses:
+        stmt = stmt.where(QualityJobRun.status.in_(statuses))
+    if started_from is not None:
+        stmt = stmt.where(QualityJobRun.started_at >= started_from)
+    if started_to is not None:
+        stmt = stmt.where(QualityJobRun.started_at < started_to)
     rows = list((await session.execute(stmt)).scalars().all())
     await settle(session, rows)
     names = await _job_names(session, {r.job_id for r in rows})
@@ -743,6 +734,7 @@ async def _apply(session: AsyncSession, job: QualityJob, req: QualityJobWrite, u
     job.timezone = req.timezone
     job.enabled = req.enabled
     job.include_profile = bool(req.include_profile)
+    job.alert_error_rate = req.alert_error_rate
     job.updated_by = username
     # 주기(종류·시각·요일·간격·시간대·사용 여부)를 고친 때에만 다음 실행 시각을 지금 기준으로 다시 잡는다 —
     # 이름·설명·대상만 고쳤는데 긴 간격의 작업이 처음부터 다시 기다리지 않게
@@ -750,8 +742,44 @@ async def _apply(session: AsyncSession, job: QualityJob, req: QualityJobWrite, u
         job.next_run_at = next_run_after(job, runs._now())
 
 
+def mapping_dataset_id(req: QualityJobWrite) -> int | None:
+    """함께 반영할 매핑이 있으면 그 데이터셋 — 매핑은 대상이 데이터셋 하나인 작업에만. 아니면 ``ValueError``."""
+    mapping = req.mapping
+    if mapping is None or not (mapping.assign or mapping.unassign):
+        return None
+    if len(req.targets) != 1 or req.targets[0].type != "dataset" or req.targets[0].dataset_id is None:
+        raise ValueError("컬럼별 품질 지표 매핑은 데이터셋 하나를 대상으로 하는 작업에만 함께 저장할 수 있습니다.")
+    return req.targets[0].dataset_id
+
+
+async def _apply_mapping(session: AsyncSession, dataset_id: int, mapping: QualityJobMapping) -> None:
+    """작업 등록 화면의 매핑 변경(할당 · 해제)을 작업 저장과 같은 트랜잭션에서 반영한다(TODO-092).
+
+    예전에는 화면이 할당 · 해제 · 작업 저장을 차례로 불러 중간에 실패하면 일부만 반영됐다. 해제는 이 데이터셋의 그 지표
+    규칙만 — 다른 데이터셋의 규칙 ID 가 섞여 와도 건드리지 않는다.
+    """
+    from app.quality import definitions
+
+    if await session.get(Dataset, dataset_id) is None:
+        raise ValueError(f"데이터셋을 찾을 수 없습니다: {dataset_id}")
+    for item in mapping.unassign:
+        own = (await session.execute(select(QualityRule.id).where(
+            QualityRule.id.in_(item.rule_ids), QualityRule.dataset_id == dataset_id))).scalars().all()
+        if own:
+            await definitions.unassign(session, item.definition_id, list(own))
+    for item in mapping.assign:
+        result = await definitions.assign(session, item.definition_id, QualityAssignRequest(
+            columns=[QualityColumnRef(dataset_id=dataset_id, column_name=c) for c in item.columns]))
+        if result.skipped:
+            logger.info("작업 저장의 매핑 가운데 할당하지 않은 컬럼: definition_id=%d %s", item.definition_id,
+                        [(x.column_name, x.reason) for x in result.skipped])
+
+
 async def create_job(session: AsyncSession, req: QualityJobWrite, username: str | None) -> QualityJobResponse:
     job = QualityJob(created_by=username)
+    dataset_id = mapping_dataset_id(req)
+    if dataset_id is not None:
+        await _apply_mapping(session, dataset_id, req.mapping)
     await _apply(session, job, req, username)
     session.add(job)
     await session.flush()
@@ -764,6 +792,9 @@ async def update_job(
     session: AsyncSession, job_id: int, req: QualityJobWrite, username: str | None,
 ) -> QualityJobResponse:
     job = await _get(session, job_id)
+    dataset_id = mapping_dataset_id(req)
+    if dataset_id is not None:
+        await _apply_mapping(session, dataset_id, req.mapping)
     await _apply(session, job, req, username)
     await session.flush()
     await session.refresh(job)
@@ -783,6 +814,38 @@ async def delete_job(session: AsyncSession, job_id: int, username: str | None) -
     await session.delete(job)
     await session.flush()
     logger.info("품질 진단 작업 삭제: job_id=%d name=%s by=%s", job_id, job.name, username)
+
+
+async def purge_job_runs(session: AsyncSession, retention_days: int, now: datetime | None = None) -> int:
+    """보존 기간이 지난 끝난 작업 실행(배치 이력)을 지운다. 0 이하면 지우지 않는다. 지운 수를 돌려준다.
+
+    작업을 지울 때와 같다 — 데이터셋 실행과 규칙 결과는 남고(데이터셋의 품질 점수 · 결과 이력), 작업 실행과의 연결만
+    끊긴다. 그 작업 실행의 리포트(배치 이력 · 리포트 탭)는 함께 사라진다. 진행 중(RUNNING)인 것은 지우지 않는다.
+    """
+    if retention_days <= 0:
+        return 0
+    cutoff = (now or runs._now()) - timedelta(days=retention_days)
+    ids = [r for (r,) in (await session.execute(
+        select(QualityJobRun.id).where(QualityJobRun.status.in_(JOB_RUN_FINAL), QualityJobRun.started_at < cutoff)
+    )).all()]
+    if not ids:
+        return 0
+    # FK SET NULL 이 꺼진 환경(SQLite 등)도 고려해 연결을 먼저 끊는다
+    await session.execute(update(QualityRun).where(QualityRun.job_run_id.in_(ids)).values(job_run_id=None))
+    await session.execute(delete(QualityJobRun).where(QualityJobRun.id.in_(ids)))
+    await session.commit()
+    logger.info("품질 진단 작업 이력 정리: %d건 (보존 %d일)", len(ids), retention_days)
+    return len(ids)
+
+
+async def purge_expired(session_factory) -> int:
+    """설정(``quality_job_run_retention_days``)의 보존 기간으로 배치 이력을 정리한다 — 스케줄러가 1시간마다 부른다."""
+    from app.quality import service
+    from app.settings.service import get_config_by_category
+
+    async with session_factory() as session:
+        cfg = await get_config_by_category(session, service.QUALITY_CONFIG_CATEGORY)
+        return await purge_job_runs(session, service.parse_retention_days(cfg.get(service.JOB_RUN_RETENTION_KEY)))
 
 
 # ---------------------------------------------------------------------------
@@ -893,15 +956,24 @@ async def migrate_dataset_schedules(session_factory) -> int:
 async def job_scheduler_loop() -> None:
     """lifespan 에서 기동되는 루프."""
     from app.core.database import async_session
+    from app.core.job_lock import job_lock
 
     try:
         await migrate_dataset_schedules(async_session)
     except Exception as e:  # noqa: BLE001 — 옮기지 못해도 스케줄러는 돈다
         logger.warning("예전 진단 주기 이전 실패: %r", e)
     logger.info("품질 진단 작업 스케줄러 시작 (tick=%ds)", TICK_SECONDS)
+    last_purge: float | None = None
+    loop = asyncio.get_running_loop()
     while True:
         try:
-            await tick(async_session)
+            # 프로세스가 여럿이면 잠금을 잡은 하나만 이 회차를 돈다(같은 작업을 두 번 대기열에 넣지 않게)
+            async with job_lock("quality_job_scheduler") as got:
+                if got:
+                    await tick(async_session)
+                    if last_purge is None or loop.time() - last_purge >= PURGE_INTERVAL_SECONDS:
+                        last_purge = loop.time()
+                        await purge_expired(async_session)
         except asyncio.CancelledError:
             logger.info("품질 진단 작업 스케줄러 중지됨")
             raise

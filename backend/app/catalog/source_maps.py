@@ -6,7 +6,7 @@
 
 매핑할 때 검사
 - ① 중복(차단): 같은 데이터 소스 · 경로를 다른 수동 데이터셋이 매핑했거나, 그 경로의 데이터셋
-  (URN ``{datasource_id}.{path}.dataset``)이 이미 있으면 409 — 한 테이블에 데이터셋 하나.
+  (같은 데이터 소스에서 ``qualified_name`` 이 그 경로이거나 그 경로로 끝나는 수집 데이터셋)이 이미 있으면 409 — 한 테이블에 데이터셋 하나.
 - ② 존재 · ③ 스키마 비교(확인용): 원천에서 테이블을 읽어 결과만 기록한다. 매핑을 막지 않는다.
   비교 결과로 수동 메타데이터를 자동으로 바꾸지 않고, [원천 스키마 가져오기]로 사람이 반영한다.
 
@@ -132,13 +132,16 @@ async def _find_conflict(
     )).first()
     if other is not None:
         return SourceMapConflict(kind="MANUAL_MAPPING", dataset_id=other[0], dataset_name=other[1], urn=other[2])
-    urn = f"{ds.datasource_id}.{path}.dataset".lower()
-    synced = (await session.execute(
-        select(Dataset.id, Dataset.name, Dataset.urn)
-        .where(Dataset.datasource_id == ds.id, func.lower(Dataset.urn) == urn)
-    )).first()
-    if synced is not None:
-        return SourceMapConflict(kind="SYNCED_DATASET", dataset_id=synced[0], dataset_name=synced[1], urn=synced[2])
+    # 수집 데이터셋의 qualified_name 은 플랫폼별 전체 경로(PostgreSQL 은 데이터베이스부터)라, 매핑 경로와 같거나
+    # ``.경로`` 로 끝나면 같은 테이블로 본다(대소문자 무시).
+    key = path_key(path)
+    for did, name, urn, qn in (await session.execute(
+        select(Dataset.id, Dataset.name, Dataset.urn, Dataset.qualified_name)
+        .where(Dataset.datasource_id == ds.id, Dataset.status != "removed")
+    )).all():
+        q = (qn or "").lower()
+        if q == key or q.endswith("." + key):
+            return SourceMapConflict(kind="SYNCED_DATASET", dataset_id=did, dataset_name=name, urn=urn)
     return None
 
 

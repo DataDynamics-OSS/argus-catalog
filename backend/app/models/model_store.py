@@ -15,12 +15,14 @@
 대부분 예외로 호출 측에 올리고, 부가 파일 파싱 실패 등 복구 가능한 오류만 WARNING 으로 남긴다.
 """
 
+import asyncio
 import datetime as _dt
 import hashlib
 import json
 import logging
 import tempfile
 from pathlib import Path
+from typing import BinaryIO
 
 from app.core.config import settings
 from app.core.s3 import ensure_bucket, get_s3_client, presigned_url
@@ -114,6 +116,39 @@ def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+#: 업로드·해시를 나눠 처리하는 조각 크기(8 MiB) — 큰 파일도 이 크기씩만 메모리에 올린다
+STREAM_CHUNK = 8 * 1024 * 1024
+
+#: 버전 확정(매니페스트) 때 동시에 확인(head · 해시)하는 객체 수
+_MANIFEST_CONCURRENCY = 8
+
+#: 동시에 진행하는 HuggingFace 가져오기 수(프로세스당) — 디스크·대역폭·S3 업로드를 무한히 늘리지 않게
+HF_IMPORT_CONCURRENCY = 2
+_hf_import_slots = asyncio.Semaphore(HF_IMPORT_CONCURRENCY)
+
+
+def _sha256_fileobj(f: BinaryIO, chunk: int = STREAM_CHUNK) -> str:
+    """파일 객체를 처음부터 조각 단위로 읽어 SHA256 을 계산하고, 위치를 처음으로 되돌린다(동기 — 스레드에서 부른다)."""
+    f.seek(0)
+    h = hashlib.sha256()
+    while b := f.read(chunk):
+        h.update(b)
+    f.seek(0)
+    return h.hexdigest()
+
+
+class _ThreadedReader:
+    """동기 파일 객체의 ``read`` 를 스레드에서 돌려 주는 비동기 래퍼 — aioboto3 ``upload_fileobj`` 용.
+
+    업로드 임시 파일(디스크)을 읽는 동안 이벤트 루프가 멈추지 않게 한다."""
+
+    def __init__(self, f: BinaryIO) -> None:
+        self._f = f
+
+    async def read(self, n: int = -1) -> bytes:
+        return await asyncio.to_thread(self._f.read, n)
+
+
 def _media_type_for_file(filename: str) -> str:
     """파일명을 OCI media type 으로 매핑(weights / config / tokenizer 등)."""
     ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
@@ -162,7 +197,8 @@ async def upload_file(
     bucket = bucket or settings.os_bucket
     await ensure_bucket(bucket)
     key = _s3_prefix(model_name, version) + safe_filename(filename)
-    digest = _sha256_bytes(data)
+    # 큰 바이트열의 해시가 이벤트 루프를 멈추지 않게 스레드에서 계산한다
+    digest = await asyncio.to_thread(_sha256_bytes, data)
 
     async with get_s3_client() as s3:
         await s3.put_object(
@@ -174,6 +210,35 @@ async def upload_file(
 
     logger.info("업로드 완료: s3://%s/%s (%d bytes, sha256=%s)", bucket, key, len(data), digest[:12])
     return {"key": key, "size": len(data), "sha256": digest}
+
+
+async def upload_fileobj(
+    model_name: str,
+    version: int,
+    filename: str,
+    fileobj: BinaryIO,
+    bucket: str | None = None,
+) -> dict:
+    """파일 객체(업로드 임시 파일 등, 되감기 가능)를 ``{name}/v{ver}/{filename}`` 키로 스트리밍 업로드한다.
+
+    내용을 통째로 메모리에 올리지 않는다(DEF-MDL-002): SHA256 은 스레드에서 조각 단위로 계산하고,
+    업로드는 관리형 전송(8 MiB 넘으면 멀티파트, 조각 8 MiB · 동시 4개)으로 한다. 객체 메타데이터 ``sha256``
+    을 기록한다. 파일 이름이 안전한 상대 경로가 아니면 ``ValueError``. 반환: ``{"key", "size", "sha256"}``.
+    """
+    from boto3.s3.transfer import TransferConfig
+
+    bucket = bucket or settings.os_bucket
+    key = _s3_prefix(model_name, version) + safe_filename(filename)
+    await ensure_bucket(bucket)
+    digest = await asyncio.to_thread(_sha256_fileobj, fileobj)
+    size = await asyncio.to_thread(lambda: fileobj.seek(0, 2))
+    await asyncio.to_thread(fileobj.seek, 0)
+    config = TransferConfig(multipart_threshold=STREAM_CHUNK, multipart_chunksize=STREAM_CHUNK, max_concurrency=4)
+    async with get_s3_client() as s3:
+        await s3.upload_fileobj(_ThreadedReader(fileobj), bucket, key,
+                                ExtraArgs={"Metadata": {"sha256": digest}}, Config=config)
+    logger.info("업로드 완료(스트리밍): s3://%s/%s (%d bytes, sha256=%s)", bucket, key, size, digest[:12])
+    return {"key": key, "size": size, "sha256": digest}
 
 
 async def upload_files(
@@ -213,8 +278,6 @@ async def upload_paths(
     객체 메타데이터 ``sha256`` 에 남긴다(manifest 생성 때 재사용). 중간 실패 시 앞서 올린 파일은 남는다.
     반환: 파일마다 ``{"key", "size", "sha256"}``.
     """
-    import asyncio
-
     bucket = bucket or settings.os_bucket
     await ensure_bucket(bucket)
     prefix = _s3_prefix(model_name, version)
@@ -456,48 +519,51 @@ async def generate_manifest(
     bucket = bucket or settings.os_bucket
     prefix = _s3_prefix(model_name, version)
 
+    async with get_s3_client() as s3:
+        objects = [
+            obj for obj in await _list_all_objects(s3, bucket, prefix)
+            # 이전 확정 때 만든 manifest.json 자신은 레이어가 아니다(재확정 시 중복 방지)
+            if (fn := obj["Key"][len(prefix):]) and not fn.endswith("/") and fn != "manifest.json"
+        ]
+        slots = asyncio.Semaphore(_MANIFEST_CONCURRENCY)
+
+        async def _digest(obj: dict) -> str:
+            # 다이제스트 — 업로드 때 기록한 메타데이터(sha256)를 쓰고, 없으면(presigned 업로드 등)
+            # 객체를 조각 단위로 읽어 계산한다(대용량 가중치 파일을 메모리에 통째로 올리지 않음).
+            # 해시 계산은 스레드에서 해 이벤트 루프를 막지 않는다. 객체마다의 확인은 동시에(최대 8개) 한다.
+            async with slots:
+                head = await s3.head_object(Bucket=bucket, Key=obj["Key"])
+                sha = (head.get("Metadata") or {}).get("sha256")
+                if sha:
+                    return sha
+                h = hashlib.sha256()
+                file_resp = await s3.get_object(Bucket=bucket, Key=obj["Key"])
+                async for chunk in file_resp["Body"].iter_chunks(STREAM_CHUNK):
+                    await asyncio.to_thread(h.update, chunk)
+                logger.debug("다이제스트 직접 계산(메타데이터 없음): key=%s", obj["Key"])
+                return h.hexdigest()
+
+        shas = await asyncio.gather(*(_digest(obj) for obj in objects))
+
     layers = []
     config_digest = None
     config_size = 0
-
-    async with get_s3_client() as s3:
-        for obj in await _list_all_objects(s3, bucket, prefix):
-            filename = obj["Key"][len(prefix):]
-            # 이전 확정 때 만든 manifest.json 자신은 레이어가 아니다(재확정 시 중복 방지)
-            if not filename or filename.endswith("/") or filename == "manifest.json":
-                continue
-
-            size = obj.get("Size", 0)
-
-            # 다이제스트 — 업로드 때 기록한 메타데이터(sha256)를 쓰고, 없으면(presigned 업로드 등)
-            # 객체를 조각 단위로 읽어 계산한다(대용량 가중치 파일을 메모리에 통째로 올리지 않음).
-            head = await s3.head_object(Bucket=bucket, Key=obj["Key"])
-            sha = (head.get("Metadata") or {}).get("sha256")
-            if not sha:
-                h = hashlib.sha256()
-                file_resp = await s3.get_object(Bucket=bucket, Key=obj["Key"])
-                async for chunk in file_resp["Body"].iter_chunks(8 * 1024 * 1024):
-                    h.update(chunk)
-                sha = h.hexdigest()
-                logger.debug("다이제스트 직접 계산(메타데이터 없음): key=%s", obj["Key"])
-            digest = f"sha256:{sha}"
-
-            media_type = _media_type_for_file(filename)
-
-            layer = {
-                "mediaType": media_type,
-                "digest": digest,
-                "size": size,
-                "annotations": {
-                    "org.opencontainers.image.title": filename,
-                },
-            }
-            layers.append(layer)
-
-            # config.json 또는 MLmodel 을 config 디스크립터로 사용
-            if filename in ("config.json", "MLmodel") and config_digest is None:
-                config_digest = digest
-                config_size = size
+    for obj, sha in zip(objects, shas):
+        filename = obj["Key"][len(prefix):]
+        size = obj.get("Size", 0)
+        digest = f"sha256:{sha}"
+        layers.append({
+            "mediaType": _media_type_for_file(filename),
+            "digest": digest,
+            "size": size,
+            "annotations": {
+                "org.opencontainers.image.title": filename,
+            },
+        })
+        # config.json 또는 MLmodel 을 config 디스크립터로 사용
+        if filename in ("config.json", "MLmodel") and config_digest is None:
+            config_digest = digest
+            config_size = size
 
     # config 파일이 없으면 빈 config 를 생성
     if config_digest is None:
@@ -674,9 +740,19 @@ async def import_from_huggingface(
 
     임포트한 모델의 메타데이터를 반환한다(``source``·``revision``·``file_count``·``total_size``,
     config.json 주요 필드, ``readme``, ``tokenizer_class``, ``manifest``). 다운로드·업로드 실패는 예외로 올린다.
+    프로세스당 동시에 ``HF_IMPORT_CONCURRENCY``(2)개까지만 진행하고 나머지는 차례를 기다린다(DEF-MDL-004).
     """
-    import asyncio
+    if _hf_import_slots.locked():
+        logger.info("HuggingFace 가져오기 대기(동시 %d개 진행 중): %s -> %s v%d",
+                    HF_IMPORT_CONCURRENCY, hf_model_id, model_name, version)
+    async with _hf_import_slots:
+        return await _import_from_huggingface(hf_model_id, model_name, version, revision, bucket)
 
+
+async def _import_from_huggingface(
+    hf_model_id: str, model_name: str, version: int, revision: str, bucket: str | None,
+) -> dict:
+    """``import_from_huggingface`` 본체 — 동시 실행 수 제한(``_hf_import_slots``) 안에서 부른다."""
     from huggingface_hub import snapshot_download
 
     bucket = bucket or settings.os_bucket

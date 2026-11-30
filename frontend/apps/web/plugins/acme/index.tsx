@@ -23,12 +23,12 @@ export const acmePlugin: ArgusPlugin = {
         {
           id: "acme-billing",
           title: "정산",
-          url: "/dashboard/x/acme/billing",
+          url: "/console/x/acme/billing",
           icon: "Receipt",
         },
       ],
     },
   ],
-  // slug → 화면 컴포넌트. URL 의 /dashboard/x/ 뒤 경로와 일치해야 한다.
+  // slug → 화면 컴포넌트. URL 의 /console/x/ 뒤 경로와 일치해야 한다.
   screens: [{ slug: "acme/billing", component: BillingScreen }],
 }

@@ -40,6 +40,7 @@ import {
   type DatasourceRole,
 } from "@/features/datasources/datasource-configs"
 import { CONNECTION_TEST_TYPES, hasRequiredFields, toastTestResult } from "@/features/datasources/utils"
+import { IDENTIFIER_HINT, IDENTIFIER_RE } from "@/lib/urn"
 import { ConfigForm } from "@/features/datasources/components/config-form"
 import { assignDatasourceSystem } from "@/features/topology/api"
 import { CatalogBindings } from "@/features/catalogs/components/catalog-bindings"
@@ -107,6 +108,8 @@ export function AddDatasourceDialog({
   const [selectedType, setSelectedType] = useState<string>("")
   const [addDisplayName, setAddDisplayName] = useState("")
   const [addOrigin, setAddOrigin] = useState<string>("DEV")
+  // 식별자 — 데이터셋 URN 앞부분(카탈로그 키). 비우면 서버가 이름에서 만든다(design/urn-design.md 4장)
+  const [addKey, setAddKey] = useState("")
   const [addConfig, setAddConfig] = useState<Record<string, unknown>>({})
   const [addSaving, setAddSaving] = useState(false)
   const [addTesting, setAddTesting] = useState(false)
@@ -125,6 +128,7 @@ export function AddDatasourceDialog({
     setSelectedType(typeName)
     const pt = DATASOURCE_TYPES.find((t) => t.name === typeName)
     setAddDisplayName(displayName ?? pt?.display ?? typeName)
+    setAddKey("")
     setAddConfig(getDefaultConfig(typeName))
     setAddStep("config")
   }
@@ -136,7 +140,9 @@ export function AddDatasourceDialog({
     let createdId = addCreatedId
     try {
       if (createdId == null) {
-        const created = await createDatasource({ name, type: selectedType, origin: addOrigin })
+        const created = await createDatasource({
+          name, type: selectedType, origin: addOrigin, datasource_id: addKey.trim() || null,
+        })
         createdId = created.id
         setAddCreatedId(created.id)
       } else {
@@ -202,6 +208,7 @@ export function AddDatasourceDialog({
 
   const addFields = DATASOURCE_CONFIGS[selectedType] ?? []
   const addConfigValid = addFields.length === 0 || hasRequiredFields(addFields, addConfig)
+  const addKeyValid = !addKey.trim() || IDENTIFIER_RE.test(addKey.trim())
 
   return (
     <Dialog
@@ -391,6 +398,25 @@ export function AddDatasourceDialog({
                 className="h-9 text-sm"
               />
             </div>
+            {addCreatedId == null && datasourceRole(selectedType) !== "ENGINE" && (
+              <div className="grid gap-1.5">
+                <Label htmlFor={`${idPrefix}-key`} className="text-sm">식별자</Label>
+                <Input
+                  id={`${idPrefix}-key`}
+                  value={addKey}
+                  onChange={(e) => setAddKey(e.target.value)}
+                  placeholder="비우면 이름에서 만듭니다 (예: sales-pg)"
+                  aria-invalid={!addKeyValid || undefined}
+                  aria-describedby={`${idPrefix}-key-help`}
+                  className="h-9 font-mono text-sm"
+                />
+                <p id={`${idPrefix}-key-help`} className={addKeyValid ? "text-xs text-muted-foreground" : "text-xs text-destructive"}>
+                  {addKeyValid
+                    ? "데이터셋 URN 의 앞부분이 됩니다(urn:argus:dataset:식별자:경로). 만든 뒤에는 바꿀 수 없습니다."
+                    : IDENTIFIER_HINT}
+                </p>
+              </div>
+            )}
             <div className="grid gap-1.5">
               <Label htmlFor={`${idPrefix}-origin`} className="text-sm">
                 환경 <span className="text-destructive">*</span>
@@ -437,7 +463,7 @@ export function AddDatasourceDialog({
                   {addTesting ? "테스트 중…" : "연결 테스트"}
                 </Button>
               )}
-              <Button onClick={handleAddSave} disabled={addSaving || !addDisplayName.trim() || !addConfigValid}>
+              <Button onClick={handleAddSave} disabled={addSaving || !addDisplayName.trim() || !addConfigValid || !addKeyValid}>
                 {addSaving ? "추가 중…" : "추가"}
               </Button>
             </div>

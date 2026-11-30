@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "argus-catalog-quality-worker"
+version = "1.0.0"
+description = "Data quality worker for Argus Catalog (runs quality checks on Trino or directly on source databases)"
+license = {text = "Apache-2.0"}
+authors = [{name = "Data Dynamics Inc."}]
+requires-python = ">=3.11"
+dependencies = [
+    "httpx>=0.27",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+# 원천 직접 진단(Trino 연결이 없는 데이터셋) 드라이버
+direct = [
+    "asyncpg>=0.29",
+    "aiomysql>=0.2",
+    "pandas>=2.0",  # 커스텀 Python 플러그인에 주는 DataFrame
+]
+# Oracle · SQL Server 원천 직접 진단(필요할 때만 — Oracle Client 없이 thin 모드, SQL Server 는 FreeTDS 내장 휠)
+oracle = ["oracledb>=2.0"]
+mssql = ["pymssql>=2.3"]
+dev = [
+    "pytest>=7.0",
+    "ruff>=0.4",
+]
+
+[project.scripts]
+quality-worker = "quality_worker.main:main"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]

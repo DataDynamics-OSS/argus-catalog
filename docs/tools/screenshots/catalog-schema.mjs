@@ -39,7 +39,7 @@ const putSchema = fields => api(token, 'PUT', `/catalog/datasets/${ORD}/schema`,
 const pk = { field_path: 'order_id', field_type: 'INTEGER', is_primary_key: 'true', is_unique: 'true', is_indexed: 'true', nullable: 'false', ordinal: 0 };
 
 const { browser, page } = await open();
-const tab = async (id, name) => { await goto(page, `/dashboard/datasets/${id}?tab=${name}`); await settle(page, 600); };
+const tab = async (id, name) => { await goto(page, `/console/datasets/${id}?tab=${name}`); await settle(page, 600); };
 
 try {
   // 스키마 탭 — 컬럼 목록 (sakila.film)

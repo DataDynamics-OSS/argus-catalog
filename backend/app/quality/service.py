@@ -8,14 +8,16 @@
 
 import json as _json
 import logging
+import re
+from dataclasses import dataclass
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.models import Dataset
-from app.core.text_list import encode_list
+from app.core.text_list import decode_list, encode_list
 from app.quality import rule_sql
-from app.quality.indicators import indicator_of, validate_domain
+from app.quality.indicators import indicator_of, suffix_domain, validate_domain
 from app.quality.models import (
     DataProfile,
     QualityDefinition,
@@ -122,6 +124,7 @@ async def update_rule(session: AsyncSession, rule_id: int, data: QualityRuleUpda
     if not rule:
         return None
     changes = data.model_dump(exclude_unset=True)
+    was_active = rule.is_active
     if rule.definition_id is not None and "definition_id" not in changes:
         # 지표에 연결된 규칙 — 유형·기준값·심각도·도메인은 지표를 따른다. 같은 값을 다시 보내는 것은 받아 준다
         locked = [
@@ -148,6 +151,10 @@ async def update_rule(session: AsyncSession, rule_id: int, data: QualityRuleUpda
     if rule.check_type == "COMPOSITE_UNIQUE":
         rule.column_name = None  # 테이블 수준 — 키 컬럼은 기대값의 목록
     await session.flush()
+    if rule.is_active != was_active:
+        # 끄거나 켜면 점수 · 품질 상태에 들어가는 규칙이 바뀐다 — 삭제처럼 최신 결과로 다시 계산(TODO-082).
+        # 다시 켤 수 있으므로 평가된 규칙이 0개가 돼도 점수 이력은 지우지 않는다.
+        await _recompute_latest_score(session, rule.dataset_id, clear_when_empty=False)
     await session.refresh(rule)
     logger.info("품질 규칙 수정됨: id=%d, fields=%s", rule.id, sorted(changes))
     return (await _rule_responses(session, [rule]))[0]
@@ -159,19 +166,30 @@ async def delete_rule(session: AsyncSession, rule_id: int) -> bool:
     삭제 뒤 남은 규칙의 최신 결과로 점수·데이터셋 품질 상태를 다시 계산한다(DEF-056 — 예전엔 지운 규칙의
     실패가 다음 검증 전까지 점수 카드·하위 데이터셋 업스트림 경고에 남았다).
     """
-    rule = await get_rule(session, rule_id)
-    if not rule:
-        return False
-    dataset_id = rule.dataset_id
-    logger.info("품질 규칙 삭제됨: id=%d, name=%s", rule.id, rule.rule_name)
-    await session.delete(rule)
+    return await delete_rules(session, [rule_id]) == 1
+
+
+async def delete_rules(session: AsyncSession, rule_ids) -> int:
+    """규칙 여럿을 지우고 지운 수를 돌려준다 — 점수 재계산은 데이터셋마다 한 번(TODO-094, 할당 해제가 규칙마다 다시 계산했다)."""
+    ids = sorted({int(i) for i in rule_ids})
+    if not ids:
+        return 0
+    rules = (await session.execute(select(QualityRule).where(QualityRule.id.in_(ids)))).scalars().all()
+    dataset_ids = sorted({r.dataset_id for r in rules})
+    for rule in rules:
+        logger.info("품질 규칙 삭제됨: id=%d, name=%s", rule.id, rule.rule_name)
+        await session.delete(rule)
     await session.flush()
-    await _recompute_latest_score(session, dataset_id)
-    return True
+    for dataset_id in dataset_ids:
+        await _recompute_latest_score(session, dataset_id)
+    return len(rules)
 
 
-async def _recompute_latest_score(session: AsyncSession, dataset_id: int) -> None:
+async def _recompute_latest_score(session: AsyncSession, dataset_id: int, *, clear_when_empty: bool = True) -> None:
     """남은 활성 규칙의 최신 결과로 가장 최근 점수 행과 데이터셋 품질 상태를 다시 계산한다(DEF-056).
+
+    규칙 삭제(DEF-056)와 활성 · 비활성 전환(TODO-082) 뒤에 부른다. ``clear_when_empty=False``(전환)이면
+    평가된 활성 규칙이 하나도 없을 때 점수 · 이력을 그대로 둔다 — 규칙을 다시 켜면 되살아나야 하기 때문.
 
     - 새 검증이 아니므로 점수 이력 행을 추가하지 않고 최신 행을 고쳐 쓴다(scored_at 유지 — '마지막 진단'
       시각이 바뀌지 않는다). 알림도 다시 평가하지 않는다.
@@ -191,14 +209,14 @@ async def _recompute_latest_score(session: AsyncSession, dataset_id: int) -> Non
             QualityRule.dataset_id == dataset_id, QualityRule.is_active == "true",
         )
     )).scalars().all()
-    evaluated: list[QualityResultResponse] = []
-    for r in rules:
-        prev = await _latest_result(session, r.id)
-        if prev is not None:
-            evaluated.append(_result_response(r, prev, carried_forward=True))
+    previous = await _latest_results(session, [r.id for r in rules])
+    evaluated = [_result_response(r, previous[r.id], carried_forward=True) for r in rules if r.id in previous]
     passed_count = sum(1 for r in evaluated if r.passed == "true")
     total = len(evaluated)
     if total == 0:
+        if not clear_when_empty:
+            logger.info("점수 재계산 생략 — 평가된 활성 규칙 없음(비활성화), 점수 유지: dataset_id=%d", dataset_id)
+            return
         await _clear_quality_outcome(session, dataset_id)
         logger.info("규칙 삭제 후 점수 재계산: dataset_id=%d — 평가된 규칙 없음, 미평가로 되돌림", dataset_id)
         return
@@ -214,7 +232,7 @@ async def _recompute_latest_score(session: AsyncSession, dataset_id: int) -> Non
         for r in evaluated if r.passed != "true"
     ]
     await _finalize_quality_outcome(session, dataset_id, score, failed_summary, evaluate_alerts=False)
-    logger.info("규칙 삭제 후 점수 재계산: dataset_id=%d score_id=%d score=%.1f%% passed=%d/%d",
+    logger.info("규칙 변경 후 점수 재계산: dataset_id=%d score_id=%d score=%.1f%% passed=%d/%d",
                 dataset_id, latest.id, score, passed_count, total)
 
 
@@ -235,6 +253,15 @@ async def recommend_rules(session: AsyncSession, dataset_id: int, *, reveal_valu
     - 숫자형 최소값 ≥ 0     → MIN_VALUE 0 (음수 금지)
     - 행 수 > 0             → ROW_COUNT (현재의 90% 하한 — 급감 감지)
 
+    컬럼 이름의 끝 단어(공통표준용어 영문약어)로 정하는 후보(TODO-091) — 후보마다 도메인(진단 기준)을 함께 준다:
+    - 날짜(_ymd · _ym · _dt · _de · _date …) 문자 컬럼 → DATE_FORMAT (프로파일 값으로 형식을 추정, 못 하면 끝 단어 ·
+      기관 표준 형식) · DATE_RANGE ``1900-01-01 ~ TODAY`` (지금 미래 날짜가 없을 때). 날짜 · 시각 타입 컬럼은 이름과
+      상관없이 DATE_RANGE 만.
+    - 시작 · 종료 짝(bgng_ymd ↔ end_ymd, start_dt ↔ end_dt) → COLUMN_COMPARE ``<= <종료 컬럼>`` (시간순서)
+    - 여부(_yn · _flag) → ACCEPTED_VALUES 를 비워(기관 공통 여부 값) 여부 도메인으로 — 지금 값이 그 안에 있을 때
+    - 금액 · 수량 · 율(_amt · _cnt · _rt …) 문자 컬럼 → NUMERIC (숫자가 아닌 값), 율 숫자 컬럼 최댓값 ≤ 100 → MAX_VALUE 100
+    - 코드(_cd · _code …) 문자 컬럼 → WHITESPACE (앞뒤 공백), 이름 · 주소(_nm · _addr …) 문자 컬럼 → BROKEN_TEXT
+
     이미 같은 (check_type, column) 활성/비활성 규칙이 있으면 제외한다.
     """
     profile = await get_latest_profile(session, dataset_id)
@@ -252,15 +279,26 @@ async def recommend_rules(session: AsyncSession, dataset_id: int, *, reveal_valu
     recs: list[dict] = []
 
     def add(check_type, column, rule_name, expected=None, threshold=100.0,
-            severity="WARNING", reason=""):
-        """같은 (check_type, column) 규칙이 없을 때만 추천 후보에 추가한다."""
-        if (check_type, column) in existing_keys:
+            severity="WARNING", reason="", domain=None):
+        """같은 (check_type, column) 규칙이 없을 때만 추천 후보에 추가한다. ``domain`` 은 저장할 도메인(없으면 자동) —
+        응답의 ``indicator`` 는 그 규칙이 들 진단 기준."""
+        if (check_type, column) in existing_keys or any(
+                r["check_type"] == check_type and r["column_name"] == column for r in recs):
             return
+        found = indicator_of(check_type, domain, column)
         recs.append({
             "rule_name": rule_name, "check_type": check_type, "column_name": column,
             "expected_value": expected, "threshold": threshold, "severity": severity,
-            "reason": reason,
+            "reason": reason, "domain": domain, "indicator": found.key if found else None,
+            "indicator_name": found.name if found else None,
         })
+
+    defaults_cache: list[RuleDefaults] = []
+
+    async def defaults() -> RuleDefaults:
+        if not defaults_cache:
+            defaults_cache.append(await get_rule_defaults(session))
+        return defaults_cache[0]
 
     row_count = profile.row_count or 0
     if row_count > 0 and ("ROW_COUNT", None) not in existing_keys:
@@ -282,6 +320,7 @@ async def recommend_rules(session: AsyncSession, dataset_id: int, *, reveal_valu
         # (값 1종은 정보가 없고, 타임스탬프는 코드가 아니라 노이즈)
         is_temporal = any(k in (cp.column_type or "").upper()
                           for k in ("DATE", "TIME", "YEAR"))
+        await _recommend_by_name(cp, profile.columns, add, defaults, is_temporal, reveal_values)
         if (reveal_values and cp.top_values and 2 <= len(cp.top_values) <= 10
                 and cp.unique_count == len(cp.top_values) and not is_temporal):
             values = encode_list(str(tv["value"]) for tv in cp.top_values)  # 값 안의 쉼표 보존(TODO-143)
@@ -301,6 +340,138 @@ async def recommend_rules(session: AsyncSession, dataset_id: int, *, reveal_valu
     logger.debug("규칙 추천: dataset_id=%d, 후보=%d개 (기존 규칙=%d개)",
                  dataset_id, len(recs), len(existing_keys))
     return recs
+
+
+# 날짜 컬럼 이름의 끝 단어 → 형식(None 이면 기관 표준 형식). 일시(_dttm)는 값으로 형식을 알아낼 때만 추천한다
+_DATE_SUFFIX_FORMATS: dict[str, str | None] = {"YMD": "YYYYMMDD", "YM": "YYYYMM", "DT": None, "DE": None, "DATE": None,
+                                               "DAY": None}
+_DATE_WORDS = frozenset({*_DATE_SUFFIX_FORMATS, "DTTM", "DTM"})
+# 시간순서 짝 — 앞 단어의 컬럼이 뒤 단어의 컬럼보다 늦지 않아야 한다(bgng_ymd <= end_ymd)
+_START_WORDS = ("BGNG", "BGN", "STRT", "START", "BEGIN", "BEG", "ST")
+_END_WORD = "END"
+_NAME_WORDS = frozenset({"NM", "NAME", "ADDR", "ADDRESS", "TITLE", "TTL"})
+_WORD_SPLIT = re.compile(r"[^A-Za-z0-9]+")
+
+
+def _words(name: str) -> list[str]:
+    spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name or "")
+    return [w.upper() for w in _WORD_SPLIT.split(spaced) if w]
+
+
+def guess_date_format(values: list[str]) -> str | None:
+    """값들이 모두 맞는 흔한 날짜 형식(``rule_sql.DATE_FORMATS``, 목록 순서대로 첫 것). 값이 없거나 맞는 형식이 없으면 None."""
+    from datetime import datetime as _dt
+
+    from app.quality.rule_direct import strptime_format
+
+    samples = [str(v).strip() for v in values if v is not None and str(v).strip()]
+    if not samples:
+        return None
+    for name in rule_sql.DATE_FORMATS:
+        spec = rule_sql.date_format_spec(name)
+        if not spec.parse_format or not any(d in spec.parse_format for d in ("%Y", "%y")):
+            continue
+        fmt = strptime_format(spec.parse_format)
+        try:
+            if all(re.match(spec.shape, v) and _dt.strptime(v + spec.suffix, fmt) for v in samples):
+                return name
+        except ValueError:
+            continue
+    return None
+
+
+def _parse_with(value: str | None, fmt_name: str | None):
+    """프로파일의 최댓값 → 날짜(형식으로 읽거나 ISO). 읽지 못하면 None."""
+    from datetime import date as _date
+    from datetime import datetime as _dt
+
+    from app.quality.rule_direct import strptime_format
+
+    text = str(value or "").strip()
+    if not text:
+        return None
+    if fmt_name:
+        spec = rule_sql.date_format_spec(fmt_name)
+        fmt, suffix = rule_sql.range_parse_format(spec)
+        try:
+            return _dt.strptime(text + suffix, strptime_format(fmt)).date()
+        except ValueError:
+            return None
+    try:
+        return _dt.fromisoformat(text.replace(" UTC", "")).date()
+    except ValueError:
+        try:
+            return _date.fromisoformat(text[:10])
+        except ValueError:
+            return None
+
+
+async def _recommend_by_name(cp, columns, add, defaults, is_temporal: bool, reveal_values: bool = True) -> None:
+    """컬럼 이름의 끝 단어로 정하는 추천 후보(``recommend_rules`` 설명 참고)."""
+    col = cp.column_name
+    words = _words(col)
+    last = words[-1] if words else ""
+    is_numeric = rule_sql.is_numeric_type(cp.column_type) or cp.mean_value is not None
+    is_text = not is_temporal and not is_numeric
+    domain = suffix_domain(col)  # 끝 단어로 고른 도메인(여부 · 코드 · 금액 · 수량 · 율) — 모르면 None
+
+    # 날짜 — 형식 · 범위
+    if is_temporal or (last in _DATE_WORDS and is_text):
+        fmt_name: str | None = None
+        if is_text:
+            samples = [tv.get("value") for tv in (cp.top_values or [])] + [cp.min_value, cp.max_value]
+            fmt_name = guess_date_format([v for v in samples if v is not None])
+            how = "프로파일 값으로 추정"
+            if fmt_name is None and last in _DATE_SUFFIX_FORMATS:
+                fmt_name = _DATE_SUFFIX_FORMATS[last] or (await defaults()).date_format
+                how = f"이름 끝 '{last.lower()}' 로 정함"
+            if fmt_name is not None:
+                standard = (await defaults()).date_format
+                add("DATE_FORMAT", col, f"{col} 날짜 형식", expected=None if fmt_name == standard else fmt_name,
+                    reason=f"날짜 컬럼 — 형식 {fmt_name}" + (" (기관 표준 형식)" if fmt_name == standard else "") + f", {how}")
+        latest = _parse_with(cp.max_value, fmt_name if is_text else None) if (fmt_name or not is_text) else None
+        if latest is not None and latest <= rule_sql.source_today(None):
+            fmt_part = "" if not is_text or fmt_name == (await defaults()).date_format else f" {fmt_name}"
+            add("DATE_RANGE", col, f"{col} 날짜 범위", expected=f"1900-01-01 ~ TODAY{fmt_part}",
+                reason="지금 미래 날짜가 없는 날짜 컬럼 — 너무 이른 날짜(1900년 전) · 미래 날짜 유입 감지")
+
+    # 시간순서 — 같은 이름에서 시작 단어만 종료 단어로 바꾼 컬럼이 있으면
+    by_upper = {"_".join(_words(c.column_name)): c.column_name for c in columns}
+    for i, w in enumerate(words):
+        if w in _START_WORDS and (last in _DATE_WORDS or is_temporal):
+            other = by_upper.get("_".join([*words[:i], _END_WORD, *words[i + 1:]]))
+            if other:
+                add("COLUMN_COMPARE", col, f"{col} ≤ {other}", expected=f"<= {other}", domain="TIME_ORDER",
+                    reason=f"시작 · 종료 짝 — {col} 가 {other} 보다 늦으면 시간순서 오류")
+                break
+
+    # 여부 — 기관 공통 여부 값. 지금 값이 그 안에 있는지가 드러나므로 샘플 보기 권한이 있을 때만(DEF-164, 허용 값 후보와 같음)
+    if domain == "YN" and not is_temporal and reveal_values:
+        yn = (await defaults()).yn_values
+        present = [str(tv.get("value")) for tv in (cp.top_values or [])]
+        if not present or set(present) <= set(yn):
+            add("ACCEPTED_VALUES", col, f"{col} 여부 값", expected=None, domain="YN",
+                reason=f"여부 컬럼 — 기관 공통 여부 값({' · '.join(yn)})만 허용")
+
+    # 금액 · 수량 · 율
+    if domain in ("AMOUNT", "QUANTITY", "RATE"):
+        label = {"AMOUNT": "금액", "QUANTITY": "수량", "RATE": "율"}[domain]
+        if is_text:
+            add("NUMERIC", col, f"{col} 숫자 값", domain=domain,
+                reason=f"{label} 컬럼을 문자로 저장 — 숫자가 아닌 값(쉼표 · 단위 · 문자) 유입 감지")
+        elif domain == "RATE" and cp.max_value is not None:
+            try:
+                if float(cp.max_value) <= 100:
+                    add("MAX_VALUE", col, f"{col} 100 이하", expected="100", domain="RATE",
+                        reason="율 컬럼 — 지금 값이 100 이하, 100% 초과 유입 감지")
+            except ValueError:
+                pass
+
+    # 코드 값의 앞뒤 공백, 이름 · 주소의 깨진 글자
+    if is_text and domain == "CODE" and last in ("CD", "CODE", "SE"):
+        add("WHITESPACE", col, f"{col} 공백", reason="코드 컬럼 — 값 앞뒤 공백 · 제어 문자 유입 감지")
+    if is_text and last in _NAME_WORDS:
+        add("BROKEN_TEXT", col, f"{col} 글자 깨짐", reason="이름 · 주소 컬럼 — 깨진 글자 · 낱자 한글 유입 감지")
 
 
 async def _clear_quality_outcome(session: AsyncSession, dataset_id: int) -> None:
@@ -408,24 +579,41 @@ def _result_response(
     )
 
 
-async def _latest_result(session: AsyncSession, rule_id: int) -> QualityResult | None:
-    """규칙의 가장 최근 실제 결과 (예전 간이 진단의 "평가 제외" 자리표시 통과 행은 제외)."""
-    return (await session.execute(
-        select(QualityResult).where(
-            QualityResult.rule_id == rule_id,
-            or_(QualityResult.passed != "true",
-                QualityResult.actual_value.is_(None),
-                QualityResult.actual_value != _LEGACY_SKIP_ACTUAL),
-        ).order_by(QualityResult.checked_at.desc(), QualityResult.id.desc()).limit(1)
-    )).scalar_one_or_none()
+# 한 번에 묻는 규칙 수 — IN 목록이 너무 길어지지 않게
+_LATEST_CHUNK = 500
 
 
-async def _carry_forward(
-    session: AsyncSession, rule: QualityRule, dataset_id: int, reason: str,
+async def _latest_results(session: AsyncSession, rule_ids) -> dict[int, QualityResult]:
+    """규칙마다 가장 최근 실제 결과 (예전 간이 진단의 "평가 제외" 자리표시 통과 행은 제외).
+
+    규칙마다 쿼리를 내지 않고 묶어서 묻는다(TODO-094) — 규칙별로 최근 순 번호를 매겨 첫 줄만 고른다.
+    인덱스 ``ix_quality_result_rule_checked (rule_id, checked_at, id)`` 가 받친다.
+    """
+    ids = sorted({int(i) for i in rule_ids})
+    out: dict[int, QualityResult] = {}
+    for start in range(0, len(ids), _LATEST_CHUNK):
+        ranked = (
+            select(QualityResult.id.label("id"), func.row_number().over(
+                partition_by=QualityResult.rule_id,
+                order_by=(QualityResult.checked_at.desc(), QualityResult.id.desc())).label("n"))
+            .where(
+                QualityResult.rule_id.in_(ids[start:start + _LATEST_CHUNK]),
+                or_(QualityResult.passed != "true",
+                    QualityResult.actual_value.is_(None),
+                    QualityResult.actual_value != _LEGACY_SKIP_ACTUAL))
+            .subquery())
+        rows = (await session.execute(
+            select(QualityResult).join(ranked, ranked.c.id == QualityResult.id).where(ranked.c.n == 1)
+        )).scalars().all()
+        out.update({r.rule_id: r for r in rows})
+    return out
+
+
+def _carry_forward(
+    rule: QualityRule, dataset_id: int, reason: str, prev: QualityResult | None,
 ) -> QualityResultResponse:
-    """이번 실행에서 평가하지 않은 규칙 — 직전 결과를 이어받아 점수에 반영하고(carried_forward),
-    직전 결과가 없으면 미평가(passed=None)로 돌려 점수 분모에서 뺀다."""
-    prev = await _latest_result(session, rule.id)
+    """이번 실행에서 평가하지 않은 규칙 — 직전 결과(``prev``, ``_latest_results`` 로 묶어 읽은 것)를 이어받아 점수에
+    반영하고(carried_forward), 직전 결과가 없으면 미평가(passed=None)로 돌려 점수 분모에서 뺀다."""
     if prev is not None:
         logger.debug("직전 결과 이어받기: rule_id=%d result_id=%d", rule.id, prev.id)
         return _result_response(rule, prev, carried_forward=True)
@@ -508,6 +696,52 @@ async def get_source_timezone_name(session: AsyncSession) -> str:
 
 
 # ---------------------------------------------------------------------------
+# 기관 공통 기본값 · 배치 이력 보존 기간 (설정 — 데이터 품질, TODO-091 · TODO-089)
+# ---------------------------------------------------------------------------
+
+YN_VALUES_KEY = "quality_default_yn_values"
+DATE_FORMAT_KEY = "quality_default_date_format"
+JOB_RUN_RETENTION_KEY = "quality_job_run_retention_days"
+DEFAULT_JOB_RUN_RETENTION_DAYS = 365
+
+
+@dataclass(frozen=True)
+class RuleDefaults:
+    """규칙마다 적지 않고 기관 한곳에서 정하는 값 — 여부 컬럼의 허용 값, 날짜 표준 형식."""
+
+    yn_values: list[str]
+    date_format: str
+
+
+def parse_rule_defaults(cfg: dict[str, str]) -> RuleDefaults:
+    """설정 값 → 기본값. 비었거나 읽을 수 없는 값은 제품 기본값(Y · N, YYYYMMDD)."""
+    yn = decode_list(cfg.get(YN_VALUES_KEY)) or list(rule_sql.DEFAULT_YN_VALUES)
+    fmt = (cfg.get(DATE_FORMAT_KEY) or "").strip().upper()
+    try:
+        rule_sql.date_format_spec(fmt)
+    except rule_sql.ExpressionError:
+        if fmt:
+            logger.warning("기관 표준 날짜 형식을 읽을 수 없어 기본값을 씀: %r", fmt)
+        fmt = rule_sql.DEFAULT_DATE_FORMAT
+    return RuleDefaults(yn, fmt)
+
+
+async def get_rule_defaults(session: AsyncSession) -> RuleDefaults:
+    from app.settings.service import get_config_by_category
+
+    return parse_rule_defaults(await get_config_by_category(session, QUALITY_CONFIG_CATEGORY))
+
+
+def parse_retention_days(value: str | None) -> int:
+    """배치 이력 보존 기간(일). 0 은 지우지 않음. 비었거나 정수가 아니면 기본(365일)."""
+    try:
+        return max(0, int(str(value).strip())) if str(value or "").strip() else DEFAULT_JOB_RUN_RETENTION_DAYS
+    except ValueError:
+        logger.warning("배치 이력 보존 기간 값이 정수가 아니어서 기본값을 씀: %r", value)
+        return DEFAULT_JOB_RUN_RETENTION_DAYS
+
+
+# ---------------------------------------------------------------------------
 # 점수 이력
 # ---------------------------------------------------------------------------
 
@@ -549,12 +783,9 @@ async def get_latest_results(
         )
     )).scalars().all()
 
-    latest: list[tuple[QualityRule, QualityResult]] = []
-    for rule in rules:
-        # 예전 간이 진단의 "평가 제외" 자리표시 통과 행은 건너뛰고 실제 마지막 결과를 보여준다
-        result = await _latest_result(session, rule.id)
-        if result:
-            latest.append((rule, result))
+    # 예전 간이 진단의 "평가 제외" 자리표시 통과 행은 건너뛰고 실제 마지막 결과를 보여준다
+    found = await _latest_results(session, [rule.id for rule in rules])
+    latest: list[tuple[QualityRule, QualityResult]] = [(rule, found[rule.id]) for rule in rules if rule.id in found]
 
     last_run_id = max(latest, key=lambda pair: pair[1].id)[1].run_id if latest else None
     return [
@@ -615,10 +846,11 @@ async def import_results(
         results.append(_result_response(rule, result))
 
     imported_ids = {item.rule_id for item in req.results}
-    for rule in rules:
-        if rule.is_active == "true" and rule.id not in imported_ids:
-            results.append(await _carry_forward(
-                session, rule, dataset_id, "이번 진단에 포함되지 않은 규칙입니다"))
+    carried = [rule for rule in rules if rule.is_active == "true" and rule.id not in imported_ids]
+    previous = await _latest_results(session, [rule.id for rule in carried])
+    for rule in carried:
+        results.append(_carry_forward(
+            rule, dataset_id, "이번 진단에 포함되지 않은 규칙입니다", previous.get(rule.id)))
 
     return await _record_score(session, dataset_id, results, label)
 
@@ -629,9 +861,15 @@ async def get_run_results(session: AsyncSession, run_id: int) -> list[QualityRes
     그 실행에서 실제로 평가한 규칙만 나온다(이어받은 결과는 없다). 실행 뒤 지워진 규칙의 결과는 함께 지워진다.
     """
     rows = (await session.execute(
-        select(QualityResult, QualityRule)
+        select(QualityResult, QualityRule, QualityDefinition.name)
         .join(QualityRule, QualityRule.id == QualityResult.rule_id)
+        .outerjoin(QualityDefinition, QualityDefinition.id == QualityRule.definition_id)
         .where(QualityResult.run_id == run_id)
         .order_by(QualityRule.created_at, QualityRule.id, QualityResult.id)
     )).all()
-    return [_result_response(rule, result) for result, rule in rows]
+    out = []
+    for result, rule, definition_name in rows:
+        item = _result_response(rule, result)
+        item.definition_name = definition_name
+        out.append(item)
+    return out

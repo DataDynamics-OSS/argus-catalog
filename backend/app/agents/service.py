@@ -17,11 +17,12 @@ import datetime as _dt
 import logging
 import re
 
+from sqlalchemy import case, func, select, update
 from sqlalchemy import delete as sa_delete
-from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import set_committed_value
 
-from app.agents import discovery
+from app.agents import discovery, metering
 from app.agents.models import (
     AIAgent,
     AIAgentDataAccess,
@@ -85,8 +86,9 @@ logger = logging.getLogger(__name__)
 
 
 def _generate_agent_urn(name: str) -> str:
-    """에이전트 URN 을 ``{name}.agent`` 형식으로 생성한다."""
-    return f"{name}.agent"
+    """에이전트 URN — ``urn:argus:agent:{name}``."""
+    from app.core.urn import agent_urn
+    return agent_urn(name)
 
 
 # ---------------------------------------------------------------------------
@@ -152,7 +154,8 @@ async def list_agents(
 ) -> PaginatedAIAgents:
     """에이전트 목록(검색·필터·정렬·페이지네이션).
 
-    단순 조건은 SQL 로, 계산이 필요한 조건(태그·위험도·책임자 상태·정보 부족)과 정렬은 ``governance`` 에서 처리한다.
+    단순 조건은 SQL 로 거른다. 계산이 필요한 조건(태그·위험도·책임자 상태·정보 부족)이나 계산 값 정렬(완성도·위험도)이
+    없으면 정렬·페이지도 SQL 로 하고 그 페이지만 계산한다. 있으면 ``governance.all_facts``(짧은 프로세스 캐시)로 거르고 정렬한다.
     ``owner`` 는 실제 이메일(라우터가 'me' 를 바꿔 넘김).
     """
     from app.agents import governance
@@ -174,14 +177,34 @@ async def list_agents(
     base = governance.sql_filters(base, department=department, owner=owner, managed_by=managed_by,
                                   risk_tier=risk_tier, autonomy_level=autonomy_level)
 
-    # 계산 조건·정렬을 위해 SQL 조건에 맞는 전체를 읽은 뒤 메모리에서 거르고 페이지를 자른다
-    agents = list((await session.execute(base)).scalars().all())
-    facts = await governance.facts_for(session, agents)
-    rows = governance.filter_and_sort(agents, facts, tag=tag, risk=risk, owner_state=owner_state,
-                                      incomplete=incomplete, sort=sort)
-    logger.debug("AIAgent 목록: SQL 조건 일치 %d건 → 계산 조건 적용 후 %d건 (page=%d)", len(agents), len(rows), page)
     offset = (page - 1) * page_size
-    page_rows = rows[offset:offset + page_size]
+    if not governance.needs_facts(tag=tag, risk=risk, owner_state=owner_state, incomplete=incomplete, sort=sort):
+        # 계산 조건·계산 값 정렬이 없으면 정렬·페이지를 SQL 로 하고 그 페이지만 계산한다
+        total = await session.scalar(base.with_only_columns(func.count(AIAgent.id)).order_by(None)) or 0
+        page_rows = list((await session.execute(
+            base.order_by(*governance.sql_order(sort)).offset(offset).limit(page_size)
+        )).scalars().all())
+        facts = await governance.facts_for(session, page_rows)
+        logger.debug("AIAgent 목록(SQL 페이지): 전체 %d건, page=%d", total, page)
+    else:
+        # 계산 조건·정렬이 있으면 후보의 가벼운 컬럼만 읽고, 전체 계산 결과(캐시)로 거르고 정렬한 뒤 페이지만 다시 읽는다
+        candidates = (await session.execute(base.with_only_columns(
+            AIAgent.id, AIAgent.name, AIAgent.tags, AIAgent.updated_at, AIAgent.usage_count, AIAgent.last_invoked_at,
+        ))).all()
+        cached = await governance.all_facts(session)
+        facts = {r.id: cached[r.id][0] for r in candidates if r.id in cached}
+        missing = [r.id for r in candidates if r.id not in facts]
+        if missing:  # 캐시를 만든 뒤 생긴 에이전트
+            facts.update(await governance.facts_for(session, (await session.execute(
+                select(*governance.FACT_COLUMNS).where(AIAgent.id.in_(missing)))).all()))
+        rows = governance.filter_and_sort(candidates, facts, tag=tag, risk=risk, owner_state=owner_state,
+                                          incomplete=incomplete, sort=sort)
+        total = len(rows)
+        page_ids = [r.id for r in rows[offset:offset + page_size]]
+        loaded = {a.id: a for a in (await session.execute(
+            select(AIAgent).where(AIAgent.id.in_(page_ids)))).scalars().all()} if page_ids else {}
+        page_rows = [loaded[i] for i in page_ids if i in loaded]
+        logger.debug("AIAgent 목록(계산 조건): SQL 조건 일치 %d건 → %d건 (page=%d)", len(candidates), total, page)
     owners = await _owner_infos(session, [a.owner_email for a in page_rows])
     items = []
     for a in page_rows:
@@ -191,7 +214,7 @@ async def list_agents(
             f.owner_state, f.completeness, f.missing, f.max_risk)
         item.owner = owners.get(a.owner_email.strip().lower()) if a.owner_email else None
         items.append(item)
-    return PaginatedAIAgents(items=items, total=len(rows), page=page, page_size=page_size)
+    return PaginatedAIAgents(items=items, total=total, page=page, page_size=page_size)
 
 
 async def _owner_infos(session: AsyncSession, emails: list[str | None]) -> dict[str, AgentOwnerInfo]:
@@ -283,31 +306,59 @@ async def get_agent_detail(session: AsyncSession, name: str) -> AIAgentDetailRes
     return detail
 
 
+def _unique_matches(pairs, refs: set[str]) -> dict[str, int | None]:
+    """(id, 일치 값들) 행 → 값마다 하나뿐인 id(여러 개에 맞으면 None)."""
+    hits: dict[str, set[int]] = {}
+    for row_id, *values in pairs:
+        for v in values:
+            if v in refs:
+                hits.setdefault(v, set()).add(row_id)
+    return {ref: (next(iter(ids)) if len(ids) == 1 else None) for ref, ids in hits.items()}
+
+
 async def _resolve_lineage(session: AsyncSession, rows) -> list[AIAgentLineageResponse]:
     """리니지 대상(자유 문자열)을 카탈로그 엔티티로 해석해 ``target_id`` 를 채운다(화면 링크·검증 표시용).
 
     agent 는 이름, model 은 등록 모델 이름·URN, dataset 은 데이터셋 URN·이름·정규화 이름으로 찾는다.
-    찾지 못하면 None(외부 대상이거나 오타).
+    찾지 못하거나 여러 개에 맞으면 None(외부 대상이거나 오타). 대상 유형마다 IN 질의 한 번(데이터셋은 URN 먼저, 남은 값만
+    이름·정규화 이름으로)으로 찾는다.
     """
     from app.catalog.models import Dataset
     from app.models.models import RegisteredModel
 
+    refs: dict[str, set[str]] = {}
+    for line in rows:
+        if line.target_ref:
+            refs.setdefault(line.target_type, set()).add(line.target_ref)
+    resolved: dict[tuple[str, str], int | None] = {}
+    if refs.get("agent"):
+        found = _unique_matches((await session.execute(
+            select(AIAgent.id, AIAgent.name).where(AIAgent.name.in_(refs["agent"])))).all(), refs["agent"])
+        resolved.update({("agent", k): v for k, v in found.items()})
+    if refs.get("model"):
+        want = refs["model"]
+        found = _unique_matches((await session.execute(
+            select(RegisteredModel.id, RegisteredModel.name, RegisteredModel.urn).where(
+                RegisteredModel.name.in_(want) | RegisteredModel.urn.in_(want), RegisteredModel.status != "deleted")
+        )).all(), want)
+        resolved.update({("model", k): v for k, v in found.items()})
+    if refs.get("dataset"):
+        want = refs["dataset"]
+        # URN 은 고유 — 먼저 URN 으로 찾고, URN 으로 못 찾은 값만 이름·정규화 이름으로 찾는다
+        found = _unique_matches((await session.execute(
+            select(Dataset.id, Dataset.urn).where(Dataset.urn.in_(want)))).all(), want)
+        rest = want - set(found)
+        if rest:
+            found.update(_unique_matches((await session.execute(
+                select(Dataset.id, Dataset.name, Dataset.qualified_name).where(
+                    Dataset.name.in_(rest) | Dataset.qualified_name.in_(rest))
+            )).all(), rest))
+        resolved.update({("dataset", k): v for k, v in found.items()})
     out = []
     for line in rows:
         item = AIAgentLineageResponse.model_validate(line)
-        ref = line.target_ref
-        if line.target_type == "agent":
-            q = select(AIAgent.id).where(AIAgent.name == ref)
-        elif line.target_type == "model":
-            q = select(RegisteredModel.id).where(
-                (RegisteredModel.name == ref) | (RegisteredModel.urn == ref), RegisteredModel.status != "deleted")
-        elif line.target_type == "dataset":
-            q = select(Dataset.id).where((Dataset.urn == ref) | (Dataset.name == ref) | (Dataset.qualified_name == ref))
-        else:
-            q = None
-        if q is not None:
-            ids = (await session.execute(q.limit(2))).scalars().all()
-            item.target_id = ids[0] if len(ids) == 1 else None  # 이름이 여러 개에 맞으면 연결하지 않는다
+        if line.target_type in ("agent", "model", "dataset"):
+            item.target_id = resolved.get((line.target_type, line.target_ref))
         out.append(item)
     return out
 
@@ -551,67 +602,71 @@ async def list_versions(session: AsyncSession, name: str) -> list[AIAgentVersion
 # ---------------------------------------------------------------------------
 
 
-async def _group_count(session: AsyncSession, column) -> list[NameCount]:
-    """컬럼 값별 건수(NULL 값 그룹은 제외)."""
-    rows =(await session.execute(select(column, func.count()).group_by(column))).all()
-    return [NameCount(name=str(value), count=count) for value, count in rows if value is not None]
+def _count_if(cond):
+    """조건을 만족하는 행 수(조건부 집계)."""
+    return func.coalesce(func.sum(case((cond, 1), else_=0)), 0)
 
 
 async def get_stats(session: AsyncSession) -> AIAgentStats:
-    """대시보드 통계."""
+    """대시보드 통계 — 에이전트 표 집계 한 번 · 분류별 건수 한 번 · 하위 표 건수 한 번 · 최근 24시간 한 번 + 계산 결과(캐시).
+
+    최근 24시간 호출 · 오류 수는 일 단위 누적 표로는 "지금부터 24시간"을 나타낼 수 없어 원장을 ``invoked_at`` 범위로 센다
+    (``idx_ai_agent_invlog_time`` 범위 검색, 두 값을 한 번에).
+    """
     from app.agents import governance
 
-    total = await session.scalar(select(func.count(AIAgent.id))) or 0
-    active = (
-        await session.scalar(select(func.count(AIAgent.id)).where(AIAgent.status == "active")) or 0
-    )
-    multi = (
-        await session.scalar(select(func.count(AIAgent.id)).where(AIAgent.is_multi_agent.is_(True)))
-        or 0
-    )
-    hitl = (
-        await session.scalar(select(func.count(AIAgent.id)).where(AIAgent.hitl_required.is_(True)))
-        or 0
-    )
-    invocations = await session.scalar(select(func.coalesce(func.sum(AIAgent.usage_count), 0))) or 0
-    since = _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=24)
-    inv_24h = await session.scalar(
-        select(func.count(AIAgentInvocationLog.id)).where(AIAgentInvocationLog.invoked_at >= since)
-    ) or 0
-    err_24h = await session.scalar(
-        select(func.count(AIAgentInvocationLog.id)).where(
-            AIAgentInvocationLog.invoked_at >= since, AIAgentInvocationLog.status != "success",
-        )
-    ) or 0
-    risky = await session.scalar(
+    a = AIAgent
+    live = a.status != "retired"
+    (total, active, multi, hitl, invocations, unassessed, high_unassessed) = (await session.execute(select(
+        func.count(a.id),
+        _count_if(a.status == "active"),
+        _count_if(a.is_multi_agent.is_(True)),
+        _count_if(a.hitl_required.is_(True)),
+        func.coalesce(func.sum(a.usage_count), 0),
+        _count_if(a.risk_tier.is_(None) & live),
+        _count_if(a.risk_tier.in_(("high", "prohibited")) & a.impact_assessed_at.is_(None) & live),
+    ))).one()
+    # 상태 · 프레임워크 · 분류 · 위험 등급 조합별 건수를 한 번에 읽고 컬럼별로 합친다(NULL 값 그룹은 제외)
+    groups: dict[str, dict[str, int]] = {"status": {}, "framework": {}, "category": {}, "risk_tier": {}}
+    for st, fw, cat, tier, n in (await session.execute(
+        select(a.status, a.framework, a.category, a.risk_tier, func.count()).group_by(
+            a.status, a.framework, a.category, a.risk_tier)
+    )).all():
+        for key, value in (("status", st), ("framework", fw), ("category", cat), ("risk_tier", tier)):
+            if value is not None:
+                groups[key][str(value)] = groups[key].get(str(value), 0) + n
+
+    def named(key: str) -> list[NameCount]:
+        return [NameCount(name=k, count=v) for k, v in groups[key].items()]
+
+    risky, unregistered = (await session.execute(select(
         select(func.count(func.distinct(AIAgentTool.agent_id))).where(
             AIAgentTool.risk.in_(("high", "critical")), AIAgentTool.requires_approval.is_(False),
-        )
-    ) or 0
-    unregistered = await session.scalar(
-        select(func.count(AIAgentMcpServer.id)).where(AIAgentMcpServer.mcp_deployment_id.is_(None))
-    ) or 0
+        ).scalar_subquery(),
+        select(func.count(AIAgentMcpServer.id)).where(AIAgentMcpServer.mcp_deployment_id.is_(None)).scalar_subquery(),
+    ))).one()
+    since = _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=24)
+    log = AIAgentInvocationLog
+    inv_24h, err_24h = (await session.execute(
+        select(func.count(log.id), _count_if(log.status != "success")).where(log.invoked_at >= since)
+    )).one()
 
     return AIAgentStats(
-        total_agents=total,
-        active_agents=active,
-        by_status=await _group_count(session, AIAgent.status),
-        by_framework=await _group_count(session, AIAgent.framework),
-        by_category=await _group_count(session, AIAgent.category),
-        by_risk_tier=await _group_count(session, AIAgent.risk_tier),
-        unassessed_risk_count=await session.scalar(
-            select(func.count(AIAgent.id)).where(AIAgent.risk_tier.is_(None), AIAgent.status != "retired")) or 0,
-        high_risk_unassessed_count=await session.scalar(
-            select(func.count(AIAgent.id)).where(
-                AIAgent.risk_tier.in_(("high", "prohibited")), AIAgent.impact_assessed_at.is_(None),
-                AIAgent.status != "retired")) or 0,
-        multi_agent_count=multi,
-        hitl_required_count=hitl,
-        total_invocations=int(invocations),
-        invocations_24h=inv_24h,
-        errors_24h=err_24h,
-        risky_tool_agents=risky,
-        unregistered_mcp_count=unregistered,
+        total_agents=int(total or 0),
+        active_agents=int(active or 0),
+        by_status=named("status"),
+        by_framework=named("framework"),
+        by_category=named("category"),
+        by_risk_tier=named("risk_tier"),
+        unassessed_risk_count=int(unassessed or 0),
+        high_risk_unassessed_count=int(high_unassessed or 0),
+        multi_agent_count=int(multi or 0),
+        hitl_required_count=int(hitl or 0),
+        total_invocations=int(invocations or 0),
+        invocations_24h=int(inv_24h or 0),
+        errors_24h=int(err_24h or 0),
+        risky_tool_agents=int(risky or 0),
+        unregistered_mcp_count=int(unregistered or 0),
         unregistered_agent_count=await discovery.count_new(session),
         **await governance.stats(session),
     )
@@ -943,164 +998,92 @@ async def list_evals(session: AsyncSession, name: str) -> list[AIAgentEvalRespon
     return [AIAgentEvalResponse.model_validate(e) for e in rows]
 
 
-# 평판 산출에 사용하는 "성공형" 평가 유형 (0~1 정규화 가정)
-_SUCCESS_EVAL_TYPES = {"accuracy", "task_success", "safety", "user_rating"}
-
-
-async def _eval_quality_avg(session: AsyncSession, agent_id: int) -> float | None:
-    """성공형 평가 점수의 평균(0~1)을 구한다. 없으면 None."""
-    avg = await session.scalar(
-        select(func.avg(AIAgentEval.metric_value)).where(
-            AIAgentEval.agent_id == agent_id,
-            AIAgentEval.eval_type.in_(_SUCCESS_EVAL_TYPES),
-        )
-    )
-    return float(avg) if avg is not None else None
-
-
 # ---------------------------------------------------------------------------
 # Phase 2 — 미터링 (Metering / Invocation telemetry)
 # ---------------------------------------------------------------------------
 
 
-def _percentile(sorted_values: list[int], pct: float) -> int | None:
-    """정렬된 리스트에서 백분위수(nearest-rank)를 구한다."""
-    if not sorted_values:
-        return None
-    k = max(0, min(len(sorted_values) - 1, round(pct / 100 * len(sorted_values) + 0.5) - 1))
-    return sorted_values[k]
-
-
 async def _recompute_reputation(session: AsyncSession, agent: AIAgent) -> None:
-    """호출 성공률과 평가 품질을 결합해 평판 점수(0~100)를 갱신한다.
+    """호출 성공률(누적 표)과 평가 품질을 결합해 평판 점수(0~100)를 갱신한다(커밋은 호출한 쪽).
 
-    reputation = (0.5 * success_rate + 0.5 * eval_avg) * 100
-    한쪽 신호만 있으면 그 신호만 사용한다.
+    reputation = (0.5 * success_rate + 0.5 * eval_avg) * 100 — 한쪽 신호만 있으면 그 신호만 사용한다.
+    관측 캐시 컬럼만 바꾸므로 ``updated_at``(정책 버전)은 그대로 둔다.
     """
-    total = (
-        await session.scalar(
-            select(func.count(AIAgentInvocationLog.id)).where(
-                AIAgentInvocationLog.agent_id == agent.id
-            )
-        )
-        or 0
+    totals = (await metering.totals_for_agents(session, [agent.id])).get(agent.id)
+    eval_avg = (await metering.eval_averages(session, [agent.id])).get(agent.id)
+    score = metering.reputation(totals, eval_avg)
+    if score is None:
+        return
+    await session.execute(
+        update(AIAgent).where(AIAgent.id == agent.id)
+        .values(reputation_score=score, updated_at=AIAgent.updated_at)
+        .execution_options(**metering.SKIP_POLICY_EPOCH, synchronize_session=False)
     )
-    success = (
-        await session.scalar(
-            select(func.count(AIAgentInvocationLog.id)).where(
-                AIAgentInvocationLog.agent_id == agent.id,
-                AIAgentInvocationLog.status == "success",
-            )
-        )
-        or 0
-    )
-    success_rate = (success / total) if total else None
-    eval_avg = await _eval_quality_avg(session, agent.id)
+    # 객체에 그냥 넣으면 dirty 가 되어 커밋 때 다시 UPDATE 되고 onupdate 로 updated_at 이 바뀐다 — 메모리 값만 맞춘다
+    set_committed_value(agent, "reputation_score", score)
+    logger.debug("평판 재계산: agent=%s eval_avg=%s score=%s", agent.name, eval_avg, score)
 
-    signals = [s for s in (success_rate, eval_avg) if s is not None]
-    if signals:
-        agent.reputation_score = round(sum(signals) / len(signals) * 100, 2)
-    logger.debug("평판 재계산: agent=%s success_rate=%s eval_avg=%s score=%s",
-                 agent.name, success_rate, eval_avg, agent.reputation_score)
+
+async def ingest_invocations(session: AsyncSession, name: str, items: list[AIAgentInvocationIngest]) -> int | None:
+    """호출 텔레메트리 여러 건을 적재한다. 에이전트가 없으면 None(라우터가 발견 기록에 남기고 404).
+
+    원장에 넣고 일 단위 누적 표에 더하기만 한다 — 원장 크기와 무관하게 일정한 비용이다(``app.agents.metering``).
+    에이전트 관측 캐시 컬럼(usage_count·p95·오류율·평판)은 백그라운드 갱신 작업이 반영한다.
+    """
+    agent_id = await session.scalar(select(AIAgent.id).where(AIAgent.name == name))
+    if agent_id is None:
+        return None
+    n = await metering.record_invocations(session, agent_id, items)
+    await session.commit()
+    logger.info("AIAgent 호출 적재됨: agent=%s count=%d", name, n)
+    return n
 
 
 async def ingest_invocation(session: AsyncSession, name: str, req: AIAgentInvocationIngest) -> bool:
-    """호출 텔레메트리를 적재하고 관측 캐시 컬럼/평판을 갱신한다.
+    """호출 텔레메트리 한 건을 적재한다. 에이전트가 없으면 False."""
+    return await ingest_invocations(session, name, [req]) is not None
 
-    에이전트가 없으면 False(라우터가 발견 기록에 남기고 404). 집계는 매 호출마다 전체 로그 기준으로 다시 한다.
-    """
-    agent = await _get_agent_by_name(session, name)
-    if not agent:
-        return False
-    log = AIAgentInvocationLog(agent_id=agent.id, **req.model_dump())
-    session.add(log)
-    await session.flush()
 
-    # 관측 캐시 컬럼 재계산 (전체 로그 기준)
-    rows = (
-        await session.execute(
-            select(
-                AIAgentInvocationLog.latency_ms,
-                AIAgentInvocationLog.input_tokens,
-                AIAgentInvocationLog.output_tokens,
-                AIAgentInvocationLog.status,
-            ).where(AIAgentInvocationLog.agent_id == agent.id)
-        )
-    ).all()
-    latencies = sorted(r[0] for r in rows if r[0] is not None)
-    tokens = [(r[1] or 0) + (r[2] or 0) for r in rows]
-    # 오류율은 success 가 아닌 모든 상태(error·timeout 등) 기준 — 평판·실패 집계와 같은 규칙
-    errors = sum(1 for r in rows if r[3] != "success")
-
-    agent.usage_count = len(rows)
-    agent.last_invoked_at = _dt.datetime.now(_dt.timezone.utc)
-    agent.latency_p50 = _percentile(latencies, 50)
-    agent.latency_p95 = _percentile(latencies, 95)
-    agent.error_rate = round(errors / len(rows), 4) if rows else None
-    agent.avg_token_usage = int(sum(tokens) / len(tokens)) if tokens else None
-    await _recompute_reputation(session, agent)
+async def refresh_observed_metrics(session: AsyncSession, name: str | None = None) -> int:
+    """관측 캐시 컬럼을 지금 다시 계산한다(백그라운드 갱신을 기다리지 않을 때 — 테스트·관리 작업). 커밋 포함."""
+    if name is None:
+        ids = list((await session.execute(select(AIAgent.id))).scalars().all())
+    else:
+        aid = await session.scalar(select(AIAgent.id).where(AIAgent.name == name))
+        ids = [aid] if aid is not None else []
+    n = await metering.refresh_observed(session, ids)
     await session.commit()
-    logger.info("AIAgent 호출 적재됨: agent=%s status=%s", name, req.status)
-    return True
+    return n
 
 
 async def get_metering(session: AsyncSession, name: str) -> AIAgentMeteringResponse | None:
-    """집계된 미터링 지표를 반환한다."""
+    """집계된 미터링 지표 — 일 단위 누적 표에서 계산한다(수집 직후에도 최신, p50/p95 는 구간 근사)."""
     agent = await _get_agent_by_name(session, name)
     if not agent:
         return None
-    rows = (
-        await session.execute(
-            select(
-                AIAgentInvocationLog.invoked_at,
-                AIAgentInvocationLog.status,
-                AIAgentInvocationLog.latency_ms,
-                AIAgentInvocationLog.input_tokens,
-                AIAgentInvocationLog.output_tokens,
-                AIAgentInvocationLog.cost,
-                AIAgentInvocationLog.consumer,
-            ).where(AIAgentInvocationLog.agent_id == agent.id)
-        )
-    ).all()
-
-    total = len(rows)
-    success = sum(1 for r in rows if r[1] == "success")
-    errors = total - success
-    latencies = sorted(r[2] for r in rows if r[2] is not None)
-    total_in = sum(r[3] or 0 for r in rows)
-    total_out = sum(r[4] or 0 for r in rows)
-    total_cost = float(sum(r[5] or 0 for r in rows))
-    avg_latency = (sum(latencies) / len(latencies)) if latencies else None
-
-    daily: dict[str, int] = {}
-    consumers: dict[str, int] = {}
-    for r in rows:
-        if r[0] is not None:
-            day = r[0].date().isoformat()
-            daily[day] = daily.get(day, 0) + 1
-        if r[6]:
-            consumers[r[6]] = consumers.get(r[6], 0) + 1
-
+    totals = (await metering.totals_for_agents(session, [agent.id])).get(agent.id) or metering.AgentTotals()
+    eval_avg = (await metering.eval_averages(session, [agent.id])).get(agent.id)
+    daily, consumers = await metering.daily_and_consumers(session, agent.id)
+    total = totals.total
+    avg_latency = (totals.latency_sum / totals.latency_count) if totals.latency_count else None
+    reputation = metering.reputation(totals, eval_avg)
+    if reputation is None and agent.reputation_score is not None:
+        reputation = float(agent.reputation_score)
     return AIAgentMeteringResponse(
         total_invocations=total,
-        success_count=success,
-        error_count=errors,
-        success_rate=round(success / total, 4) if total else 0.0,
-        error_rate=round(errors / total, 4) if total else 0.0,
+        success_count=totals.success,
+        error_count=totals.errors,
+        success_rate=round(totals.success / total, 4) if total else 0.0,
+        error_rate=round(totals.errors / total, 4) if total else 0.0,
         avg_latency_ms=round(avg_latency, 2) if avg_latency is not None else None,
-        latency_p50=_percentile(latencies, 50),
-        latency_p95=_percentile(latencies, 95),
-        total_input_tokens=total_in,
-        total_output_tokens=total_out,
-        total_cost=round(total_cost, 6),
-        reputation_score=float(agent.reputation_score)
-        if agent.reputation_score is not None
-        else None,
-        daily_invocations=[DataPoint(date=d, count=c) for d, c in sorted(daily.items())],
-        by_consumer=[
-            NameCount(name=n, count=c)
-            for n, c in sorted(consumers.items(), key=lambda x: x[1], reverse=True)
-        ],
+        latency_p50=metering.percentile_from_histogram(totals.histogram, 50),
+        latency_p95=metering.percentile_from_histogram(totals.histogram, 95),
+        total_input_tokens=totals.input_tokens,
+        total_output_tokens=totals.output_tokens,
+        total_cost=round(totals.cost, 6),
+        reputation_score=reputation,
+        daily_invocations=[DataPoint(date=d, count=c) for d, c in daily],
+        by_consumer=[NameCount(name=n, count=c) for n, c in consumers],
     )
 
 
@@ -1246,19 +1229,26 @@ async def get_policy_bundle(session: AsyncSession, name: str) -> AIAgentPolicyBu
         for t in tools
     ]
     allowed_mcp: list[PolicyMcpServer] = []
-    # 변경 감지 토큰: 에이전트 자신과 연결된(유효한) 배포들의 updated_at 중 가장 최근 값
+    # 변경 감지 토큰: 에이전트 자신과 연결된(유효한) 배포들의 updated_at 중 가장 최근 값.
+    # 배포 updated_at 은 헬스 체크·정책 받기 같은 관측 기록으로는 바뀌지 않는다(DEF-MCP-001).
     stamps =[agent.updated_at] if agent.updated_at else []
+    # 연결 수와 관계없이 쿼리 수가 일정하도록 배포·실효 도구를 한 번에 읽는다(DEF-MCP-002)
+    dep_ids = {m.mcp_deployment_id for m in mcps if m.mcp_deployment_id}
+    deps = {d.id: d for d in (
+        await session.execute(select(McpDeployment).where(McpDeployment.id.in_(dep_ids)))
+    ).scalars().all()} if dep_ids else {}
+    effective_by_link = await mcp_service.effective_tools_for_links(session, list(mcps)) if dep_ids else {}
     for m in mcps:
         if not m.mcp_deployment_id:
             allowed_mcp.append(PolicyMcpServer(name=m.name, url=m.url, auth_method=m.auth_method))
             continue
-        dep = await session.get(McpDeployment, m.mcp_deployment_id)
+        dep = deps.get(m.mcp_deployment_id)
         if not dep or dep.status in ("blocked", "retired"):
             logger.debug("정책 번들에서 MCP 연결 제외(배포 없음·차단·폐기): agent=%s mcp=%s", name, m.name)
             continue
         if dep.updated_at:
             stamps.append(dep.updated_at)
-        effective = await mcp_service.effective_tools_for_link(session, m)
+        effective = effective_by_link.get(m.id, [])
         allowed_mcp.append(PolicyMcpServer(
             name=m.name, url=dep.endpoint, auth_method=dep.auth_method, registered=True,
             deployment=dep.name, urn=dep.urn, allowed_tools=[e.name for e, _ in effective],
@@ -1308,24 +1298,62 @@ async def get_policy_bundle(session: AsyncSession, name: str) -> AIAgentPolicyBu
 async def ingest_hook_event(
     session: AsyncSession, name: str, req: HookEventIngest
 ) -> HookEventResponse | None:
-    """외부 런타임의 인라인 훅이 보고한 집행 이벤트를 감사 기록으로 적재한다."""
-    agent = await _get_agent_by_name(session, name)
-    if not agent:
+    """외부 런타임의 인라인 훅이 보고한 집행 이벤트를 감사 기록으로 적재한다.
+
+    에이전트 id 조회 한 번 + INSERT 한 번. 발생 시각은 여기서 정해 넣으므로 다시 읽지 않는다.
+    """
+    agent_id = await session.scalar(select(AIAgent.id).where(AIAgent.name == name))
+    if agent_id is None:
         return None
     data = req.model_dump()
     metadata = data.pop("metadata", None)
-    ev = AIAgentHookEvent(agent_id=agent.id, event_metadata=metadata, **data)
+    ev = AIAgentHookEvent(agent_id=agent_id, event_metadata=metadata,
+                          occurred_at=_dt.datetime.now(_dt.timezone.utc), **data)
     session.add(ev)
+    await session.flush()
+    resp = HookEventResponse.model_validate(ev)
     await session.commit()
-    await session.refresh(ev)
-    logger.info(
+    logger.debug(
         "AIAgent 훅 이벤트: agent=%s stage=%s decision=%s policy=%s",
         name,
         req.stage,
         req.decision,
         req.policy_ref,
     )
-    return HookEventResponse.model_validate(ev)
+    return resp
+
+
+async def purge_expired_hook_events(session: AsyncSession, batch: int = 5000) -> int:
+    """에이전트의 ``log_retention_days`` 가 지난 집행 훅 이벤트를 지운다(TODO-AGT-002). 지운 건수. 커밋 포함.
+
+    ``log_retention_days`` 는 "호출·판단 로그 보존 기간"이라 호출 원장(``metering.purge_expired_logs``)과 같은 기준을 쓴다.
+    값이 없는 에이전트의 기록은 지우지 않는다. ``batch`` 건씩 지우고 묶음마다 커밋한다(잠금을 짧게).
+    미터링 갱신 작업(``metering.run_once``)이 보존 정리 회차(1시간마다)에 같은 작업 잠금 안에서 부른다.
+    """
+    import asyncio
+
+    agents = (await session.execute(
+        select(AIAgent.id, AIAgent.log_retention_days).where(AIAgent.log_retention_days > 0)
+    )).all()
+    now = _dt.datetime.now(_dt.timezone.utc)
+    removed = 0
+    for agent_id, days in agents:
+        cutoff = now - _dt.timedelta(days=int(days))
+        while True:
+            ids = list((await session.execute(
+                select(AIAgentHookEvent.id)
+                .where(AIAgentHookEvent.agent_id == agent_id, AIAgentHookEvent.occurred_at < cutoff)
+                .limit(batch)
+            )).scalars().all())
+            if not ids:
+                break
+            await session.execute(sa_delete(AIAgentHookEvent).where(AIAgentHookEvent.id.in_(ids)))
+            await session.commit()
+            removed += len(ids)
+            await asyncio.sleep(0)
+    if removed:
+        logger.info("보존 기간이 지난 집행 훅 이벤트 삭제: %d건", removed)
+    return removed
 
 
 async def list_hook_events(
@@ -1335,11 +1363,11 @@ async def list_hook_events(
     decision: str | None = None,
     limit: int = 100,
 ) -> list[HookEventResponse] | None:
-    """집행 훅 이벤트 감사 로그를 조회한다(최신순)."""
-    agent = await _get_agent_by_name(session, name)
-    if not agent:
+    """집행 훅 이벤트 감사 로그를 조회한다(최신순, ``idx_ai_agent_hook_agent_time``)."""
+    agent_id = await session.scalar(select(AIAgent.id).where(AIAgent.name == name))
+    if agent_id is None:
         return None
-    query = select(AIAgentHookEvent).where(AIAgentHookEvent.agent_id == agent.id)
+    query = select(AIAgentHookEvent).where(AIAgentHookEvent.agent_id == agent_id)
     if stage:
         query = query.where(AIAgentHookEvent.stage == stage)
     if decision:

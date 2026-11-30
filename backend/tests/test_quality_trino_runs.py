@@ -52,6 +52,7 @@ from app.quality.models import (
     QualityWorker,
 )
 from app.quality.rule_sql import Compiled, Outcome, RuleSpec, TableRef
+from app.settings.models import CatalogConfiguration
 
 # 품질 워커 확장의 소스 — 설치하지 않고 모노레포 경로에서 불러온다
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "extensions" / "argus-catalog-quality-worker" / "src"))
@@ -64,7 +65,7 @@ _TABLES = (
     cm.Organization, cm.System, cm.Datasource, cm.Catalog, cm.CatalogConnection,
     cm.DatasourceConfiguration, cm.Dataset, cm.Owner, cm.DatasetSchema, cm.DatasetProperty,
     QualityDefinition, QualityRule, QualityResult, QualityScore, DataProfile, QualityJob, QualityJobRun, QualityRun, QualityWorker,
-    Permission,
+    Permission, CatalogConfiguration,
 )
 T = TableRef("pg_sales", "public", "orders")
 
@@ -285,13 +286,20 @@ def test_date_format_accepts_any_combination_of_words_and_separators() -> None:
         spec("HH:MM:MI")
     for name in rule_sql.DATE_FORMATS:
         assert spec(name).name == name, "화면이 보여 주는 형식은 모두 읽힌다"
-    for bad, why in (("", "날짜 형식이 필요"), ("YYYY-MM-DD-YYYY", "두 번"), ("YYYYMMDD'; DROP", "읽을 수 없습니다"),
-                     ("YY-MM-DD", "읽을 수 없습니다"), ("- / .", "하나도 없습니다"), ("YYYY%MM", "읽을 수 없습니다")):
+    for bad, why in (("YYYY-MM-DD-YYYY", "두 번"), ("YYYYMMDD'; DROP", "읽을 수 없습니다"),
+                     ("QQ-MM-DD", "읽을 수 없습니다"), ("- / .", "하나도 없습니다"), ("YYYY%MM", "읽을 수 없습니다"),
+                     ("YYYY-YY", "두 번"), ("MON-MM", "두 번")):
         with pytest.raises(rule_sql.ExpressionError, match=why):
             spec(bad)
         assert isinstance(rule_sql.compile_rule(_spec("DATE_FORMAT", expected=bad), T), Outcome)
+    with pytest.raises(rule_sql.ExpressionError, match="날짜 형식이 필요"):
+        spec("")
     with pytest.raises(rule_sql.ExpressionError):
-        rule_sql.check_expression("DATE_FORMAT", "YYMMDD")
+        rule_sql.check_expression("DATE_FORMAT", "QQMMDD")
+    # 비운 날짜 형식은 기관 표준 형식(설정) — 저장할 수 있고, 진단을 요청할 때 채운다(미리 보기는 제품 기본값)
+    rule_sql.check_expression("DATE_FORMAT", " ")
+    blank = rule_sql.compile_rule(_spec("DATE_FORMAT", expected=None), T, {"c": "varchar"})
+    assert "^\\d{4}\\d{2}\\d{2}$" in blank.exprs[1]
 
 
 def test_column_compare_skips_null_pairs() -> None:
@@ -1029,7 +1037,8 @@ def test_indicator_keys_normalize_and_round_trip() -> None:
         "REQUIRED", "NUMBER", "AMOUNT", "QUANTITY", "RATE", "TIME_ORDER", "SEQUENCE"]
     assert indicators.normalize(["range"]) == ["AMOUNT", "QUANTITY", "RATE"]
     assert indicators.check_types_for([]) is None
-    assert indicators.check_types_for(["RATE", "DATE"]) == {"MIN_VALUE", "MAX_VALUE", "DATE_FORMAT", "REGEX", "FUNCTION"}
+    assert indicators.check_types_for(["RATE", "DATE"]) == {
+        "MIN_VALUE", "MAX_VALUE", "NUMERIC", "DATE_FORMAT", "DATE_RANGE", "REGEX", "FUNCTION"}
     assert indicators.check_types_for(["REQUIRED"]) == {"NOT_NULL"}
 
 
@@ -1064,7 +1073,9 @@ def test_compile_logical_accepts_only_fixed_condition_shapes() -> None:
     for bad, why in (
         ("cancel_yn = 'Y'", "IF"),                                        # IF … THEN 이 아님
         ("IF cancel_yn = 'Y'; DROP TABLE t THEN qty > 0", "읽을 수 없는"),  # 정해진 낱말 밖
-        ("IF (cancel_yn = 'Y') THEN qty > 0", "컬럼 이름으로 시작"),        # 괄호
+        ("IF (cancel_yn = 'Y' THEN qty > 0", "괄호의 짝"),                   # 닫지 않은 괄호
+        ("IF cancel_yn = 'Y') THEN qty > 0", "괄호의 짝"),                   # 열지 않은 괄호
+        ("IF () THEN qty > 0", "컬럼 이름으로 시작"),                         # 빈 괄호
         ("IF cancel_yn = 'Y' THEN qty > (SELECT 1)", "값"),               # 부분 쿼리
         ("IF nope = 1 THEN qty > 0", "'nope' 컬럼이 없습니다"),
         ("IF cancel_yn = 'Y' THEN qty", "컬럼 뒤에는"),
@@ -1162,7 +1173,7 @@ def test_api_indicators_and_run_results(tmp_path, monkeypatch) -> None:
     assert next(i for i in listed if i["key"] == "REQUIRED") == {
         "key": "REQUIRED", "name": "필수값", "area": "COMPLETENESS", "area_name": "완결성",
         "check_types": ["NOT_NULL"], "description": "반드시 있어야 하는 값이 비어 있는지(NULL)", "domain": None,
-        "definable": True, "ai_ready": "AI_COMPLETENESS", "ai_ready_name": "완전성", "ai_ready_detail": "필수 속성 충족도"}
+        "definable": True, "definable_types": ["NOT_NULL"], "ai_ready": "AI_COMPLETENESS", "ai_ready_name": "완전성", "ai_ready_detail": "필수 속성 충족도"}
     assert next(i for i in listed if i["key"] == "VOLUME")["ai_ready"] is None
     assert next(i for i in listed if i["key"] == "YN")["domain"] == "YN"
     assert not next(i for i in listed if i["key"] == "LOGICAL")["definable"], "테이블마다 다른 기준은 지표로 미리 정하지 않는다"

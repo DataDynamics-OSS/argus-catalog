@@ -56,6 +56,7 @@ from app.agents.schemas import (
     ImpactResult,
     RiskTier,
 )
+from app.core.urn import agent_urn
 
 logger = logging.getLogger(__name__)
 
@@ -640,7 +641,7 @@ async def _apply_one(session: AsyncSession, man: AgentManifest, user, source_ref
         if want_status == AgentStatus.BLOCKED.value and not user.is_admin:
             raise PermissionError("blocked 상태로 등록하는 것은 관리자만 할 수 있습니다.")
         # 서버 기본값 컬럼까지 모두 채워 만든다(flush 후 미로딩 속성 접근 방지)
-        agent = AIAgent(name=name, urn=f"{name}.agent", status=want_status or AgentStatus.DRAFT.value,
+        agent = AIAgent(name=name, urn=agent_urn(name), status=want_status or AgentStatus.DRAFT.value,
                         version=man.spec.version or "0.1.0", created_by=user.username, updated_by=user.username,
                         usage_count=0, managed_by="manifest", source_ref=source_ref, **scalars)
         session.add(agent)

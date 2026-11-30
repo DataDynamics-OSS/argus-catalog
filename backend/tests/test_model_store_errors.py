@@ -65,8 +65,8 @@ async def test_download_url_distinguishes_missing_and_outage(api, s3):
     s3["down"] = True
     r = await api.req("GET", path, params={"filename": "model.onnx"})
     assert r.status_code == 503 and "연결할 수 없습니다" in r.json()["detail"]
-    # 실패한 발급은 다운로드 수에 들어가지 않는다(성공 1회만)
-    assert (await api.as_(None).req("GET", "/oci-models/m")).json()["download_count"] == 1
+    # 파일 하나의 주소 발급은 다운로드 수에 들어가지 않는다(버전 pull 단위로만 센다, DEF-MDL-003)
+    assert (await api.as_(None).req("GET", "/oci-models/m")).json()["download_count"] == 0
 
 
 async def test_browse_download_checks_file_before_signing(api, s3):
@@ -83,7 +83,7 @@ async def test_outage_is_503_for_listing_and_bulk_urls(api, monkeypatch):
     async def down(*_a, **_kw):
         raise ConnectionError(DOWN)
 
-    for fn in ("list_s3_directory", "generate_download_urls", "list_files", "generate_upload_url", "upload_file"):
+    for fn in ("list_s3_directory", "generate_download_urls", "list_files", "generate_upload_url", "upload_fileobj"):
         monkeypatch.setattr(model_store, fn, down)
     await _create(api, "m")
     api.as_(ADMIN)

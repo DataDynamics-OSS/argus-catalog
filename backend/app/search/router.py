@@ -151,6 +151,11 @@ async def unified_search(
     limit: int = Query(20, ge=1, le=100, description="데이터셋 결과 수"),
     entity_limit: int = Query(5, ge=1, le=50, description="엔티티 타입별 결과 수"),
     threshold: float = Query(0.3, ge=0.0, le=1.0),
+    datasource: str | None = Query(None, max_length=2000, description="데이터셋 결과를 이 데이터 소스(datasource_id, 쉼표로 여러 개)로 좁힘"),
+    origin: str | None = Query(None, max_length=200, description="데이터셋 결과를 이 환경(PROD/STAGING/DEV, 쉼표로 여러 개)으로 좁힘"),
+    tag: str | None = Query(None, max_length=100, description="데이터셋 결과를 이 태그(이름)가 붙은 것으로 좁힘"),
+    sort: str = Query("relevance", pattern="^(relevance|name|updated)$",
+                      description="데이터셋 결과 정렬 — relevance(연관도) · name(이름) · updated(최근 수정)"),
     current: OptionalUser = None,
     session: AsyncSession = Depends(get_session),
 ):
@@ -159,15 +164,20 @@ async def unified_search(
     데이터셋은 기존 hybrid_search, 나머지는 다형 임베딩 테이블 기반.
     임베딩 미구성 시 키워드 검색으로 폴백한다.
     사용자의 메뉴 권한으로 닫힌 종류(예: AI Agent 메뉴 차단)는 빈 목록으로 돌려준다(DEF-064).
+    ``datasource`` · ``origin`` · ``tag`` 는 데이터셋 결과만 좁히고, ``sort`` 는 연관도로 고른 데이터셋
+    결과를 다시 늘어놓는다 — 다른 종류(용어집 등)는 그대로 연관도 순이다(TODO-078).
     """
-    logger.info("GET /catalog/search/unified: q='%s'", q)
+    dataset_filter = service.DatasetFilter.from_query(datasource, origin, tag)
+    logger.info("GET /catalog/search/unified: q='%s' filter=%s sort=%s", q, dataset_filter, sort)
     datasets_allowed = await check_menu(session, current, DATASET_MENU_KEY)
     entity_types = await _allowed_entity_types(session, current)
     if not datasets_allowed or len(entity_types) < len(embedding_service.ENTITY_TYPES):
         logger.debug("통합 검색 메뉴 권한 필터: datasets=%s entities=%s", datasets_allowed, entity_types)
     try:
         ds_results = (
-            await service.hybrid_search(session, q, limit=limit, threshold=threshold)
+            await service.hybrid_search(
+                session, q, limit=limit, threshold=threshold, dataset_filter=dataset_filter,
+            )
             if datasets_allowed else []
         )
         entity_results = (
@@ -187,6 +197,7 @@ async def unified_search(
             datasets.append(SemanticSearchResult(
                 dataset=summary, score=round(score, 4), match_type=match_type,
             ))
+    datasets = service.sort_dataset_results(datasets, sort)
 
     grouped: dict[str, list[EntitySearchResult]] = {t: [] for t in embedding_service.ENTITY_TYPES}
     for entity_type, scored in entity_results.items():

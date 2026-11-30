@@ -35,7 +35,7 @@ function fmtDate(s?: string | null): string {
 
 export function DatasetChangeRequests({ datasetId }: { datasetId: number }) {
   // 기능 권한 changes.create — 서버도 같은 키로 403.
-  // 버튼이 여는 화면(/dashboard/changes/*)의 메뉴 권한도 함께 본다 — 닫힌 메뉴로 보내 차단 화면을 띄우지 않게(DEF-064)
+  // 버튼이 여는 화면(/console/changes/*)의 메뉴 권한도 함께 본다 — 닫힌 메뉴로 보내 차단 화면을 띄우지 않게(DEF-064)
   const { canUseFeature, isMenuAllowed } = usePermissions()
   const canCreate = isMenuAllowed("changes") && canUseFeature("changes.create")
   // 상세는 변경 관리 또는 내 결재함 메뉴로 열 수 있다(MenuRouteGuard 와 같은 기준)
@@ -74,7 +74,7 @@ export function DatasetChangeRequests({ datasetId }: { datasetId: number }) {
           {canCreate && (
             <Button
               size="sm"
-              onClick={() => router.push(`/dashboard/changes/new?dataset_id=${datasetId}`)}
+              onClick={() => router.push(`/console/changes/new?dataset_id=${datasetId}`)}
             >
               <Plus className="mr-1 h-4 w-4" /> 변경 요청 만들기
             </Button>
@@ -102,7 +102,7 @@ export function DatasetChangeRequests({ datasetId }: { datasetId: number }) {
               type="button"
               disabled={!canOpen}
               className="flex flex-col gap-1 rounded-lg border p-3 text-left transition-[box-shadow,border-color] enabled:hover:border-primary/40 enabled:hover:shadow-md disabled:cursor-default"
-              onClick={() => router.push(`/dashboard/changes/${cr.id}`)}
+              onClick={() => router.push(`/console/changes/${cr.id}`)}
             >
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-mono text-xs">{cr.cr_code}</span>

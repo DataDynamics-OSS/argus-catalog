@@ -9,30 +9,30 @@ import { alternateMenuKeys, guardedMenuKey } from "./menu-route-guard"
 
 describe("guardedMenuKey", () => {
   it("메뉴 페이지와 그 하위 경로는 메뉴 key", () => {
-    expect(guardedMenuKey("/dashboard/datasets")).toBe("datasets")
-    expect(guardedMenuKey("/dashboard/datasets/12")).toBe("datasets")
-    expect(guardedMenuKey("/dashboard/settings")).toBe("settings")
+    expect(guardedMenuKey("/console/datasets")).toBe("datasets")
+    expect(guardedMenuKey("/console/datasets/12")).toBe("datasets")
+    expect(guardedMenuKey("/console/settings")).toBe("settings")
   })
 
-  it("대시보드 key 는 /dashboard 정확히만", () => {
-    expect(guardedMenuKey("/dashboard")).toBe("dashboard")
-    expect(guardedMenuKey("/dashboard/profile")).toBeNull()
+  it("대시보드 key 는 /console 정확히만", () => {
+    expect(guardedMenuKey("/console")).toBe("dashboard")
+    expect(guardedMenuKey("/console/profile")).toBeNull()
   })
 
   it("플러그인 화면은 호스트 라우트가 검사", () => {
-    expect(guardedMenuKey("/dashboard/x/acme/report")).toBeNull()
+    expect(guardedMenuKey("/console/x/acme/report")).toBeNull()
   })
 })
 
 describe("alternateMenuKeys", () => {
   it("변경 요청 상세는 내 결재함 메뉴로도 열린다(DEF-064)", () => {
-    expect(guardedMenuKey("/dashboard/changes/42")).toBe("changes")
-    expect(alternateMenuKeys("/dashboard/changes/42")).toEqual(["my-approvals"])
+    expect(guardedMenuKey("/console/changes/42")).toBe("changes")
+    expect(alternateMenuKeys("/console/changes/42")).toEqual(["my-approvals"])
   })
 
   it("새 요청·목록은 변경 관리 메뉴만", () => {
-    expect(alternateMenuKeys("/dashboard/changes/new")).toEqual([])
-    expect(alternateMenuKeys("/dashboard/changes")).toEqual([])
-    expect(alternateMenuKeys("/dashboard/datasets/12")).toEqual([])
+    expect(alternateMenuKeys("/console/changes/new")).toEqual([])
+    expect(alternateMenuKeys("/console/changes")).toEqual([])
+    expect(alternateMenuKeys("/console/datasets/12")).toEqual([])
   })
 })

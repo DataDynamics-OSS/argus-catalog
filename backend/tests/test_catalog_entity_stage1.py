@@ -73,7 +73,7 @@ async def _test_dataset_gets_catalog_id() -> None:
         row = await db.get(cm.Dataset, created.id)
         cat = (await catalogs_service.list_catalogs(db))[0]
         assert row.catalog_id == cat.id
-        assert row.urn == f"{cat.catalog_key}.t.dataset"
+        assert row.urn == f"urn:argus:dataset:{cat.catalog_key}:t"
         assert (await catalogs_service.get_catalog(db, cat.id)).dataset_count == 1
 
 
@@ -142,7 +142,37 @@ async def _test_router() -> None:
             assert e.status_code == 404
 
 
+async def _test_identifiers() -> None:
+    """식별자 정하기(design/urn-design.md 4장) — 직접 입력 · 이름에서 만들기 · 겹치면 -2 · 직접 입력이 겹치면 409."""
+    from app.catalog.schemas import CatalogCreate
+    make_db = await _make_session()
+    async with make_db() as db:
+        a = await service.create_datasource(db, DatasourceCreate(name="Sakila MySQL", type="mysql"))
+        b = await service.create_datasource(db, DatasourceCreate(name="sakila mysql", type="mysql"))
+        c = await service.create_datasource(db, DatasourceCreate(name="운영계 DB", type="postgresql"))
+        d = await service.create_datasource(db, DatasourceCreate(name="x", type="mysql", datasource_id="dw-main"))
+        assert (a.datasource_id, b.datasource_id, c.datasource_id, d.datasource_id) == (
+            "sakila-mysql", "sakila-mysql-2", "postgresql", "dw-main")
+        # 자동 카탈로그 키 = 데이터 소스 식별자 → 직접 등록 카탈로그도 같은 이름 공간
+        cat = await catalogs_service.create_catalog(db, CatalogCreate(name="DW Main", source_type="ARGUS"))
+        assert cat.catalog_key == "dw-main-2"
+        for bad in (lambda: service.create_datasource(db, DatasourceCreate(name="y", type="mysql", datasource_id="dw-main")),
+                    lambda: catalogs_service.create_catalog(
+                        db, CatalogCreate(name="z", source_type="ARGUS", catalog_key="sakila-mysql"))):
+            try:
+                await bad()
+                raise AssertionError("겹치는 식별자가 통과됨")
+            except catalogs_service.CatalogConflictError:
+                await db.rollback()
+    try:
+        DatasourceCreate(name="n", type="mysql", datasource_id="Bad Key")
+        raise AssertionError("형식이 틀린 식별자가 통과됨")
+    except ValueError:
+        pass
+
+
 _CASES = (
+    _test_identifiers,
     _test_create_datasource_makes_catalog,
     _test_dataset_gets_catalog_id,
     _test_dataset_without_connection_keeps_null,

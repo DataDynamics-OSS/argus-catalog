@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import type { MenuGroup } from "@/types/menu"
 import { mergeMenus } from "./menu"
 
-const item = (id: string) => ({ id, title: id, url: `/dashboard/${id}`, icon: "Circle" })
+const item = (id: string) => ({ id, title: id, url: `/console/${id}`, icon: "Circle" })
 
 const base: MenuGroup[] = [
   { id: "catalog", label: "데이터 카탈로그", items: [item("datasets")] },

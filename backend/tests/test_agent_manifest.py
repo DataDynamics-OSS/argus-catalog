@@ -56,7 +56,7 @@ def agent_doc(name: str = "cs.refund", **spec) -> dict:
             {"name": "refund.create", "risk": "high", "requiresApproval": True},
             {"name": "order.lookup", "risk": "low"},
         ],
-        "lineage": [{"targetType": "dataset", "targetRef": "pay.refunds.dataset", "relation": "reads"}],
+        "lineage": [{"targetType": "dataset", "targetRef": "urn:argus:dataset:pay:refunds", "relation": "reads"}],
         "release": {"changelog": "첫 배포", "systemPrompt": "너는 환불 상담원이다."},
     }
     base_spec.update(spec)
@@ -183,7 +183,7 @@ async def test_apply_creates_agents_with_children_and_first_version(api):
     assert d["created_by"] == "alice"
     assert sorted((t["name"], t["risk"], t["requires_approval"]) for t in d["tools"]) == [
         ("order.lookup", "low", False), ("refund.create", "high", True)]
-    assert [(x["target_ref"], x["relation"]) for x in d["lineage"]] == [("pay.refunds.dataset", "reads")]
+    assert [(x["target_ref"], x["relation"]) for x in d["lineage"]] == [("urn:argus:dataset:pay:refunds", "reads")]
     assert [(v["version"], v["changelog"], v["system_prompt"]) for v in d["versions"]] == [
         ("1.0.0", "첫 배포", "너는 환불 상담원이다.")]
     assert (await api.get("/cs.faq")).json()["tools"] == []
@@ -324,7 +324,7 @@ async def test_request_level_errors(api):
 
 async def test_registry_ref_resolves_mlflow_model(api):
     async with api.factory() as db:
-        db.add(mm.RegisteredModel(name="argus.cs.intent", urn="argus.cs.intent.PROD.model"))
+        db.add(mm.RegisteredModel(name="argus.cs.intent", urn="urn:argus:model:argus.cs.intent"))
         await db.commit()
         mid = (await db.execute(select(mm.RegisteredModel.id))).scalar_one()
     ok = agent_doc("cs.refund", model={"name": "intent", "registryRef": "argus.cs.intent"})
@@ -440,7 +440,7 @@ async def test_prune_skips_agents_without_permission(api):
 
 async def test_export_round_trips_to_unchanged(api):
     async with api.factory() as db:
-        db.add(mm.RegisteredModel(name="argus.cs.intent", urn="argus.cs.intent.PROD.model"))
+        db.add(mm.RegisteredModel(name="argus.cs.intent", urn="urn:argus:model:argus.cs.intent"))
         srv = mcpm.McpServer(name="payments", urn="payments.mcp", status="active")
         db.add(srv)
         await db.flush()

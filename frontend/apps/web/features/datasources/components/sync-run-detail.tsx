@@ -35,11 +35,12 @@ import {
   etaSeconds,
   fmtDuration,
   fmtTime,
+  listingText,
   PHASE_LABEL,
   scopeSummary,
   STATUS_LABEL,
   STATUS_TONE,
-  TRIGGER_LABEL,
+  triggerText,
 } from "@/features/datasources/sync-format"
 import { errorMessage } from "@/lib/notify"
 import { SearchInput } from "@/components/search-input"
@@ -193,14 +194,14 @@ export function SyncRunDetailDialog({ runId, onOpenChange, showDatasourceLink = 
               <dt className="text-muted-foreground">상태</dt>
               <dd className="flex items-center gap-2">
                 <StatusBadge tone={STATUS_TONE[run.status]}>{STATUS_LABEL[run.status]}</StatusBadge>
-                {run.phase && <span >{PHASE_LABEL[run.phase] ?? run.phase}</span>}
+                {run.phase && <span >{listingText(run) ?? PHASE_LABEL[run.phase] ?? run.phase}</span>}
                 {run.current_target && ACTIVE_SYNC_STATUSES.has(run.status) && <span className="truncate">현재: {run.current_target}</span>}
               </dd>
               <dt className="text-muted-foreground">범위</dt>
               <dd>{scopeSummary(run.scope, "대상")}</dd>
               <dt className="text-muted-foreground">시작</dt>
               <dd>
-                {TRIGGER_LABEL[run.trigger_type] ?? run.trigger_type}
+                {triggerText(run)}
                 {run.requested_by ? ` · ${run.requested_by}` : ""} · 접수 {fmtTime(run.queued_at)}
               </dd>
               <dt className="text-muted-foreground">소요</dt>

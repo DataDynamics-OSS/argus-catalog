@@ -31,13 +31,13 @@ const rental = await datasetId('sakila.rental');
 const { browser, page } = await open();
 try {
   // 태그 카드 목록 (시드 태그만 있는 상태)
-  await goto(page, '/dashboard/tags');
+  await goto(page, '/console/tags');
   await shot(page, `${AREA}/list`);
 
   // 일반 사용자 화면 — 추가 · 수정 · 삭제 버튼이 없음
   {
     const u = await open('mjkim', 'mjkim');
-    await goto(u.page, '/dashboard/tags');
+    await goto(u.page, '/console/tags');
     await shot(u.page, `${AREA}/user-readonly`);
     await u.browser.close();
   }
@@ -63,7 +63,7 @@ try {
   await api(token, 'POST', `/catalog/datasets/${rental}/tags/${pii.id}`);
 
   // 태그 수정 창
-  await goto(page, '/dashboard/tags');
+  await goto(page, '/console/tags');
   await page.getByRole('button', { name: 'it-tier1 태그 수정' }).click();
   await page.fill('#tag-name', 'it-renamed');
   await page.getByLabel('색상 코드').fill('#FACC15');
@@ -79,7 +79,7 @@ try {
   await page.keyboard.press('Escape');
 
   // 데이터셋 상세 메타데이터 탭 — 태그 줄에 it-pii 가 붙은 모습(그 줄만 잘라 냄)
-  await goto(page, `/dashboard/datasets/${customer}`);
+  await goto(page, `/console/datasets/${customer}`);
   await page.getByRole('tab', { name: '메타데이터' }).click();
   await settle(page);
   const row = page.locator('tr').filter({ hasText: '분류·검색용 태그' }).last();

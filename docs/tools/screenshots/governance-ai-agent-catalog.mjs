@@ -120,11 +120,11 @@ async function setup(t) {
     tags: ['주문', '배송'], examples: ['주문 1024 어디쯤 왔나요?', '어제 주문한 상품 출고됐나요?'] });
   await api(t, 'POST', `/ai-agents/${MAIN}/skills`, { skill_key: 'address-change', name: '배송지 변경 접수', description: '출고 전 주문의 배송지를 바꿉니다',
     tags: ['주문'], examples: ['배송지를 회사로 바꿔 주세요'] });
-  await api(t, 'POST', `/ai-agents/${MAIN}/data-access`, { dataset_urn: 'sakila-mysql.sakila.customer.dataset', access: 'read' });
-  await api(t, 'POST', `/ai-agents/${MAIN}/data-access`, { dataset_urn: 'sakila-mysql.sakila.payment.dataset', access: 'read' });
-  await api(t, 'POST', `/ai-agents/${MAIN}/data-access`, { dataset_urn: 'sakila-mysql.sakila.rental.dataset', access: 'read_write' });
+  await api(t, 'POST', `/ai-agents/${MAIN}/data-access`, { dataset_urn: 'urn:argus:dataset:sakila-mysql:sakila.customer', access: 'read' });
+  await api(t, 'POST', `/ai-agents/${MAIN}/data-access`, { dataset_urn: 'urn:argus:dataset:sakila-mysql:sakila.payment', access: 'read' });
+  await api(t, 'POST', `/ai-agents/${MAIN}/data-access`, { dataset_urn: 'urn:argus:dataset:sakila-mysql:sakila.rental', access: 'read_write' });
   await api(t, 'POST', `/ai-agents/${MAIN}/lineage`, { target_type: 'agent', target_ref: 'cs.rental-support', relation: 'depends_on' });
-  await api(t, 'POST', `/ai-agents/${MAIN}/lineage`, { target_type: 'dataset', target_ref: 'sakila-mysql.sakila.film.dataset', relation: 'depends_on' });
+  await api(t, 'POST', `/ai-agents/${MAIN}/lineage`, { target_type: 'dataset', target_ref: 'urn:argus:dataset:sakila-mysql:sakila.film', relation: 'depends_on' });
   await api(t, 'POST', `/ai-agents/${MAIN}/lineage`, { target_type: 'model', target_ref: 'order-intent-classifier', relation: 'depends_on' });
   await api(t, 'POST', `/ai-agents/${MAIN}/versions`, { version: '1.1.0', changelog: '주문 조회 도구 추가' });
   await api(t, 'POST', `/ai-agents/${MAIN}/versions`, { version: '1.2.0', changelog: '배송지 변경 접수 지원' });
@@ -167,7 +167,7 @@ async function setup(t) {
   await quiet(api(t, 'POST', `/ai-agents/${SHADOW}/hook-events`, { stage: 'pre_exec', decision: 'allow' }));
 }
 
-const detail = name => `/dashboard/ai-agents?agent=${encodeURIComponent(name)}`;
+const detail = name => `/console/ai-agents?agent=${encodeURIComponent(name)}`;
 async function tab(page, name) {
   await page.getByRole('tab', { name }).click();
   await settle(page);
@@ -202,12 +202,12 @@ try {
   /* ───────── 목록 ───────── */
   if (want('list')) {
     // AI Agent 목록과 지표 카드
-    await goto(page, '/dashboard/ai-agents');
+    await goto(page, '/console/ai-agents');
     await shot(page, `${AREA}/list`);
   }
   if (want('owner-states')) {
     // 책임자 필터 "확인 필요" 로 걸러진 목록 — 소유자 칸 아래 책임자 상태
-    await goto(page, '/dashboard/ai-agents');
+    await goto(page, '/console/ai-agents');
     await page.getByRole('combobox').filter({ hasText: '책임자 전체' }).click();
     await page.getByRole('option', { name: /확인 필요/ }).click();
     await settle(page);
@@ -215,7 +215,7 @@ try {
   }
   if (want('card-view', 'card-view-new')) {
     // 카드 보기
-    await goto(page, '/dashboard/ai-agents');
+    await goto(page, '/console/ai-agents');
     await page.getByRole('button', { name: '카드 보기' }).click();
     await settle(page);
     await shot(page, `${AREA}/card-view`);
@@ -224,14 +224,14 @@ try {
   }
   if (want('department-quality')) {
     // 부서별 정보 품질 펼침
-    await goto(page, '/dashboard/ai-agents');
+    await goto(page, '/console/ai-agents');
     await page.getByRole('button', { name: '부서별 정보 품질' }).click();
     await settle(page);
     await shot(page, `${AREA}/department-quality`);
   }
   if (want('discoveries')) {
     // 미등록 에이전트 탭
-    await goto(page, '/dashboard/ai-agents');
+    await goto(page, '/console/ai-agents');
     await page.getByRole('tab', { name: '미등록 에이전트' }).click().catch(() => page.getByRole('button', { name: '미등록 에이전트' }).click());
     await settle(page);
     await shot(page, `${AREA}/discoveries`);
@@ -351,7 +351,7 @@ try {
   /* ───────── 등록 · 가져오기 ───────── */
   if (want('add-dialog')) {
     // AI Agent 등록 대화상자
-    await goto(page, '/dashboard/ai-agents');
+    await goto(page, '/console/ai-agents');
     await page.getByRole('button', { name: '에이전트 등록' }).click();
     await page.fill('#agent-name', 'cs.payment-refund-assistant');
     await page.fill('#agent-display', '결제·환불 지원 어시스턴트');
@@ -365,7 +365,7 @@ try {
   }
   if (want('import-dialog')) {
     // 정의 파일 가져오기 대화상자(처음 열린 모습)
-    await goto(page, '/dashboard/ai-agents');
+    await goto(page, '/console/ai-agents');
     await page.getByRole('button', { name: '가져오기' }).click();
     await page.waitForTimeout(400);
     await shot(page, `${AREA}/import-dialog`, { target: dialog(page) });
@@ -373,7 +373,7 @@ try {
   }
   if (want('import-preview')) {
     // 미리 보기 — 변경 없음과 실패(오타가 있는 문서)
-    await goto(page, '/dashboard/ai-agents');
+    await goto(page, '/console/ai-agents');
     await page.getByRole('button', { name: '가져오기' }).click();
     const yaml = [
       'apiVersion: argus.catalog/v1', 'kind: Agent',
@@ -394,7 +394,7 @@ try {
   }
   if (want('card-loaded')) {
     // A2A 소개 정보 불러오기 — 카드 내용이 채워지고 빠진 필수 항목을 노란 안내로 알려 준다
-    await goto(page, '/dashboard/ai-agents');
+    await goto(page, '/console/ai-agents');
     await page.getByRole('button', { name: '가져오기' }).click();
     await page.getByPlaceholder(/외부 에이전트 주소/).fill(CARD_URL);
     await page.getByRole('button', { name: '소개 정보 불러오기' }).click();
@@ -407,7 +407,7 @@ try {
   /* ───────── 저장된 보기 · 일괄 변경 · 발견 등록 · 검색 ───────── */
   if (want('save-view')) {
     // 현재 조건을 보기로 저장 대화상자
-    await goto(page, '/dashboard/ai-agents');
+    await goto(page, '/console/ai-agents');
     await page.getByRole('combobox').filter({ hasText: '위험도 전체' }).click();
     await page.getByRole('option', { name: /^높음/ }).click();
     await settle(page);
@@ -420,7 +420,7 @@ try {
   }
   if (want('bulk-preview')) {
     // 일괄 변경 미리 보기 — 정의 파일 관리 에이전트에는 "다음 반영 때 되돌아갑니다" 안내
-    await goto(page, '/dashboard/ai-agents');
+    await goto(page, '/console/ai-agents');
     for (const n of ['hr.onboarding-guide', 'cs.faq-bot', 'cs.refund-helper']) await page.getByRole('checkbox', { name: `${n} 선택` }).click();
     await page.getByRole('button', { name: /일괄 변경/ }).click();
     await page.fill('#bulk-owner', 'shlee@data-dynamics.io');
@@ -433,7 +433,7 @@ try {
   }
   if (want('discovery-register')) {
     // 미등록 에이전트 등록 대화상자
-    await goto(page, '/dashboard/ai-agents');
+    await goto(page, '/console/ai-agents');
     await page.getByRole('tab', { name: '미등록 에이전트' }).click();
     await settle(page);
     await page.getByRole('row', { name: new RegExp(SHADOW.replace('.', '\\.')) }).getByRole('button', { name: '등록' }).click();
@@ -445,7 +445,7 @@ try {
   }
   if (want('global-search')) {
     // 통합 검색 결과의 AI Agent 항목
-    await goto(page, '/dashboard');
+    await goto(page, '/console');
     const box = page.getByPlaceholder(/데이터셋 검색/).first();
     await box.fill('상담');
     await box.press('Enter');

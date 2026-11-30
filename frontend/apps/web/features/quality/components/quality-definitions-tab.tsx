@@ -1,10 +1,18 @@
 "use client"
 
 import { Tip } from "@/components/tip"
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { Code2, Columns3, Copy, Pencil, Plus, RefreshCw, Sparkles, Trash2 } from "lucide-react"
 
 import { Button } from "@workspace/ui/components/button"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@workspace/ui/components/select"
+import { SearchInput } from "@/components/search-input"
 import { useConfirm } from "@/components/confirm-provider"
 import { SeverityBadge } from "@/components/severity-badge"
 import { usePermissions } from "@/features/permissions/use-permissions"
@@ -20,7 +28,7 @@ import { QualityAssignDialog } from "@/features/quality/components/quality-assig
 import { EmptyRow, StaleNote } from "@/features/quality/components/quality-list-state"
 import { QualityDefinitionDialog } from "@/features/quality/components/quality-definition-dialog"
 import { QualitySqlPreviewDialog } from "@/features/quality/components/quality-sql-preview"
-import { copyName, criteriaText } from "@/features/quality/definitions"
+import { copyName, criteriaText, filterDefinitions } from "@/features/quality/definitions"
 import { errorMessage, toast, notifyError } from "@/lib/notify"
 
 /**
@@ -43,6 +51,16 @@ export function QualityDefinitionsTab() {
   const [copying, setCopying] = useState<{ source: QualityDefinition; name: string } | null>(null)
   const [assigning, setAssigning] = useState<QualityDefinition | null>(null)
   const [sqlOf, setSqlOf] = useState<QualityDefinition | null>(null)
+  // 이름 검색 · 분류 거르기(TODO-094) — 지표 수가 많지 않아 화면 안에서 거른다
+  const [search, setSearch] = useState("")
+  const [category, setCategory] = useState("all")
+  const shown = useMemo(() => filterDefinitions(definitions, search, category), [definitions, search, category])
+  // 지표 목록에 있는 분류만 고를 수 있게
+  const categories = useMemo(() => {
+    const seen = new Map<string, string>()
+    for (const d of definitions) seen.set(d.category, `${d.area_name} · ${d.category_name}`)
+    return [...seen.entries()].sort((a, b) => a[1].localeCompare(b[1], "ko"))
+  }, [definitions])
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -77,12 +95,13 @@ export function QualityDefinitionsTab() {
     const kept = d.rules > 0
       ? ` 할당된 컬럼 ${d.rules}개의 규칙은 지워지지 않고, 각 데이터셋에서 직접 정한 규칙으로 남습니다.`
       : ""
-    // 이 지표를 진단 범위로 고른 작업 — 지우면 그 작업은 이 지표의 규칙을 진단하지 않는다(DEF-148)
+    // 이 지표를 진단 범위로 고른 작업 — 지우면 그 작업의 진단 범위에서 빠진다(DEF-148, TODO-092).
+    // 이 지표 하나만 고른 작업은 범위를 비우면 "활성 규칙 전부" 로 넓어지므로 지운 지표를 남겨 진단할 규칙이 없게 둔다
     const jobs = d.jobs ?? []
-    const shown = jobs.slice(0, 5).map((j) => `'${j.name}'${j.only ? "(남는 지표 없음)" : ""}`).join(", ")
+    const names = jobs.slice(0, 5).map((j) => `'${j.name}'${j.only ? "(남는 지표 없음)" : ""}`).join(", ")
     const affected = jobs.length > 0
-      ? ` 이 지표를 진단 범위로 고른 품질 진단 작업 ${jobs.length}개(${shown}${jobs.length > 5 ? ` 외 ${jobs.length - 5}개` : ""})는`
-        + " 삭제 뒤 이 지표의 규칙을 진단하지 않습니다(남은 규칙은 '활성 규칙 전부' 범위의 작업만 진단)."
+      ? ` 이 지표를 진단 범위로 고른 품질 진단 작업 ${jobs.length}개(${names}${jobs.length > 5 ? ` 외 ${jobs.length - 5}개` : ""})의`
+        + " 진단 범위에서 이 지표가 빠집니다(남은 규칙은 '활성 규칙 전부' 범위의 작업만 진단)."
         + (jobs.some((j) => j.only) ? " '남는 지표 없음' 작업은 진단할 규칙이 없어지므로 작업의 진단 범위를 다시 정하세요." : "")
       : ""
     if (!(await askConfirm({
@@ -117,6 +136,7 @@ export function QualityDefinitionsTab() {
         <span className="text-xs">
           자주 쓰는 품질 기준을 지표로 한 번 정해 두고 여러 컬럼에 할당합니다. 지표의 기준을 바꾸면 할당된 모든 컬럼에 바로 반영됩니다.
           테이블마다 내용이 다른 기준(컬럼 간 비교 · 논리관계 · 계산식 · 참조관계)은 데이터셋의 품질 탭에서 직접 만듭니다.
+          직접 만든 규칙은 진단 범위가 &quot;활성 규칙 전부&quot; 인 품질 진단 작업이 함께 진단합니다.
         </span>
         <span className="ml-auto flex items-center gap-2">
           <Tip label="새로고침"><Button variant="outline" size="sm" onClick={() => void load()} disabled={loading} aria-label="새로고침">
@@ -134,6 +154,21 @@ export function QualityDefinitionsTab() {
             </>
           )}
         </span>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <SearchInput size="sm" className="w-64" value={search} onValueChange={setSearch} placeholder="지표 이름 · 설명 검색…"
+          aria-label="품질 지표 검색" />
+        <Select value={category} onValueChange={setCategory}>
+          <SelectTrigger className="h-8 w-56" aria-label="진단 기준"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">모든 진단 기준</SelectItem>
+            {categories.map(([key, label]) => <SelectItem key={key} value={key}>{label}</SelectItem>)}
+          </SelectContent>
+        </Select>
+        {shown.length !== definitions.length && (
+          <span className="text-xs">{definitions.length}개 가운데 {shown.length}개</span>
+        )}
       </div>
 
       <StaleNote error={error} show={definitions.length > 0} />
@@ -155,10 +190,12 @@ export function QualityDefinitionsTab() {
               <EmptyRow colSpan={6} loading={loading} error={error} onRetry={() => void load()}>
                 정의한 품질 지표가 없습니다. &quot;기본 지표 추가&quot; 로 흔한 지표를 넣거나 &quot;지표 추가&quot; 로 직접 만드세요.
               </EmptyRow>
-            ) : definitions.map((d) => (
+            ) : shown.length === 0 ? (
+              <EmptyRow colSpan={6} loading={false} error={null}>검색 · 거르기 조건에 맞는 지표가 없습니다.</EmptyRow>
+            ) : shown.map((d) => (
               <tr key={d.id} className="border-t align-top">
                 <td className="whitespace-nowrap px-3 py-2 text-xs">
-                  <span >{d.area_name} · </span>{d.category_name}
+                  <span>{d.area_name} · </span>{d.category_name}
                 </td>
                 <td className="px-3 py-2">
                   <div className="font-medium">{d.name}</div>
@@ -176,23 +213,25 @@ export function QualityDefinitionsTab() {
                     : <span className="text-muted-foreground">할당 없음</span>}
                 </td>
                 <td className="whitespace-nowrap px-3 py-2 text-right">
-                  <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setAssigning(d)}>
+                  <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setAssigning(d)}
+                    aria-label={`${d.name} 할당`}>
                     <Columns3 className="mr-1 size-3" /> 할당
                   </Button>
                   <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setSqlOf(d)}
+                    aria-label={`${d.name} 쿼리`}
                     title="이 지표가 실행하는 진단 쿼리(Trino 경로 예시 — 데이터셋의 컬럼을 고르면 그 데이터셋의 경로로 보여 줍니다)">
                     <Code2 className="mr-1 size-3" /> 쿼리
                   </Button>
                   {canManage && (
                     <>
                       <Tip label="복사"><Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => openCopy(d)}
-                        aria-label="복사">
+                        aria-label={`${d.name} 복사`}>
                         <Copy className="size-3" />
                       </Button></Tip>
-                      <Tip label="수정"><Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => openDialog(d)} aria-label="수정">
+                      <Tip label="수정"><Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => openDialog(d)} aria-label={`${d.name} 수정`}>
                         <Pencil className="size-3" />
                       </Button></Tip>
-                      <Tip label="삭제"><Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => void remove(d)} aria-label="삭제">
+                      <Tip label="삭제"><Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => void remove(d)} aria-label={`${d.name} 삭제`}>
                         <Trash2 className="size-3" />
                       </Button></Tip>
                     </>
@@ -211,7 +250,11 @@ export function QualityDefinitionsTab() {
       <QualitySqlPreviewDialog
         title={`${sqlOf?.name ?? ""} — 진단 쿼리`}
         description={sqlOf ? `${sqlOf.category_name} · ${criteriaText(sqlOf)}` : undefined}
-        request={sqlOf ? { check_type: sqlOf.check_type, expected_value: sqlOf.expected_value, threshold: sqlOf.threshold } : null}
+        request={sqlOf ? {
+          check_type: sqlOf.check_type, expected_value: sqlOf.expected_value, threshold: sqlOf.threshold,
+          // 분류 키가 곧 도메인(여부 · 코드 …) — 비운 여부 허용 값을 기관 공통 값으로 채워 보여 준다
+          domain: sqlOf.category,
+        } : null}
         onClose={() => setSqlOf(null)}
       />
     </div>

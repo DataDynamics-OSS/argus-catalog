@@ -9,8 +9,8 @@
   - 파일 메타데이터(stat)
 
 ``root_sub`` 쿼리 파라미터로 브라우저를 ``data_dir`` 하위로 한정한다:
-  - ``root_sub=model-artifacts`` → MLflow 모델 파일 브라우저(``/dashboard/mlflow-files``)
-  - ``root_sub=oci-artifacts``   → OCI 모델 파일 브라우저(``/dashboard/oci-files``)
+  - ``root_sub=model-artifacts`` → MLflow 모델 파일 브라우저(``/console/mlflow-files``)
+  - ``root_sub=oci-artifacts``   → OCI 모델 파일 브라우저(``/console/oci-files``)
   - (없음)                       → 전체 data 디렉토리
   그 외 값은 거부한다(``service.ALLOWED_ROOT_SUBS``).
 
@@ -269,13 +269,12 @@ async def upload_file(_guard: AdminUser,
     디렉터리 아님·잘못된 파일 이름(빈 값·``.``/``..``) 400, 경로 위반 403. 파일 이름은 디렉터리
     성분을 버린 마지막 이름만 쓴다.
 
-    파일 내용을 메모리에 모두 읽은 뒤 저장한다."""
+    파일 내용을 메모리에 모두 올리지 않고 조각씩 디스크에 쓴다(임시 파일에 다 쓴 뒤 이름 바꾸기)."""
     try:
-        content = await file.read()
         filename = file.filename or "uploaded_file"
-        saved_path = await service.save_uploaded_file(path, filename, content, root_sub=root_sub)
-        logger.info("파일시스템 업로드: %s (%d bytes, root_sub=%s)", saved_path, len(content), root_sub)
-        return {"path": saved_path, "size": len(content)}
+        saved_path, size = await service.save_uploaded_stream(path, filename, file, root_sub=root_sub)
+        logger.info("파일시스템 업로드: %s (%d bytes, root_sub=%s)", saved_path, size, root_sub)
+        return {"path": saved_path, "size": size}
     except NotADirectoryError as e:
         logger.warning("업로드 거부 (디렉토리 아님): %s", path)
         raise HTTPException(status_code=400, detail=str(e))
@@ -401,6 +400,7 @@ async def preview_file(
     """서버에서 변환해 파일 미리보기(parquet/xlsx → 테이블, docx → HTML, pptx → 슬라이드 텍스트).
 
     지원하지 않는 확장자(.xls 포함) 400, 확장자와 달리 손상·다른 형식인 파일(zip 아님) 400,
+    docx·pptx 가 ``service.MAX_DOCUMENT_PREVIEW_BYTES``(50MiB)보다 크면 413,
     없음 404, 조회 범위 밖·경로 위반 403. 형식은 확장자로만 판단한다.
     """
     logger.debug("미리보기 요청: path=%s sheet=%s max_rows=%d root_sub=%s", path, sheet, max_rows, root_sub)
@@ -426,6 +426,8 @@ async def preview_file(
     except FileNotFoundError as e:
         logger.warning("미리보기 실패(파일 없음): path=%s", path)
         raise HTTPException(status_code=404, detail=str(e))
+    except service.PreviewTooLargeError as e:
+        raise HTTPException(status_code=413, detail=str(e))
     except zipfile.BadZipFile as e:
         # xlsx/docx/pptx 는 zip 컨테이너 — 확장자만 맞고 내용이 다른(손상된) 파일은 클라이언트 오류
         logger.warning("미리보기 실패(손상되었거나 형식이 다른 파일): path=%s err=%s", path, e)

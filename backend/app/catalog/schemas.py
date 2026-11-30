@@ -46,11 +46,11 @@ class OwnerType(str, Enum):
 
 class DatasourceCreate(BaseModel):
     """데이터 소스 생성 요청 — type 은 소문자·숫자·_- 로 된 유형 키."""
-    # 길이는 DDL 과 맞춘다: name VARCHAR(100), datasource_id VARCHAR(36) = "{type}-" + 접미사
-    # (service._generate_datasource_id — 현재 ms 타임스탬프 11자 + 랜덤 6자 = 17자)
-    # → type 최대 18자 + "-" 1자 + 접미사 17자 = 36자.
+    # 길이는 DDL 과 맞춘다: name VARCHAR(100), datasource_id VARCHAR(36).
     name: str = Field(..., min_length=1, max_length=100)
     type: str = Field(..., min_length=1, max_length=18, pattern=r"^[a-z0-9][a-z0-9_-]*$")
+    # 식별자 — 데이터셋 URN 범위(자동 카탈로그 키)가 된다. 만든 뒤 바꿀 수 없다. 비우면 이름에서 만든다(design/urn-design.md 4장).
+    datasource_id: str | None = Field(default=None, max_length=36)
     logo_url: str | None = Field(default=None, max_length=500, pattern=r"^(https?://|/)\S*$")
     # 환경 (DEV/STAGING/PROD). 이후 변경 가능(DatasourceUpdate) — 변경 시 소속 데이터셋도 갱신.
     origin: DatasetOrigin = DatasetOrigin.DEV
@@ -62,6 +62,13 @@ class DatasourceCreate(BaseModel):
         if not v:
             raise ValueError("이름을 입력하세요.")
         return v
+
+    @field_validator("datasource_id")
+    @classmethod
+    def _key_format(cls, v: str | None) -> str | None:
+        from app.core.urn import validate_key
+        v = (v or "").strip() or None
+        return validate_key(v) if v else None
 
     @field_validator("type")
     @classmethod
@@ -82,6 +89,9 @@ class DatasourceResponse(BaseModel):
     origin: str = "DEV"
     system_id: int | None = None
     system_name: str | None = None   # 조회 편의 (조인으로 채움)
+    # 이 데이터 소스가 수집하는 데이터셋의 URN 범위 — SYNC 카탈로그의 키(엔진 등 SYNC 카탈로그가 없으면 None).
+    # metadata-sync 가 URN 을 만들 때 쓴다(design/urn-design.md).
+    catalog_key: str | None = None
     # 역할(CATALOG / DATABASE / ENGINE) — 유형에서 정해진다(datasource_metadata.datasource_role)
     role: str = "DATABASE"
     created_at: datetime
@@ -320,6 +330,15 @@ class CatalogCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=200)
     kind: str | None = Field(default=None, max_length=100)
     source_type: Literal["EXTERNAL", "ARGUS"] = "EXTERNAL"
+    # 카탈로그 키 — 데이터셋 URN 범위. 만든 뒤 바꿀 수 없다. 비우면 이름에서 만든다(design/urn-design.md 4장).
+    catalog_key: str | None = Field(default=None, max_length=36)
+
+    @field_validator("catalog_key")
+    @classmethod
+    def _key_format(cls, v: str | None) -> str | None:
+        from app.core.urn import validate_key
+        v = (v or "").strip() or None
+        return validate_key(v) if v else None
     summary: str | None = Field(default=None, max_length=200)
     description: str | None = None
     owner: str | None = Field(default=None, max_length=200)
@@ -501,8 +520,14 @@ class SyncSettingsResponse(BaseModel):
     executor: str | None = None
     container_label: str = "대상"
     supports_containers: bool = True
+    # 범위 · 예약 가운데 마지막 변경(예전 응답과 같음)
     updated_by: str | None = None
     updated_at: datetime | None = None
+    # 범위 · 예약을 따로 바꾼 사용자 · 시각(TODO-031). 도입 전 행은 범위 쪽을 updated_by/at 으로 채운다(예약 쪽은 None)
+    scope_updated_by: str | None = None
+    scope_updated_at: datetime | None = None
+    schedule_updated_by: str | None = None
+    schedule_updated_at: datetime | None = None
     # 저장하면서 제거로 표시한 범위 밖 데이터셋 수(저장 응답에서만)
     removed_outside: int | None = None
     # 탐색 시 하위 단계를 펼칠 수 있는 유형(Iceberg 중첩 네임스페이스)
@@ -538,6 +563,8 @@ class SyncRunResponse(BaseModel):
     datasource_name: str | None = None
     datasource_type: str | None = None
     trigger_type: str
+    # "이번 한 번만" — 저장 범위가 아닌 요청 범위로 돈 수동 실행(TODO-031)
+    scope_override: bool = False
     executor: str
     scope: SyncScope | None = None
     status: str
@@ -545,6 +572,9 @@ class SyncRunResponse(BaseModel):
     current_target: str | None = None
     progress_done: int = 0
     progress_total: int | None = None
+    # 대상 조회(LISTING) 단계 진행 — 컨테이너 단위(TODO-031). 모르면 None
+    listing_done: int | None = None
+    listing_total: int | None = None
     created_count: int = 0
     updated_count: int = 0
     removed_count: int = 0
@@ -575,6 +605,9 @@ class SyncRunReport(BaseModel):
     current_target: str | None = None
     progress_done: int = Field(default=0, ge=0)
     progress_total: int | None = Field(default=None, ge=0)
+    # 대상 조회(LISTING) 진행(TODO-031) — 예전 metadata-sync 는 보내지 않는다(None 이면 그대로 둔다)
+    listing_done: int | None = Field(default=None, ge=0)
+    listing_total: int | None = Field(default=None, ge=0)
     created: int = Field(default=0, ge=0)
     updated: int = Field(default=0, ge=0)
     skipped: int = Field(default=0, ge=0)  # 수동 데이터셋에 원천 매핑돼 건너뛴 테이블 수(TODO-CAT-001)
@@ -759,6 +792,8 @@ class SchemaFieldResponse(BaseModel):
     ordinal: int
     unit: str | None = None
     calculation: str | None = None
+    # 개인정보 유형(AI PII 감지 제안을 승인하면 채워짐) — AI 어시스턴트 도구가 컬럼의 개인정보 표시에 쓴다(DEF-AST-001)
+    pii_type: str | None = None
 
     model_config = {"from_attributes": True}
 
@@ -1087,6 +1122,20 @@ class DatasetUpdate(BaseModel):
         return v
 
 
+class DatasetIngestReport(BaseModel):
+    """적재 보고(TODO-155) — 적재 작업이 끝나면 부른다. ``ingested_at`` 을 비우면 지금, 시간대가 없으면 UTC."""
+    ingested_at: datetime | None = None
+    row_count: int | None = Field(default=None, ge=0)
+
+
+class DatasetIngestResult(BaseModel):
+    dataset_id: int
+    last_ingested_at: datetime | None = None
+    row_count: int | None = None
+    # 최종 적재 시각을 바꿨는가 — 이미 더 늦은 시각이 적혀 있으면 False(값은 앞으로만 간다)
+    advanced: bool
+
+
 class DatasetResponse(BaseModel):
     """데이터셋 상세 응답 — 스키마·태그·소유자·용어·속성 포함."""
     id: int
@@ -1138,7 +1187,7 @@ class DatasetResponse(BaseModel):
     view_count: int = 0
     query_count: int = 0
     last_accessed_at: datetime | None = None
-    quality_score: int | None = None
+    quality_score: float | None = None   # 소수 한 자리(TODO-156)
     quality_status: str | None = None
     show_quality_score: bool = False
     note: str | None = None
@@ -1223,6 +1272,8 @@ class SchemaChangeEntry(BaseModel):
     field: str
     before: dict | None = None
     after: dict | None = None
+    # 이름 변경 후보(TODO-DSET-001) — DROP: {to}, ADD: {from, status(pending/applied/dismissed), curated, terms, by, at …}
+    rename_candidate: dict | None = None
 
 
 class SchemaSnapshotResponse(BaseModel):

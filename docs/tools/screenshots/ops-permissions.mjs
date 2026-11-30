@@ -19,7 +19,7 @@ async function scrollToCard(title) {
 }
 
 try {
-  await goto(page, '/dashboard/permissions');
+  await goto(page, '/console/permissions');
   await page.getByRole('heading', { name: '역할별 미리보기' }).waitFor();
   await page.mouse.move(700, 30);
   await settle(page, 500);

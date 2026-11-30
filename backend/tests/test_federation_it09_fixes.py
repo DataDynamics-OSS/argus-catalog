@@ -44,10 +44,10 @@ def test_export_dataset_detail_bypasses_metadata_cache(monkeypatch):
     monkeypatch.setattr(export_router.service, "get_effective_exposed_fields", exposed)
     monkeypatch.setattr(export_router.service, "augment_and_filter_detail", passthrough)
 
-    out = asyncio.run(export_router.export_dataset_detail(urn="pg.t.dataset", session=None))
+    out = asyncio.run(export_router.export_dataset_detail(urn="urn:argus:dataset:pg:t", session=None))
 
     assert out["description"] == "최신"
-    assert calls == [{"identifier": "pg.t.dataset", "no_cache": True}]
+    assert calls == [{"identifier": "urn:argus:dataset:pg:t", "no_cache": True}]
 
 
 def _status_error(code: int, body: dict | None = None) -> httpx.HTTPStatusError:

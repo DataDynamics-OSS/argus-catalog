@@ -1,0 +1,164 @@
+{
+  "_comment": "어시스턴트 도구가 읽는 카탈로그 백엔드 응답 견본(TODO-042). 키는 '경로 · 응답 모델'. backend/tests/test_ai_service_tool_contract.py 가 이 견본을 백엔드의 실제 응답 모델 · 라우터와 대조해, 백엔드 응답이 바뀌면 그쪽 테스트가 깨진다.",
+  "GET /catalog/search/unified": {
+    "query": "주문",
+    "provider": "local",
+    "model": "bge-m3",
+    "datasets": [
+      {
+        "dataset": {
+          "id": 11, "urn": "mysql-1.sales.orders.PROD", "name": "sales.orders", "display_name": "주문",
+          "datasource_name": "주문 DB", "datasource_type": "mysql", "summary": "주문 한 건이 한 행",
+          "description": "<p>주문 원장</p>", "origin": "PROD", "status": "active", "is_synced": "true",
+          "created_at": "2026-11-01T00:00:00Z", "updated_at": "2026-11-02T00:00:00Z"
+        },
+        "score": 0.91, "match_type": "hybrid"
+      },
+      {
+        "dataset": {
+          "id": 12, "urn": "mysql-1.sales.customers.PROD", "name": "sales.customers",
+          "datasource_name": "주문 DB", "datasource_type": "mysql", "summary": null, "description": "고객 마스터",
+          "origin": "PROD", "status": "active",
+          "created_at": "2026-11-01T00:00:00Z", "updated_at": "2026-11-02T00:00:00Z"
+        },
+        "score": 0.55, "match_type": "semantic"
+      }
+    ],
+    "glossary_terms": [
+      {"entity_type": "glossary_term", "id": 3, "name": "주문", "description": "고객이 상품을 사겠다고 확정한 요청",
+       "extra": {"term_type": "TERM"}, "score": 0.8, "match_type": "keyword"}
+    ],
+    "ai_agents": [],
+    "apis": [],
+    "mcp_servers": [],
+    "total": 3
+  },
+  "GET /catalog/datasets/{id}": {
+    "id": 11, "urn": "mysql-1.sales.orders.PROD", "name": "sales.orders",
+    "datasource": {"id": 1, "datasource_id": "mysql-1", "name": "주문 DB", "type": "mysql", "origin": "PROD",
+                   "created_at": "2026-11-01T00:00:00Z"},
+    "description": "<p>주문 원장</p>", "row_count": 1200, "quality_status": "WARN", "origin": "PROD", "status": "active",
+    "tags": [{"id": 1, "name": "매출", "color": "#3b82f6", "created_at": "2026-11-01T00:00:00Z"}],
+    "schema_fields": [
+      {"id": 101, "field_path": "order_id", "field_type": "NUMBER", "native_type": "bigint", "description": "주문 번호",
+       "nullable": "false", "is_primary_key": "true", "ordinal": 0, "pii_type": null},
+      {"id": 102, "field_path": "buyer_phone", "field_type": "STRING", "native_type": "varchar(20)", "description": null,
+       "nullable": "true", "is_primary_key": "false", "ordinal": 1, "pii_type": "PHONE"}
+    ],
+    "owners": [
+      {"id": 1, "dataset_id": 11, "owner_name": "kim", "owner_type": "TECHNICAL_OWNER", "created_at": "2026-11-01T00:00:00Z"},
+      {"id": 2, "dataset_id": 11, "owner_name": "영업팀", "owner_type": "BUSINESS_OWNER", "created_at": "2026-11-01T00:00:00Z"}
+    ],
+    "steward": "lee", "contact_email": "sales-data@example.com", "created_by": "admin",
+    "created_at": "2026-11-01T00:00:00Z", "updated_at": "2026-11-02T00:00:00Z"
+  },
+  "GET /catalog/datasets/{id}/erd": {
+    "tables": [
+      {"dataset_id": 11, "name": "orders", "full_name": "sales.orders", "quality_status": "WARN", "is_center": true,
+       "columns": [{"name": "customer_id", "type": "bigint", "nullable": false, "is_pk": false, "is_unique": false, "fk_to": "customers"}]},
+      {"dataset_id": 12, "name": "customers", "full_name": "sales.customers", "quality_status": null, "is_center": false,
+       "columns": [{"name": "id", "type": "bigint", "nullable": false, "is_pk": true, "is_unique": true, "fk_to": null}]}
+    ],
+    "relations": [
+      {"source_dataset_id": 11, "source_columns": ["customer_id"], "target_dataset_id": 12, "target_columns": ["id"],
+       "constraint_name": "fk_orders_customer", "origin": "DDL", "cardinality": "N:1"}
+    ]
+  },
+  "GET /quality/datasets/{id}/score": {
+    "id": 5, "dataset_id": 11, "score": 66.7, "total_rules": 3, "passed_rules": 2, "warning_rules": 0, "failed_rules": 1,
+    "scored_at": "2026-11-20T01:00:00Z"
+  },
+  "GET /quality/datasets/{id}/results": [
+    {"id": 1, "rule_id": 1, "rule_name": "주문 번호 필수", "check_type": "NOT_NULL", "column_name": "order_id",
+     "dataset_id": 11, "passed": "true", "severity": "ERROR", "detail": null},
+    {"id": 2, "rule_id": 2, "rule_name": "전화번호 형식", "check_type": "REGEX", "column_name": "buyer_phone",
+     "dataset_id": 11, "passed": "false", "severity": "WARNING", "detail": "3건 불일치",
+     "failed_samples": [{"buyer_phone": "010-12"}, {"buyer_phone": "x"}, {"buyer_phone": "?"}]},
+    {"id": null, "rule_id": 3, "rule_name": "미평가 규칙", "check_type": "ROW_COUNT", "dataset_id": 11, "passed": null}
+  ],
+  "GET /catalog/datasets/{id}/lineage": {
+    "nodes": [
+      {"id": 11, "name": "sales.orders", "urn": "mysql-1.sales.orders.PROD", "datasourceType": "mysql",
+       "datasourceName": "주문 DB", "isCurrent": true, "qualityStatus": "WARN"},
+      {"id": 10, "name": "raw.orders", "urn": "hive-1.raw.orders.PROD", "datasourceType": "hive",
+       "datasourceName": "원천 하이브", "isCurrent": false, "qualityStatus": "BAD"},
+      {"id": 13, "name": "mart.daily_sales", "urn": "hive-1.mart.daily_sales.PROD", "datasourceType": "hive",
+       "datasourceName": "원천 하이브", "isCurrent": false, "qualityStatus": "OK"}
+    ],
+    "edges": [
+      {"source": 10, "target": 11, "sourceTable": "", "targetTable": "", "lineageSource": "MANUAL", "lineageId": 7,
+       "relationType": "ETL", "description": null},
+      {"source": 11, "target": 13, "sourceTable": "sales.orders", "targetTable": "mart.daily_sales",
+       "lineageSource": "QUERY_AGGREGATED", "lineageId": null}
+    ],
+    "columnLineage": []
+  },
+  "GET /catalog/glossary": [
+    {"id": 1, "name": "매출", "description": null, "parent_id": null, "term_type": "CATEGORY",
+     "created_at": "2026-11-01T00:00:00Z", "updated_at": "2026-11-01T00:00:00Z"},
+    {"id": 2, "name": "순매출", "description": "총매출에서 반품 · 할인을 뺀 금액", "parent_id": 1, "term_type": "TERM",
+     "created_at": "2026-11-01T00:00:00Z", "updated_at": "2026-11-01T00:00:00Z", "dataset_count": 2},
+    {"id": 3, "name": "총매출", "description": "판매 금액 합계", "parent_id": 1, "term_type": "TERM",
+     "created_at": "2026-11-01T00:00:00Z", "updated_at": "2026-11-01T00:00:00Z"}
+  ],
+  "GET /standards/datasets/{id}/dictionary": {"dictionary_id": 4},
+  "GET /standards/dictionaries": [
+    {"id": 4, "dict_name": "공통 표준 사전", "status": "ACTIVE",
+     "created_at": "2026-11-01T00:00:00Z", "updated_at": "2026-11-01T00:00:00Z"}
+  ],
+  "GET /standards/mappings/dataset": {
+    "dataset_id": 11, "dictionary_id": 4,
+    "columns": [
+      {"schema_id": 101, "column_name": "order_id", "column_type": "NUMBER", "mapping_type": "MATCHED",
+       "term_name": "주문번호", "term_physical_name": "ORD_NO"},
+      {"schema_id": 102, "column_name": "buyer_phone", "column_type": "STRING", "mapping_type": "VIOLATION",
+       "term_name": "전화번호", "term_physical_name": "TEL_NO"},
+      {"schema_id": 103, "column_name": "memo", "column_type": "STRING"}
+    ],
+    "compliance": {"total_columns": 3, "matched": 1, "similar": 0, "violation": 1, "unmapped": 1, "compliance_rate": 33.3}
+  },
+  "GET /quality/datasets/{id}/rules/recommendations": [
+    {"rule_name": "order_id NOT NULL", "check_type": "NOT_NULL", "column_name": "order_id", "expected_value": null,
+     "threshold": 100.0, "severity": "ERROR", "reason": "NULL 비율 0% — 필수 값으로 보입니다"}
+  ],
+  "GET /changes": [
+    {"id": 7, "cr_code": "CR-2026-0007", "title": "주문 테이블 메모 컬럼 추가", "description": null, "dataset_id": 11,
+     "change_type": "ADDITIVE", "priority": "NORMAL", "status": "APPROVING", "schema_before": null,
+     "schema_after": null, "impact_report": null, "rollback_plan": "컬럼 삭제", "business_justification": "상담 메모 보관",
+     "scheduled_at": null, "applied_at": null, "workflow_id": null, "requested_by": "kim",
+     "created_at": "2026-11-20T01:00:00Z", "updated_at": "2026-11-20T01:00:00Z", "approval_steps": [], "referrers": [],
+     "dataset_name": "sales.orders"},
+    {"id": 6, "cr_code": "CR-2026-0006", "title": "옛 컬럼 삭제", "description": null, "dataset_id": 11,
+     "change_type": "BREAKING", "priority": "LOW", "status": "APPLIED", "schema_before": null,
+     "schema_after": null, "impact_report": null, "rollback_plan": "복원", "business_justification": "정리",
+     "scheduled_at": null, "applied_at": "2026-11-10T01:00:00Z", "workflow_id": null, "requested_by": "lee",
+     "created_at": "2026-11-09T01:00:00Z", "updated_at": "2026-11-10T01:00:00Z", "approval_steps": [], "referrers": [],
+     "dataset_name": "sales.orders"},
+    {"id": 8, "cr_code": "CR-2026-0008", "title": "주문 금액 타입 변경", "description": null, "dataset_id": 11,
+     "change_type": "NON_BREAKING", "priority": "HIGH", "status": "DRAFT", "schema_before": null,
+     "schema_after": null, "impact_report": null, "rollback_plan": "되돌림", "business_justification": "정밀도",
+     "scheduled_at": null, "applied_at": null, "workflow_id": null, "requested_by": "park",
+     "created_at": "2026-11-21T01:00:00Z", "updated_at": "2026-11-21T01:00:00Z", "approval_steps": [], "referrers": [],
+     "dataset_name": "sales.orders"}
+  ],
+  "GET /alerts": {
+    "items": [
+      {"id": 31, "alert_type": "SCHEMA_CHANGE", "severity": "WARNING", "source_dataset_id": 11,
+       "source_dataset_name": "sales.orders", "source_datasource_type": "mysql", "affected_dataset_id": 13,
+       "affected_dataset_name": "mart.daily_sales", "affected_datasource_type": "hive", "rule_id": 2,
+       "rule_name": "주문 스키마 감시", "change_summary": "컬럼 memo 추가", "change_detail": null, "status": "OPEN",
+       "created_at": "2026-11-21T02:00:00Z", "can_update": true}
+    ],
+    "total": 4, "page": 1, "page_size": 10
+  },
+  "POST /ai/sql/references": {
+    "parser": "sqlglot", "columns_checked": true,
+    "tables": [
+      {"name": "sales.orders", "found": true, "datasets": [{"id": 11, "name": "sales.orders"}]},
+      {"name": "sales.ghost", "found": false, "datasets": []}
+    ],
+    "missing_tables": ["sales.ghost"],
+    "missing_columns": [{"table": "sales.orders", "column": "memo"}],
+    "note": null
+  }
+}

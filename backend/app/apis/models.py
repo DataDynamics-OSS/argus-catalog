@@ -230,7 +230,12 @@ class CatalogApiInvocation(Base):
 
     __tablename__ = "catalog_api_invocations"
     # 관측 탭 집계(API·기간 조건) 용 — DDL 의 ix_catalog_api_invocations_api_created 와 동일
-    __table_args__ = (Index("ix_catalog_api_invocations_api_created", "api_id", "created_at"),)
+    # 엔드포인트별 호출 이력(API·메서드 조건, id 내림차순) 용 — ix_catalog_api_invocations_api_endpoint
+    # (endpoint_path 는 VARCHAR(2000) 이라 MariaDB 인덱스 길이 한도를 넘어 넣지 않는다)
+    __table_args__ = (
+        Index("ix_catalog_api_invocations_api_created", "api_id", "created_at"),
+        Index("ix_catalog_api_invocations_api_endpoint", "api_id", "endpoint_method", "id"),
+    )
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     api_id = Column(Integer, ForeignKey("catalog_apis.id", ondelete="CASCADE"), nullable=False, index=True)

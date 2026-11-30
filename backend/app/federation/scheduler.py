@@ -82,15 +82,19 @@ async def _harvest_one(instance_id: int) -> None:
 
 async def federation_harvest_loop() -> None:
     """lifespan 에서 기동되는 메인 루프."""
+    from app.core.job_lock import job_lock
+
     tick = settings.federation_harvest_tick_seconds
     logger.info("페더레이션 HARVEST 스케줄러 시작 (tick=%ds)", tick)
     while True:
         try:
-            due = await _due_peers()
-            if due:
-                logger.info("HARVEST 스케줄러: 주기 도래 peer %d건", len(due))
-            for instance_id in due:
-                await _harvest_one(instance_id)
+            # 프로세스가 여럿이면 잠금을 잡은 하나만 이 회차를 돈다(같은 peer 를 두 번 수집하지 않게)
+            async with job_lock("federation_harvest") as got:
+                due = await _due_peers() if got else []
+                if due:
+                    logger.info("HARVEST 스케줄러: 주기 도래 peer %d건", len(due))
+                for instance_id in due:
+                    await _harvest_one(instance_id)
         except asyncio.CancelledError:
             logger.info("페더레이션 HARVEST 스케줄러 중지됨")
             raise

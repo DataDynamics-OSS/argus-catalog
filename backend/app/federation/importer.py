@@ -23,8 +23,9 @@ _IMPORT_DS_TYPE = "federation"
 # 확장 메타데이터를 로컬 Dataset 컬럼에 옮길 때의 타입별 키 목록.
 _EXT_INT_FIELDS = (
     "retention_days", "purge_days", "row_count", "byte_size", "file_count",
-    "view_count", "query_count", "quality_score",
+    "view_count", "query_count",
 )
+_EXT_FLOAT_FIELDS = ("quality_score",)  # 소수 한 자리(TODO-156)
 _EXT_DT_FIELDS = ("last_ingested_at", "last_accessed_at")
 _EXT_STR_FIELDS = (
     "ingestion_frequency", "ingestion_time", "ingestion_day", "ingestion_timezone",
@@ -129,6 +130,13 @@ def _apply_extended(dataset, ext: dict) -> None:
                 setattr(dataset, k, int(v))
             except (TypeError, ValueError):
                 logger.debug("확장 메타 정수 변환 실패 — 무시: key=%s", k)
+    for k in _EXT_FLOAT_FIELDS:
+        v = ext.get(k)
+        if v is not None and v != "":
+            try:
+                setattr(dataset, k, round(float(v), 1))
+            except (TypeError, ValueError):
+                logger.debug("확장 메타 소수 변환 실패 — 무시: key=%s", k)
     for k in _EXT_DT_FIELDS:
         v = ext.get(k)
         if isinstance(v, str) and v:

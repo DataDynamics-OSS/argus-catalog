@@ -263,6 +263,10 @@ async def delete_user(session: AsyncSession, user_id: int, transfer_to: str | No
     # 로컬 사용자의 UI 설정(키 sub=str(id)) 도 함께 지운다(DEF-009). Keycloak 사용자는 sub 가 UUID 라
     # 이 행이 없고, 같은 사람이 다시 로그인하면 그대로 쓰는 것이 맞으므로 두지 않는다.
     await session.execute(sql_delete(ArgusUserPreference).where(ArgusUserPreference.sub == str(user.id)))
+    # 내 알림은 아이디(recipient)로 묶여 있어, 남겨 두면 같은 아이디로 새로 만든 계정에 이전 사람의 알림이 보인다(DEF-AUTH-003).
+    from app.notifications.models import UserNotification
+
+    await session.execute(sql_delete(UserNotification).where(UserNotification.recipient == user.username))
     await session.delete(user)
     await session.commit()
     logger.info("사용자 삭제: %s (id=%d)", user.username, user.id)

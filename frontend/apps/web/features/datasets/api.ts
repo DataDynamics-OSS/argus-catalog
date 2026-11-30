@@ -30,6 +30,8 @@ type DatasetListParams = {
   catalogId?: number
   /** true = 수동 데이터셋만, false = 수동 데이터셋 제외 */
   manual?: boolean
+  /** 소유자 사용자 아이디 — 생성자 · 소유자 목록(TODO-084) */
+  owner?: string
 }
 
 export type PaginatedDatasets = {
@@ -60,6 +62,7 @@ export async function fetchDatasets(
   if (params?.card) query.set("card", "true")
   if (params?.catalogId) query.set("catalog_id", String(params.catalogId))
   if (params?.manual !== undefined) query.set("manual", String(params.manual))
+  if (params?.owner) query.set("owner", params.owner)
 
   const res = await authFetch(`${BASE}/datasets?${query.toString()}`)
   if (!res.ok) throw new Error(`데이터셋을 불러오지 못했습니다. (HTTP ${res.status})`)
@@ -227,9 +230,15 @@ export type AiReadyItem = {
   mode: "AUTO" | "MANUAL" | "EXTERNAL"
   hint: string
   judgment: { status: AiReadyStatus; note: string | null; judged_by: string | null; judged_at: string | null } | null
+  /** 원천 매핑 전의 수동 데이터셋이라 자동 판정을 못 한 항목(C14 · C17, TODO-CAT-006) */
+  needs_source_map?: boolean
 }
 
-export type AiReadyMinCheck = { key: string; label: string; met: boolean | null; detail: string }
+export type AiReadyMinCheck = {
+  key: string; label: string; met: boolean | null; detail: string
+  /** 원천 매핑 전이라 판정할 수 없음(결측률, TODO-CAT-006) */
+  needs_source_map?: boolean
+}
 
 export type AiReadyCheck = {
   dataset_id: number
@@ -396,6 +405,78 @@ export async function fetchDatasetVersions(datasetId: number): Promise<DatasetVe
 export async function deleteDatasetVersion(datasetId: number, versionId: number): Promise<void> {
   const res = await authFetch(`${BASE}/datasets/${datasetId}/versions/${versionId}`, { method: "DELETE" })
   if (!res.ok) await throwOnError(res, "버전 이력을 지우지 못했습니다.")
+}
+
+// 데이터 버전 올림 제안 (TODO-096 남은 일 5) — 마지막 버전 이후 스키마 주요 변경(컬럼 삭제 · 타입 변경 · 기본키 변경).
+// 제안만 — 화면이 버전 · 버전 노트 칸을 채우고 담당자가 저장한다.
+export type VersionSuggestionChange = {
+  kind: "DROP" | "TYPE" | "PK"
+  field: string
+  before: string | null
+  after: string | null
+  synced_at: string | null
+}
+
+export type VersionSuggestion = {
+  suggest: boolean
+  criteria: string
+  current_version: string | null
+  since: string | null
+  changes: VersionSuggestionChange[]
+  suggested_version: string | null
+  suggested_notes: string | null
+}
+
+export async function fetchVersionSuggestion(datasetId: number): Promise<VersionSuggestion> {
+  const res = await authFetch(`${BASE}/datasets/${datasetId}/version-suggestion`)
+  if (!res.ok) await throwOnError(res, "버전 제안을 불러오지 못했습니다.")
+  return res.json()
+}
+
+// 이용자 평가 (TODO-096 남은 일 5) — 별점 1~5 · 사용 사례, 데이터셋마다 사용자 한 명에 하나.
+export type DatasetRating = {
+  id: number
+  dataset_id: number
+  username: string
+  author_name: string | null
+  rating: number
+  usage_case: string | null
+  created_at: string | null
+  updated_at: string | null
+}
+
+export type DatasetRatingList = {
+  average: number | null
+  count: number
+  /** 점수(1~5) → 건수 */
+  histogram: Record<string, number>
+  mine: DatasetRating | null
+  items: DatasetRating[]
+  page: number
+  page_size: number
+}
+
+export async function fetchDatasetRatings(datasetId: number, page = 1, pageSize = 20): Promise<DatasetRatingList> {
+  const res = await authFetch(`${BASE}/datasets/${datasetId}/ratings?page=${page}&page_size=${pageSize}`)
+  if (!res.ok) await throwOnError(res, "이용자 평가를 불러오지 못했습니다.")
+  return res.json()
+}
+
+export async function saveMyDatasetRating(
+  datasetId: number, body: { rating: number; usage_case: string | null },
+): Promise<DatasetRating> {
+  const res = await authFetch(`${BASE}/datasets/${datasetId}/ratings/me`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) await throwOnError(res, "평가를 저장하지 못했습니다.")
+  return res.json()
+}
+
+export async function deleteDatasetRating(datasetId: number, ratingId: number): Promise<void> {
+  const res = await authFetch(`${BASE}/datasets/${datasetId}/ratings/${ratingId}`, { method: "DELETE" })
+  if (!res.ok) await throwOnError(res, "평가를 지우지 못했습니다.")
 }
 
 export type AiReadyItemDef = Pick<AiReadyItem, "key" | "group" | "level" | "text" | "mode" | "hint"> & {
@@ -649,6 +730,51 @@ export type SchemaChangeEntry = {
   field: string
   before: Record<string, string> | null
   after: Record<string, string> | null
+  // 이름 변경 후보(TODO-DSET-001) — DROP 항목은 {to}, ADD 항목은 {from, status, curated, terms …}
+  rename_candidate?: RenameCandidate | null
+}
+
+export type RenameCandidate = {
+  from?: string
+  to?: string
+  status?: "pending" | "applied" | "dismissed"
+  /** 옛 컬럼에서 복사해 둔 큐레이션 값(display_name · description · pii_type · unit · calculation) */
+  curated?: Record<string, string>
+  terms?: { term_id: number; mapping_type: string }[]
+  by?: string | null
+  at?: string
+  applied?: string[]
+  skipped?: string[]
+}
+
+export type RenameCandidateResult = {
+  from: string
+  to: string
+  applied: string[]
+  skipped: string[]
+  terms_restored: number[]
+  terms_skipped: number[]
+}
+
+/** 이름 변경 후보의 값을 새 컬럼의 빈 칸에 옮긴다 — 이미 처리한 후보는 409. */
+export async function applyRenameCandidate(
+  datasetId: number, snapshotId: number, field: string,
+): Promise<RenameCandidateResult> {
+  const res = await authFetch(
+    `${BASE}/datasets/${datasetId}/schema/rename-candidates/${snapshotId}/apply?field=${encodeURIComponent(field)}`,
+    { method: "POST" },
+  )
+  if (!res.ok) await throwOnError(res, "값을 옮기지 못했습니다.")
+  return res.json()
+}
+
+/** 이름 변경 후보를 옮기지 않고 닫는다. */
+export async function dismissRenameCandidate(datasetId: number, snapshotId: number, field: string): Promise<void> {
+  const res = await authFetch(
+    `${BASE}/datasets/${datasetId}/schema/rename-candidates/${snapshotId}/dismiss?field=${encodeURIComponent(field)}`,
+    { method: "POST" },
+  )
+  if (!res.ok) await throwOnError(res, "이름 변경 후보를 닫지 못했습니다.")
 }
 
 export type SchemaSnapshot = {
@@ -724,6 +850,17 @@ export async function fetchSampleData(
   datasetId: number
 ): Promise<Response> {
   return authFetch(`${BASE}/datasets/${datasetId}/sample`)
+}
+
+/** 샘플 파일이 있는지만(값은 받지 않는다). 권한이 없거나 실패하면 false. */
+export async function fetchSampleExists(datasetId: number): Promise<boolean> {
+  try {
+    const res = await authFetch(`${BASE}/datasets/${datasetId}/sample/exists`)
+    if (!res.ok) return false
+    return !!(await res.json()).exists
+  } catch {
+    return false
+  }
 }
 
 export async function deleteSampleData(
@@ -843,12 +980,28 @@ export type UnifiedSearchResponse = {
   total: number
 }
 
+/** 통합 검색의 데이터셋 결과 좁히기 · 정렬(TODO-078) — 다른 종류(용어집 등)에는 걸리지 않는다 */
+export type UnifiedSearchOptions = {
+  /** 데이터 소스 식별자(datasource_id), 쉼표로 여러 개 */
+  datasource?: string
+  /** 환경(PROD · STAGING · DEV), 쉼표로 여러 개 */
+  origin?: string
+  /** 태그 이름 */
+  tag?: string
+  sort?: "relevance" | "name" | "updated"
+}
+
 export async function unifiedSearch(
   q: string, limit: number = 20, entityLimit: number = 5, threshold: number = 0.3,
+  options: UnifiedSearchOptions = {},
 ): Promise<UnifiedSearchResponse> {
   const params = new URLSearchParams({
     q, limit: String(limit), entity_limit: String(entityLimit), threshold: String(threshold),
   })
+  if (options.datasource) params.set("datasource", options.datasource)
+  if (options.origin) params.set("origin", options.origin)
+  if (options.tag) params.set("tag", options.tag)
+  if (options.sort && options.sort !== "relevance") params.set("sort", options.sort)
   const res = await authFetch(`${BASE}/search/unified?${params}`)
   if (!res.ok) throw new Error(`통합 검색 결과를 불러오지 못했습니다. (HTTP ${res.status})`)
   return res.json()

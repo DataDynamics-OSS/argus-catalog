@@ -26,17 +26,17 @@ export default function LoginPage() {
   const [password, setPassword] = useState("")
   const [error, setError] = useState("")
   const [loading, setLoading] = useState(false)
-  // 제목은 설정 > 사이드바 표시의 제품명(TODO-146) — 로그인 전이라 공개 조회
+  // 제목은 설정 > 브랜드 · 화면 표시의 제품명(TODO-146) — 로그인 전이라 공개 조회
   const brand = useBranding(fetchPublicBranding)
 
   // If already authenticated, redirect (강제 변경 대상은 변경 화면으로)
-  // 돌아갈 주소(?next=)가 내부 경로면 그곳으로, 아니면 대시보드로(DEF-063)
+  // 돌아갈 주소(?next=)가 내부 경로면 그곳으로, 아니면 역할별 첫 화면으로(DEF-063, TODO-UI-025)
   useEffect(() => {
-    if (isAuthenticated) {
+    if (isAuthenticated && user) {
       router.replace(
-        user?.must_change_password
+        user.must_change_password
           ? "/change-password-required"
-          : afterLoginPath(window.location.search)
+          : afterLoginPath(window.location.search, user.is_admin)
       )
     }
   }, [isAuthenticated, user, router])
@@ -47,11 +47,11 @@ export default function LoginPage() {
     setLoading(true)
     try {
       const userInfo = await login(username, password)
-      // 강제 비밀번호 변경 대상이면 변경 화면으로, 아니면 원래 화면(?next=) 또는 대시보드로
+      // 강제 비밀번호 변경 대상이면 변경 화면으로, 아니면 원래 화면(?next=) 또는 역할별 첫 화면으로
       router.replace(
         userInfo.must_change_password
           ? "/change-password-required"
-          : afterLoginPath(window.location.search)
+          : afterLoginPath(window.location.search, userInfo.is_admin)
       )
     } catch (err) {
       setError(errorMessage(err) ?? "로그인하지 못했습니다.")

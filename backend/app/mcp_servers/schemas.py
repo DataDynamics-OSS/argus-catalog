@@ -732,8 +732,9 @@ class ManifestImportRequest(BaseModel):
 class AuditIngestRequest(BaseModel):
     """감사 이벤트 — ``events`` (JSON 배열) 또는 ``jsonl`` (Forge Audit 파일 내용)."""
 
+    # 건수 상한은 ``audit.MAX_EVENTS``(5천, 넘으면 400). 본문 크기 상한은 한 줄 평균 2KB × 5천 건
     events: list[dict[str, Any]] | None = None
-    jsonl: str | None = Field(None, max_length=20_000_000)
+    jsonl: str | None = Field(None, max_length=10_000_000)
 
 
 class AuditIngestResult(BaseModel):
@@ -775,6 +776,8 @@ class PaginatedAuditEvents(BaseModel):
     total: int
     page: int
     page_size: int
+    # 전체 배포 목록은 total 을 상한(audit.GLOBAL_COUNT_CAP)까지만 센다 — True 면 실제 건수는 그보다 많다
+    total_capped: bool = False
 
 
 class IngestTokenResponse(BaseModel):

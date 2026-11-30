@@ -13,7 +13,14 @@
 from __future__ import annotations
 
 from app.catalog import ai_ready_export
-from tests.test_ai_ready_check import V1, _fill_everything, _items, _tu, env  # noqa: F401 — env 는 픽스처
+from app.ratings.models import DatasetRating
+from tests.test_ai_ready_check import (  # noqa: F401 — env 는 픽스처
+    V1,
+    _fill_everything,
+    _items,
+    _tu,
+    env,
+)
 
 SHA = "0123456789abcdef" * 4
 
@@ -98,7 +105,7 @@ def test_dcat_export(env):
     assert d["dqv:hasQualityAnnotation"]["argus:requiredRate"] == 100.0
 
     # URN 으로도
-    assert c.get(f"{V1}/external/dcat", params={"urn": "ds-a.db.bare"}).json()["@id"] == d["@id"]
+    assert c.get(f"{V1}/external/dcat", params={"urn": "urn:argus:dataset:ds-a:db.bare"}).json()["@id"] == d["@id"]
     assert c.get(f"{V1}/external/datasets/99999/dcat").status_code == 404
 
 
@@ -222,3 +229,26 @@ def test_external_metadata_has_ai_ready_summary(env):
     body = c.get(f"{V1}/external/datasets/{ids['bare']}/metadata", params={"no_cache": True}).json()
     s = body["ai_ready"]
     assert s["required_rate"] == 100.0 and s["unmet_required"] == []
+
+
+def test_rating_in_data_card_and_metadata(env):
+    """이용자 평가 평균 · 평가 수가 데이터 카드 '추가 정보' 와 외부 메타데이터 ai_ready 요약에 실린다(TODO-AIR-001)."""
+    c, _who, ids, run = env
+    card = c.get(f"{V1}/external/datasets/{ids['bare']}/data-card").text
+    assert "| 이용자 평가 | 아직 평가가 없습니다" in card
+    meta = c.get(f"{V1}/external/datasets/{ids['bare']}/metadata", params={"no_cache": True}).json()
+    assert meta["ai_ready"]["rating"] == {"average": None, "count": 0}
+
+    async def _rate(db):
+        db.add_all([DatasetRating(dataset_id=ids["bare"], username="alice", rating=5, usage_case="비공개 사용 사례"),
+                    DatasetRating(dataset_id=ids["bare"], username="bob", rating=4),
+                    DatasetRating(dataset_id=ids["bare"], username="carol", rating=4),
+                    DatasetRating(dataset_id=ids["other"], username="alice", rating=1)])
+    run(_rate)
+    card = c.get(f"{V1}/external/datasets/{ids['bare']}/data-card").text
+    assert "| 이용자 평가 | 평균 4.3 / 5 (3명) |" in card
+    # 사용 사례 본문은 내보내지 않는다
+    assert "비공개 사용 사례" not in card
+    meta = c.get(f"{V1}/external/datasets/{ids['bare']}/metadata", params={"no_cache": True}).json()
+    assert meta["ai_ready"]["rating"] == {"average": 4.3, "count": 3}
+    assert "비공개 사용 사례" not in str(meta)

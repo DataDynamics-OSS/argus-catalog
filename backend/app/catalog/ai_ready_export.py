@@ -19,7 +19,7 @@ import logging
 import re
 from datetime import datetime
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog import ai_ready
@@ -36,6 +36,7 @@ from app.catalog.models import (
     System,
     Tag,
 )
+from app.settings.display_tz import display_zone
 
 logger = logging.getLogger(__name__)
 
@@ -209,6 +210,12 @@ def distribution_dict(d: DatasetDistribution) -> dict:
     }
 
 
+async def _touch_dataset(session: AsyncSession, dataset_id: int) -> None:
+    """배포본을 바꾸면 데이터셋 수정 시각도 올린다 — 페더레이션 증분 가져오기(``updated_after``)가 바뀐 배포본을
+    다음 전체 동기화까지 놓치지 않게(HARVEST 미러의 배포본, TODO-096)."""
+    await session.execute(update(Dataset).where(Dataset.id == dataset_id).values(updated_at=func.now()))
+
+
 async def list_distributions(session: AsyncSession, dataset_id: int) -> list[DatasetDistribution]:
     return list((await session.execute(
         select(DatasetDistribution).where(DatasetDistribution.dataset_id == dataset_id)
@@ -225,6 +232,7 @@ async def create_distribution(session: AsyncSession, dataset_id: int, data: dict
     row = DatasetDistribution(dataset_id=dataset_id, ordinal=nxt, **values)
     session.add(row)
     await session.flush()
+    await _touch_dataset(session, dataset_id)
     logger.info("배포본 추가: dataset_id=%d id=%d format=%s", dataset_id, row.id, row.format)
     return row
 
@@ -236,6 +244,7 @@ async def update_distribution(session: AsyncSession, dataset_id: int, dist_id: i
     for k, v in normalize_distribution(data).items():
         setattr(row, k, v)
     await session.flush()
+    await _touch_dataset(session, dataset_id)
     logger.info("배포본 수정: dataset_id=%d id=%d", dataset_id, dist_id)
     return row
 
@@ -252,6 +261,7 @@ async def reorder_distributions(session: AsyncSession, dataset_id: int, ids: lis
     for i, dist_id in enumerate(ids):
         by_id[dist_id].ordinal = i
     await session.flush()
+    await _touch_dataset(session, dataset_id)
     logger.info("배포본 순서 변경: dataset_id=%d ids=%s", dataset_id, ids)
     return [by_id[i] for i in ids]
 
@@ -262,6 +272,7 @@ async def delete_distribution(session: AsyncSession, dataset_id: int, dist_id: i
         return False
     await session.delete(row)
     await session.flush()
+    await _touch_dataset(session, dataset_id)
     logger.info("배포본 삭제: dataset_id=%d id=%d", dataset_id, dist_id)
     return True
 
@@ -464,7 +475,7 @@ def _dcat_dataset(b: _Bundle, base: str) -> dict:
     if ds.quality_score is not None:
         out["dqv:hasQualityMeasurement"] = {
             "@type": "dqv:QualityMeasurement", "dqv:isMeasurementOf": {"@id": "argus:qualityScore"},
-            "dqv:value": {"@value": str(ds.quality_score), "@type": "xsd:integer"},
+            "dqv:value": {"@value": str(ds.quality_score), "@type": "xsd:decimal"},
         }
     if b.check:
         req, rec = b.check["required"], b.check["recommended"]
@@ -639,6 +650,16 @@ def _strip_html(text: str | None) -> str | None:
     return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", text)).strip()
 
 
+async def _rating_text(session: AsyncSession, dataset_id: int) -> str:
+    """이용자 평가 평균 · 평가 수 한 줄(TODO-AIR-001). 사용 사례 본문은 사용자 글이라 카드에 넣지 않는다."""
+    from app.ratings import service as ratings_service
+
+    s = await ratings_service.summary(session, dataset_id)
+    if not s.count:
+        return "아직 평가가 없습니다 (Argus 데이터셋 상세의 이용자 평가)"
+    return f"평균 {s.average} / 5 ({s.count}명)"
+
+
 async def build_data_card(session: AsyncSession, dataset_id: int, base: str) -> str | None:
     """가이드라인 부록 5 데이터 카드(Markdown)."""
     b = await _bundle(session, dataset_id)
@@ -647,7 +668,8 @@ async def build_data_card(session: AsyncSession, dataset_id: int, base: str) -> 
     ds = b.ds
     meta = "메타데이터 탭"
     lines: list[str] = [f"# 데이터 카드 — {_md(_title(b))}", ""]
-    gen = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M")
+    # 생성 시각은 서버 표시 시간대(TODO-157) — 컨테이너 OS 시간대(보통 UTC)가 아니라
+    gen = datetime.now(await display_zone(session)).strftime("%Y-%m-%d %H:%M")
     lines += [f"> Argus Catalog 이 메타데이터에서 자동으로 만든 카드입니다({gen}). "
               "「공공데이터의 인공지능 친화적 관리 가이드라인」 V1.0 부록 5 의 항목 순서를 따릅니다.", ""]
 
@@ -699,7 +721,7 @@ async def build_data_card(session: AsyncSession, dataset_id: int, base: str) -> 
         source = f"{source or ''}; 상류 데이터셋 {', '.join(b.upstream)}".strip("; ")
     qual = None
     if ds.quality_score is not None:
-        qual = f"품질 점수 {ds.quality_score}점 (Argus 품질 진단)"
+        qual = f"품질 점수 {ds.quality_score:g}점 (Argus 품질 진단)"
     section("데이터셋 생성", [
         ("수집 배경", _cell(ds.legal_basis, f"{meta} '관련법령'")),
         ("데이터 소스(출처)", _cell(source, "리니지")),
@@ -730,6 +752,7 @@ async def build_data_card(session: AsyncSession, dataset_id: int, base: str) -> 
         ("버전/변경 이력", _cell(" — ".join(x for x in (ds.data_version, ds.version_notes) if x) or None,
                                f"{meta} '버전'·'버전 노트'")),
         ("관련 문서", _cell(ds.landing_page, f"{meta} '제공시스템 URL'")),
+        ("이용자 평가", await _rating_text(session, ds.id)),
     ])
     # 기술적 사양(재현성·환경 설정·매개변수/규칙)은 학습용으로 가공·생성한 데이터의 파이프라인을 다시 돌리는 정보다.
     # 원천 데이터를 등록하는 카탈로그에는 해당하지 않는 경우가 많아 칸마다 "작성 필요"를 두지 않고 안내 한 줄만 둔다(TODO-150).

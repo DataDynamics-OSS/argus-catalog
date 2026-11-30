@@ -45,7 +45,7 @@ const d2coding = localFont({
   display: "swap",
 })
 
-// 브라우저 탭 제목 = 설정 > 사이드바 표시의 제품명(TODO-147)
+// 브라우저 탭 제목 = 설정 > 브랜드 · 화면 표시의 제품명(TODO-147)
 export async function generateMetadata(): Promise<Metadata> {
   return { title: await brandTitle() }
 }

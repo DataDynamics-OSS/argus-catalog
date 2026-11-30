@@ -132,7 +132,7 @@ def test_default_denies_regular_users(env):
 
     # 설정 조회 — 행이 없으면 꺼짐, 관리자 전용
     who["user"] = _tu("root", admin=True)
-    assert c.get(f"{V1}/settings/catalog").json() == {"dataset_create_by_users": False}
+    assert c.get(f"{V1}/settings/catalog").json() == {"dataset_create_by_users": False, "display_timezone": "Asia/Seoul"}
     who["user"] = _tu("alice")
     assert c.get(f"{V1}/settings/catalog").status_code == 403
     assert c.put(f"{V1}/settings/catalog", json={"dataset_create_by_users": True}).status_code == 403
@@ -142,7 +142,7 @@ def test_option_on_allows_regular_users_with_feature_matrix(env):
     c, who, create, set_matrix, set_option, denied_features, _f = env
     set_option(True)
     who["user"] = _tu("root", admin=True)
-    assert c.get(f"{V1}/settings/catalog").json() == {"dataset_create_by_users": True}
+    assert c.get(f"{V1}/settings/catalog").json()["dataset_create_by_users"] is True
 
     who["user"] = _tu("alice")
     assert "datasets.create" not in denied_features()
@@ -202,3 +202,21 @@ def test_option_is_seeded_and_audited(env):
             logs = (await db.execute(select(AdminAuditLog))).scalars().all()
             assert any(log.action == "settings.catalog" for log in logs)
     asyncio.run(_check())
+
+
+def test_display_timezone_setting(env):
+    """TODO-157 — 서버 표시 시간대: 기본 Asia/Seoul, 저장 · 검증, 보내지 않으면 그대로 둔다."""
+    c, who, *_rest = env
+    who["user"] = _tu("root", admin=True)
+    assert c.get(f"{V1}/settings/catalog").json()["display_timezone"] == "Asia/Seoul"
+    r = c.put(f"{V1}/settings/catalog", json={"dataset_create_by_users": False, "display_timezone": " UTC "})
+    assert r.status_code == 200, r.text
+    assert c.get(f"{V1}/settings/catalog").json()["display_timezone"] == "UTC"
+    # 예전 화면처럼 등록 허용만 보내면 시간대는 바뀌지 않는다
+    assert c.put(f"{V1}/settings/catalog", json={"dataset_create_by_users": True}).status_code == 200
+    assert c.get(f"{V1}/settings/catalog").json() == {"dataset_create_by_users": True, "display_timezone": "UTC"}
+    assert c.put(f"{V1}/settings/catalog", json={"dataset_create_by_users": True, "display_timezone": "+09:00"}).status_code == 200
+    for bad in ("Nowhere/Zone", "", "+25:00"):
+        r = c.put(f"{V1}/settings/catalog", json={"dataset_create_by_users": True, "display_timezone": bad})
+        assert r.status_code == 422, (bad, r.text)
+    assert c.get(f"{V1}/settings/catalog").json()["display_timezone"] == "+09:00"

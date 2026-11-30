@@ -51,67 +51,67 @@ SELECT t.urn, t.name, t.display_name, ds.id, t.summary, t.description, t.name,
        'TABLE', 'DEV', 'active', 'false', 'STRUCTURED', t.row_count,
        t.sensitivity, t.contains_pii, t.pii_fields, t.tier, 'admin', 'admin'
 FROM (VALUES
-    ('sakila-mysql.sakila.film.dataset', 'sakila.film', '영화',
+    ('urn:argus:dataset:sakila-mysql:sakila.film', 'sakila.film', '영화',
      'DVD 대여점에서 보유한 영화 카탈로그',
      '영화의 제목·설명·개봉연도·대여 조건(기간/요금)·관람등급·교체비용 등 상품 마스터. 재고(inventory)와 대여(rental)의 기준 데이터.',
      1000, 'INTERNAL', 'false', NULL, 'GOLD'),
-    ('sakila-mysql.sakila.actor.dataset', 'sakila.actor', '배우',
+    ('urn:argus:dataset:sakila-mysql:sakila.actor', 'sakila.actor', '배우',
      '영화 출연 배우 마스터',
      '배우의 이름 정보. film_actor 매핑을 통해 영화와 다대다로 연결된다.',
      200, 'INTERNAL', 'false', NULL, 'SILVER'),
-    ('sakila-mysql.sakila.customer.dataset', 'sakila.customer', '고객',
+    ('urn:argus:dataset:sakila-mysql:sakila.customer', 'sakila.customer', '고객',
      'DVD 대여점 회원(고객) 마스터',
      '고객 이름·이메일·주소·활성 여부. 대여(rental)·결제(payment)의 주체. 개인정보 포함 — 접근 통제 대상.',
      599, 'CONFIDENTIAL', 'true', 'first_name,last_name,email,address_id', 'GOLD'),
-    ('sakila-mysql.sakila.rental.dataset', 'sakila.rental', '대여',
+    ('urn:argus:dataset:sakila-mysql:sakila.rental', 'sakila.rental', '대여',
      'DVD 대여 트랜잭션 (대여~반납)',
      '재고(inventory) 단위의 대여·반납 이력. 대여일시·반납일시·담당 직원을 기록하며 결제(payment)의 근거가 된다.',
      16044, 'INTERNAL', 'false', NULL, 'GOLD'),
-    ('sakila-mysql.sakila.payment.dataset', 'sakila.payment', '결제',
+    ('urn:argus:dataset:sakila-mysql:sakila.payment', 'sakila.payment', '결제',
      '대여 요금 결제 트랜잭션',
      '고객의 대여 건별 결제 금액·결제일시. 매출 분석의 기준 팩트 테이블.',
      16049, 'INTERNAL', 'false', NULL, 'GOLD'),
-    ('sakila-mysql.sakila.inventory.dataset', 'sakila.inventory', '재고',
+    ('urn:argus:dataset:sakila-mysql:sakila.inventory', 'sakila.inventory', '재고',
      '점포별 보유 영화 재고(실물 DVD)',
      '영화(film) × 점포(store) 단위의 실물 DVD 재고. 대여 가능 여부 판단의 기준.',
      4581, 'INTERNAL', 'false', NULL, 'SILVER'),
-    ('sakila-mysql.sakila.store.dataset', 'sakila.store', '점포',
+    ('urn:argus:dataset:sakila-mysql:sakila.store', 'sakila.store', '점포',
      'DVD 대여 점포 마스터',
      '점포의 관리 직원·주소 정보. 재고와 고객이 점포에 귀속된다.',
      2, 'INTERNAL', 'false', NULL, 'SILVER'),
-    ('sakila-mysql.sakila.staff.dataset', 'sakila.staff', '직원',
+    ('urn:argus:dataset:sakila-mysql:sakila.staff', 'sakila.staff', '직원',
      '점포 직원 마스터',
      '직원의 이름·이메일·로그인 계정 정보. 대여/결제 처리의 담당자. 개인정보 포함.',
      2, 'CONFIDENTIAL', 'true', 'first_name,last_name,email,username,picture', 'SILVER'),
-    ('sakila-mysql.sakila.address.dataset', 'sakila.address', '주소',
+    ('urn:argus:dataset:sakila-mysql:sakila.address', 'sakila.address', '주소',
      '고객·직원·점포 공용 주소',
      '시(city)·우편번호·전화번호를 포함한 주소 마스터. 고객/직원/점포가 참조. 개인정보 포함.',
      603, 'CONFIDENTIAL', 'true', 'address,phone,postal_code', 'BRONZE'),
-    ('sakila-mysql.sakila.city.dataset', 'sakila.city', '도시',
+    ('urn:argus:dataset:sakila-mysql:sakila.city', 'sakila.city', '도시',
      '도시 마스터 (주소 상위)',
      '국가(country)에 속한 도시 정보.',
      600, 'PUBLIC', 'false', NULL, 'BRONZE'),
-    ('sakila-mysql.sakila.country.dataset', 'sakila.country', '국가',
+    ('urn:argus:dataset:sakila-mysql:sakila.country', 'sakila.country', '국가',
      '국가 마스터',
      '주소 체계의 최상위 분류.',
      109, 'PUBLIC', 'false', NULL, 'BRONZE'),
-    ('sakila-mysql.sakila.category.dataset', 'sakila.category', '카테고리',
+    ('urn:argus:dataset:sakila-mysql:sakila.category', 'sakila.category', '카테고리',
      '영화 장르 분류',
      'Action/Comedy/Drama 등 16개 장르. film_category 매핑으로 영화와 연결.',
      16, 'PUBLIC', 'false', NULL, 'BRONZE'),
-    ('sakila-mysql.sakila.language.dataset', 'sakila.language', '언어',
+    ('urn:argus:dataset:sakila-mysql:sakila.language', 'sakila.language', '언어',
      '영화 언어 마스터',
      '영화의 음성/원어 언어 분류.',
      6, 'PUBLIC', 'false', NULL, 'BRONZE'),
-    ('sakila-mysql.sakila.film_actor.dataset', 'sakila.film_actor', '영화-배우 매핑',
+    ('urn:argus:dataset:sakila-mysql:sakila.film_actor', 'sakila.film_actor', '영화-배우 매핑',
      '영화 × 배우 다대다 매핑',
      '영화별 출연 배우 매핑 테이블.',
      5462, 'INTERNAL', 'false', NULL, 'BRONZE'),
-    ('sakila-mysql.sakila.film_category.dataset', 'sakila.film_category', '영화-카테고리 매핑',
+    ('urn:argus:dataset:sakila-mysql:sakila.film_category', 'sakila.film_category', '영화-카테고리 매핑',
      '영화 × 장르 다대다 매핑',
      '영화별 장르 매핑 테이블.',
      1000, 'INTERNAL', 'false', NULL, 'BRONZE'),
-    ('sakila-mysql.sakila.film_text.dataset', 'sakila.film_text', '영화 검색 텍스트',
+    ('urn:argus:dataset:sakila-mysql:sakila.film_text', 'sakila.film_text', '영화 검색 텍스트',
      '영화 제목·설명 전문 검색용 테이블',
      'MyISAM FULLTEXT 인덱스 기반 영화 검색용 비정규 테이블.',
      1000, 'INTERNAL', 'false', NULL, 'BRONZE')
@@ -143,7 +143,7 @@ FROM (VALUES
     ('special_features',     'ARRAY',  'SET',               '부가 기능 (예고편/코멘터리 등)',     'true',  'false', 11, NULL),
     ('last_update',          'DATE',   'TIMESTAMP',         '최종 수정 일시',                     'false', 'false', 12, NULL)
 ) AS f(field_path, field_type, native_type, description, nullable, is_pk, ordinal, pii_type)
-JOIN catalog_datasets d ON d.urn = 'sakila-mysql.sakila.film.dataset'
+JOIN catalog_datasets d ON d.urn = 'urn:argus:dataset:sakila-mysql:sakila.film'
 WHERE NOT EXISTS (SELECT 1 FROM catalog_dataset_schemas s WHERE s.dataset_id = d.id AND s.field_path = f.field_path);
 
 -- actor (4)
@@ -156,7 +156,7 @@ FROM (VALUES
     ('last_name',   'STRING', 'VARCHAR(45)',       '성',              'false', 'false', 2, 'NAME'),
     ('last_update', 'DATE',   'TIMESTAMP',         '최종 수정 일시',  'false', 'false', 3, NULL)
 ) AS f(field_path, field_type, native_type, description, nullable, is_pk, ordinal, pii_type)
-JOIN catalog_datasets d ON d.urn = 'sakila-mysql.sakila.actor.dataset'
+JOIN catalog_datasets d ON d.urn = 'urn:argus:dataset:sakila-mysql:sakila.actor'
 WHERE NOT EXISTS (SELECT 1 FROM catalog_dataset_schemas s WHERE s.dataset_id = d.id AND s.field_path = f.field_path);
 
 -- customer (9)
@@ -174,7 +174,7 @@ FROM (VALUES
     ('create_date', 'DATE',    'DATETIME',          '가입 일시',                 'false', 'false', 7, NULL),
     ('last_update', 'DATE',    'TIMESTAMP',         '최종 수정 일시',            'false', 'false', 8, NULL)
 ) AS f(field_path, field_type, native_type, description, nullable, is_pk, ordinal, pii_type)
-JOIN catalog_datasets d ON d.urn = 'sakila-mysql.sakila.customer.dataset'
+JOIN catalog_datasets d ON d.urn = 'urn:argus:dataset:sakila-mysql:sakila.customer'
 WHERE NOT EXISTS (SELECT 1 FROM catalog_dataset_schemas s WHERE s.dataset_id = d.id AND s.field_path = f.field_path);
 
 -- rental (7)
@@ -190,7 +190,7 @@ FROM (VALUES
     ('staff_id',     'NUMBER', 'TINYINT UNSIGNED',  '처리 직원 (staff FK)',           'false', 'false', 5, NULL),
     ('last_update',  'DATE',   'TIMESTAMP',         '최종 수정 일시',                 'false', 'false', 6, NULL)
 ) AS f(field_path, field_type, native_type, description, nullable, is_pk, ordinal, pii_type)
-JOIN catalog_datasets d ON d.urn = 'sakila-mysql.sakila.rental.dataset'
+JOIN catalog_datasets d ON d.urn = 'urn:argus:dataset:sakila-mysql:sakila.rental'
 WHERE NOT EXISTS (SELECT 1 FROM catalog_dataset_schemas s WHERE s.dataset_id = d.id AND s.field_path = f.field_path);
 
 -- payment (7)
@@ -206,7 +206,7 @@ FROM (VALUES
     ('payment_date', 'DATE',   'DATETIME',          '결제 일시',                 'false', 'false', 5, NULL),
     ('last_update',  'DATE',   'TIMESTAMP',         '최종 수정 일시',            'false', 'false', 6, NULL)
 ) AS f(field_path, field_type, native_type, description, nullable, is_pk, ordinal, pii_type)
-JOIN catalog_datasets d ON d.urn = 'sakila-mysql.sakila.payment.dataset'
+JOIN catalog_datasets d ON d.urn = 'urn:argus:dataset:sakila-mysql:sakila.payment'
 WHERE NOT EXISTS (SELECT 1 FROM catalog_dataset_schemas s WHERE s.dataset_id = d.id AND s.field_path = f.field_path);
 
 -- inventory (4)
@@ -219,7 +219,7 @@ FROM (VALUES
     ('store_id',     'NUMBER', 'TINYINT UNSIGNED',   '보유 점포 (store FK)',    'false', 'false', 2, NULL),
     ('last_update',  'DATE',   'TIMESTAMP',          '최종 수정 일시',          'false', 'false', 3, NULL)
 ) AS f(field_path, field_type, native_type, description, nullable, is_pk, ordinal, pii_type)
-JOIN catalog_datasets d ON d.urn = 'sakila-mysql.sakila.inventory.dataset'
+JOIN catalog_datasets d ON d.urn = 'urn:argus:dataset:sakila-mysql:sakila.inventory'
 WHERE NOT EXISTS (SELECT 1 FROM catalog_dataset_schemas s WHERE s.dataset_id = d.id AND s.field_path = f.field_path);
 
 -- store (4)
@@ -232,7 +232,7 @@ FROM (VALUES
     ('address_id',       'NUMBER', 'SMALLINT UNSIGNED', '점포 주소 (address FK)', 'false', 'false', 2, NULL),
     ('last_update',      'DATE',   'TIMESTAMP',         '최종 수정 일시',         'false', 'false', 3, NULL)
 ) AS f(field_path, field_type, native_type, description, nullable, is_pk, ordinal, pii_type)
-JOIN catalog_datasets d ON d.urn = 'sakila-mysql.sakila.store.dataset'
+JOIN catalog_datasets d ON d.urn = 'urn:argus:dataset:sakila-mysql:sakila.store'
 WHERE NOT EXISTS (SELECT 1 FROM catalog_dataset_schemas s WHERE s.dataset_id = d.id AND s.field_path = f.field_path);
 
 -- staff (11)
@@ -252,7 +252,7 @@ FROM (VALUES
     ('password',    'STRING',  'VARCHAR(40)',       '비밀번호 해시(SHA-1)',    'true',  'false', 9, 'CREDENTIAL'),
     ('last_update', 'DATE',    'TIMESTAMP',         '최종 수정 일시',          'false', 'false', 10, NULL)
 ) AS f(field_path, field_type, native_type, description, nullable, is_pk, ordinal, pii_type)
-JOIN catalog_datasets d ON d.urn = 'sakila-mysql.sakila.staff.dataset'
+JOIN catalog_datasets d ON d.urn = 'urn:argus:dataset:sakila-mysql:sakila.staff'
 WHERE NOT EXISTS (SELECT 1 FROM catalog_dataset_schemas s WHERE s.dataset_id = d.id AND s.field_path = f.field_path);
 
 -- address (9)
@@ -270,7 +270,7 @@ FROM (VALUES
     ('location',    'BYTES',  'GEOMETRY',          '좌표(공간 데이터)',    'false', 'false', 7, NULL),
     ('last_update', 'DATE',   'TIMESTAMP',         '최종 수정 일시',       'false', 'false', 8, NULL)
 ) AS f(field_path, field_type, native_type, description, nullable, is_pk, ordinal, pii_type)
-JOIN catalog_datasets d ON d.urn = 'sakila-mysql.sakila.address.dataset'
+JOIN catalog_datasets d ON d.urn = 'urn:argus:dataset:sakila-mysql:sakila.address'
 WHERE NOT EXISTS (SELECT 1 FROM catalog_dataset_schemas s WHERE s.dataset_id = d.id AND s.field_path = f.field_path);
 
 -- city (4)
@@ -283,7 +283,7 @@ FROM (VALUES
     ('country_id',  'NUMBER', 'SMALLINT UNSIGNED', '국가 (country FK)',  'false', 'false', 2, NULL),
     ('last_update', 'DATE',   'TIMESTAMP',         '최종 수정 일시',     'false', 'false', 3, NULL)
 ) AS f(field_path, field_type, native_type, description, nullable, is_pk, ordinal, pii_type)
-JOIN catalog_datasets d ON d.urn = 'sakila-mysql.sakila.city.dataset'
+JOIN catalog_datasets d ON d.urn = 'urn:argus:dataset:sakila-mysql:sakila.city'
 WHERE NOT EXISTS (SELECT 1 FROM catalog_dataset_schemas s WHERE s.dataset_id = d.id AND s.field_path = f.field_path);
 
 -- country (3)
@@ -295,7 +295,7 @@ FROM (VALUES
     ('country',     'STRING', 'VARCHAR(50)',       '국가명',          'false', 'false', 1, NULL),
     ('last_update', 'DATE',   'TIMESTAMP',         '최종 수정 일시',  'false', 'false', 2, NULL)
 ) AS f(field_path, field_type, native_type, description, nullable, is_pk, ordinal, pii_type)
-JOIN catalog_datasets d ON d.urn = 'sakila-mysql.sakila.country.dataset'
+JOIN catalog_datasets d ON d.urn = 'urn:argus:dataset:sakila-mysql:sakila.country'
 WHERE NOT EXISTS (SELECT 1 FROM catalog_dataset_schemas s WHERE s.dataset_id = d.id AND s.field_path = f.field_path);
 
 -- category (3)
@@ -307,7 +307,7 @@ FROM (VALUES
     ('name',        'STRING', 'VARCHAR(25)',      '장르명',           'false', 'false', 1, NULL),
     ('last_update', 'DATE',   'TIMESTAMP',        '최종 수정 일시',   'false', 'false', 2, NULL)
 ) AS f(field_path, field_type, native_type, description, nullable, is_pk, ordinal, pii_type)
-JOIN catalog_datasets d ON d.urn = 'sakila-mysql.sakila.category.dataset'
+JOIN catalog_datasets d ON d.urn = 'urn:argus:dataset:sakila-mysql:sakila.category'
 WHERE NOT EXISTS (SELECT 1 FROM catalog_dataset_schemas s WHERE s.dataset_id = d.id AND s.field_path = f.field_path);
 
 -- language (3)
@@ -319,7 +319,7 @@ FROM (VALUES
     ('name',        'STRING', 'CHAR(20)',         '언어명',          'false', 'false', 1, NULL),
     ('last_update', 'DATE',   'TIMESTAMP',        '최종 수정 일시',  'false', 'false', 2, NULL)
 ) AS f(field_path, field_type, native_type, description, nullable, is_pk, ordinal, pii_type)
-JOIN catalog_datasets d ON d.urn = 'sakila-mysql.sakila.language.dataset'
+JOIN catalog_datasets d ON d.urn = 'urn:argus:dataset:sakila-mysql:sakila.language'
 WHERE NOT EXISTS (SELECT 1 FROM catalog_dataset_schemas s WHERE s.dataset_id = d.id AND s.field_path = f.field_path);
 
 -- film_actor (3)
@@ -331,7 +331,7 @@ FROM (VALUES
     ('film_id',     'NUMBER', 'SMALLINT UNSIGNED', '영화 (film FK, 복합 PK)',  'false', 'true',  1, NULL),
     ('last_update', 'DATE',   'TIMESTAMP',         '최종 수정 일시',           'false', 'false', 2, NULL)
 ) AS f(field_path, field_type, native_type, description, nullable, is_pk, ordinal, pii_type)
-JOIN catalog_datasets d ON d.urn = 'sakila-mysql.sakila.film_actor.dataset'
+JOIN catalog_datasets d ON d.urn = 'urn:argus:dataset:sakila-mysql:sakila.film_actor'
 WHERE NOT EXISTS (SELECT 1 FROM catalog_dataset_schemas s WHERE s.dataset_id = d.id AND s.field_path = f.field_path);
 
 -- film_category (3)
@@ -343,7 +343,7 @@ FROM (VALUES
     ('category_id', 'NUMBER', 'TINYINT UNSIGNED',  '카테고리 (category FK, 복합 PK)', 'false', 'true',  1, NULL),
     ('last_update', 'DATE',   'TIMESTAMP',         '최종 수정 일시',                  'false', 'false', 2, NULL)
 ) AS f(field_path, field_type, native_type, description, nullable, is_pk, ordinal, pii_type)
-JOIN catalog_datasets d ON d.urn = 'sakila-mysql.sakila.film_category.dataset'
+JOIN catalog_datasets d ON d.urn = 'urn:argus:dataset:sakila-mysql:sakila.film_category'
 WHERE NOT EXISTS (SELECT 1 FROM catalog_dataset_schemas s WHERE s.dataset_id = d.id AND s.field_path = f.field_path);
 
 -- film_text (3)
@@ -355,7 +355,7 @@ FROM (VALUES
     ('title',       'STRING', 'VARCHAR(255)', '영화 제목 (FULLTEXT 인덱스)', 'false', 'false', 1, NULL),
     ('description', 'STRING', 'TEXT',         '줄거리 (FULLTEXT 인덱스)',    'true',  'false', 2, NULL)
 ) AS f(field_path, field_type, native_type, description, nullable, is_pk, ordinal, pii_type)
-JOIN catalog_datasets d ON d.urn = 'sakila-mysql.sakila.film_text.dataset'
+JOIN catalog_datasets d ON d.urn = 'urn:argus:dataset:sakila-mysql:sakila.film_text'
 WHERE NOT EXISTS (SELECT 1 FROM catalog_dataset_schemas s WHERE s.dataset_id = d.id AND s.field_path = f.field_path);
 
 
@@ -385,7 +385,7 @@ UPDATE catalog_datasets SET ddl = $ddl$CREATE TABLE film (
   CONSTRAINT fk_film_language FOREIGN KEY (language_id) REFERENCES language (language_id) ON DELETE RESTRICT ON UPDATE CASCADE,
   CONSTRAINT fk_film_language_original FOREIGN KEY (original_language_id) REFERENCES language (language_id) ON DELETE RESTRICT ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;$ddl$
-WHERE urn = 'sakila-mysql.sakila.film.dataset';
+WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.film';
 
 UPDATE catalog_datasets SET ddl = $ddl$CREATE TABLE actor (
   actor_id SMALLINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -395,7 +395,7 @@ UPDATE catalog_datasets SET ddl = $ddl$CREATE TABLE actor (
   PRIMARY KEY (actor_id),
   KEY idx_actor_last_name (last_name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;$ddl$
-WHERE urn = 'sakila-mysql.sakila.actor.dataset';
+WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.actor';
 
 UPDATE catalog_datasets SET ddl = $ddl$CREATE TABLE customer (
   customer_id SMALLINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -414,7 +414,7 @@ UPDATE catalog_datasets SET ddl = $ddl$CREATE TABLE customer (
   CONSTRAINT fk_customer_address FOREIGN KEY (address_id) REFERENCES address (address_id) ON DELETE RESTRICT ON UPDATE CASCADE,
   CONSTRAINT fk_customer_store FOREIGN KEY (store_id) REFERENCES store (store_id) ON DELETE RESTRICT ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;$ddl$
-WHERE urn = 'sakila-mysql.sakila.customer.dataset';
+WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.customer';
 
 UPDATE catalog_datasets SET ddl = $ddl$CREATE TABLE rental (
   rental_id INT NOT NULL AUTO_INCREMENT,
@@ -433,7 +433,7 @@ UPDATE catalog_datasets SET ddl = $ddl$CREATE TABLE rental (
   CONSTRAINT fk_rental_inventory FOREIGN KEY (inventory_id) REFERENCES inventory (inventory_id) ON DELETE RESTRICT ON UPDATE CASCADE,
   CONSTRAINT fk_rental_customer FOREIGN KEY (customer_id) REFERENCES customer (customer_id) ON DELETE RESTRICT ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;$ddl$
-WHERE urn = 'sakila-mysql.sakila.rental.dataset';
+WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.rental';
 
 UPDATE catalog_datasets SET ddl = $ddl$CREATE TABLE payment (
   payment_id SMALLINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -450,7 +450,7 @@ UPDATE catalog_datasets SET ddl = $ddl$CREATE TABLE payment (
   CONSTRAINT fk_payment_customer FOREIGN KEY (customer_id) REFERENCES customer (customer_id) ON DELETE RESTRICT ON UPDATE CASCADE,
   CONSTRAINT fk_payment_staff FOREIGN KEY (staff_id) REFERENCES staff (staff_id) ON DELETE RESTRICT ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;$ddl$
-WHERE urn = 'sakila-mysql.sakila.payment.dataset';
+WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.payment';
 
 UPDATE catalog_datasets SET ddl = $ddl$CREATE TABLE inventory (
   inventory_id MEDIUMINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -463,7 +463,7 @@ UPDATE catalog_datasets SET ddl = $ddl$CREATE TABLE inventory (
   CONSTRAINT fk_inventory_store FOREIGN KEY (store_id) REFERENCES store (store_id) ON DELETE RESTRICT ON UPDATE CASCADE,
   CONSTRAINT fk_inventory_film FOREIGN KEY (film_id) REFERENCES film (film_id) ON DELETE RESTRICT ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;$ddl$
-WHERE urn = 'sakila-mysql.sakila.inventory.dataset';
+WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.inventory';
 
 UPDATE catalog_datasets SET ddl = $ddl$CREATE TABLE store (
   store_id TINYINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -476,7 +476,7 @@ UPDATE catalog_datasets SET ddl = $ddl$CREATE TABLE store (
   CONSTRAINT fk_store_staff FOREIGN KEY (manager_staff_id) REFERENCES staff (staff_id) ON DELETE RESTRICT ON UPDATE CASCADE,
   CONSTRAINT fk_store_address FOREIGN KEY (address_id) REFERENCES address (address_id) ON DELETE RESTRICT ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;$ddl$
-WHERE urn = 'sakila-mysql.sakila.store.dataset';
+WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.store';
 
 UPDATE catalog_datasets SET ddl = $ddl$CREATE TABLE staff (
   staff_id TINYINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -496,7 +496,7 @@ UPDATE catalog_datasets SET ddl = $ddl$CREATE TABLE staff (
   CONSTRAINT fk_staff_store FOREIGN KEY (store_id) REFERENCES store (store_id) ON DELETE RESTRICT ON UPDATE CASCADE,
   CONSTRAINT fk_staff_address FOREIGN KEY (address_id) REFERENCES address (address_id) ON DELETE RESTRICT ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;$ddl$
-WHERE urn = 'sakila-mysql.sakila.staff.dataset';
+WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.staff';
 
 UPDATE catalog_datasets SET ddl = $ddl$CREATE TABLE address (
   address_id SMALLINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -513,7 +513,7 @@ UPDATE catalog_datasets SET ddl = $ddl$CREATE TABLE address (
   SPATIAL KEY idx_location (location),
   CONSTRAINT fk_address_city FOREIGN KEY (city_id) REFERENCES city (city_id) ON DELETE RESTRICT ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;$ddl$
-WHERE urn = 'sakila-mysql.sakila.address.dataset';
+WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.address';
 
 UPDATE catalog_datasets SET ddl = $ddl$CREATE TABLE city (
   city_id SMALLINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -524,7 +524,7 @@ UPDATE catalog_datasets SET ddl = $ddl$CREATE TABLE city (
   KEY idx_fk_country_id (country_id),
   CONSTRAINT fk_city_country FOREIGN KEY (country_id) REFERENCES country (country_id) ON DELETE RESTRICT ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;$ddl$
-WHERE urn = 'sakila-mysql.sakila.city.dataset';
+WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.city';
 
 UPDATE catalog_datasets SET ddl = $ddl$CREATE TABLE country (
   country_id SMALLINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -532,7 +532,7 @@ UPDATE catalog_datasets SET ddl = $ddl$CREATE TABLE country (
   last_update TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (country_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;$ddl$
-WHERE urn = 'sakila-mysql.sakila.country.dataset';
+WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.country';
 
 UPDATE catalog_datasets SET ddl = $ddl$CREATE TABLE category (
   category_id TINYINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -540,7 +540,7 @@ UPDATE catalog_datasets SET ddl = $ddl$CREATE TABLE category (
   last_update TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (category_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;$ddl$
-WHERE urn = 'sakila-mysql.sakila.category.dataset';
+WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.category';
 
 UPDATE catalog_datasets SET ddl = $ddl$CREATE TABLE language (
   language_id TINYINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -548,7 +548,7 @@ UPDATE catalog_datasets SET ddl = $ddl$CREATE TABLE language (
   last_update TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (language_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;$ddl$
-WHERE urn = 'sakila-mysql.sakila.language.dataset';
+WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.language';
 
 UPDATE catalog_datasets SET ddl = $ddl$CREATE TABLE film_actor (
   actor_id SMALLINT UNSIGNED NOT NULL,
@@ -559,7 +559,7 @@ UPDATE catalog_datasets SET ddl = $ddl$CREATE TABLE film_actor (
   CONSTRAINT fk_film_actor_actor FOREIGN KEY (actor_id) REFERENCES actor (actor_id) ON DELETE RESTRICT ON UPDATE CASCADE,
   CONSTRAINT fk_film_actor_film FOREIGN KEY (film_id) REFERENCES film (film_id) ON DELETE RESTRICT ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;$ddl$
-WHERE urn = 'sakila-mysql.sakila.film_actor.dataset';
+WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.film_actor';
 
 UPDATE catalog_datasets SET ddl = $ddl$CREATE TABLE film_category (
   film_id SMALLINT UNSIGNED NOT NULL,
@@ -569,7 +569,7 @@ UPDATE catalog_datasets SET ddl = $ddl$CREATE TABLE film_category (
   CONSTRAINT fk_film_category_film FOREIGN KEY (film_id) REFERENCES film (film_id) ON DELETE RESTRICT ON UPDATE CASCADE,
   CONSTRAINT fk_film_category_category FOREIGN KEY (category_id) REFERENCES category (category_id) ON DELETE RESTRICT ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;$ddl$
-WHERE urn = 'sakila-mysql.sakila.film_category.dataset';
+WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.film_category';
 
 UPDATE catalog_datasets SET ddl = $ddl$CREATE TABLE film_text (
   film_id SMALLINT NOT NULL,
@@ -578,7 +578,7 @@ UPDATE catalog_datasets SET ddl = $ddl$CREATE TABLE film_text (
   PRIMARY KEY (film_id),
   FULLTEXT KEY idx_title_description (title, description)
 ) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4;$ddl$
-WHERE urn = 'sakila-mysql.sakila.film_text.dataset';
+WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.film_text';
 
 
 -- ---------------------------------------------------------------------------
@@ -602,7 +602,7 @@ DVD 대여점이 보유한 **영화 상품 마스터**. 대여 비즈니스의 �
 
 ## 활용
 영화별 대여 빈도·매출 집계, 장르별 트렌드 분석, 재고 최적화(회전율 낮은 타이틀 식별)의 기준 차원.$md$
-WHERE urn = 'sakila-mysql.sakila.film.dataset';
+WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.film';
 
 UPDATE catalog_datasets SET description = $md$## 개요
 **대여~반납 트랜잭션 원장**. 누가(customer) 무엇을(inventory) 언제 빌려가고 반납했는지를 기록하는 핵심 팩트 테이블.
@@ -620,7 +620,7 @@ UPDATE catalog_datasets SET description = $md$## 개요
 
 ## 활용
 연체 감지(`return_date IS NULL AND rental_date + rental_duration < now()`), 일별 대여량 추이, 고객 대여 이력 조회.$md$
-WHERE urn = 'sakila-mysql.sakila.rental.dataset';
+WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.rental';
 
 UPDATE catalog_datasets SET description = $md$## 개요
 **대여 요금 결제 원장**. 매출 분석의 단일 진실 공급원(SSOT)이며, 회계 정산의 근거 데이터.
@@ -635,7 +635,7 @@ UPDATE catalog_datasets SET description = $md$## 개요
 
 ## 활용
 일/월별 매출 집계, 점포·직원별 수납 실적, 고객 LTV 산출. `rental_id IS NULL` 행은 원거래가 삭제된 이력성 결제.$md$
-WHERE urn = 'sakila-mysql.sakila.payment.dataset';
+WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.payment';
 
 UPDATE catalog_datasets SET description = $md$## 개요
 대여점 **회원(고객) 마스터**. 개인정보 포함 — `CONFIDENTIAL` 등급, 접근 통제 및 마스킹 대상.
@@ -652,7 +652,7 @@ UPDATE catalog_datasets SET description = $md$## 개요
 
 ## 활용
 활성 회원 집계, 가입 코호트별 잔존율, 우수 고객(대여·결제 상위) 식별. PII 컬럼은 분석 시 가명처리 필수.$md$
-WHERE urn = 'sakila-mysql.sakila.customer.dataset';
+WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.customer';
 
 UPDATE catalog_datasets SET description = $md$## 개요
 **실물 DVD 재고 개체**. 같은 영화라도 점포·수량별로 행이 분리되는 재고 단위 테이블.
@@ -666,7 +666,7 @@ UPDATE catalog_datasets SET description = $md$## 개요
 
 ## 활용
 대여 가능 여부 판단(해당 inventory 의 미반납 rental 존재 여부), 점포별 보유량·가동률 분석.$md$
-WHERE urn = 'sakila-mysql.sakila.inventory.dataset';
+WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.inventory';
 
 UPDATE catalog_datasets SET description = $md$## 개요
 DVD 대여 **영업점 마스터**. 재고·고객·직원이 모두 점포 단위로 귀속되는 조직 차원의 최상위 엔티티.
@@ -680,7 +680,7 @@ DVD 대여 **영업점 마스터**. 재고·고객·직원이 모두 점포 단�
 
 ## 활용
 점포별 매출·대여량·재고 비교의 기준 차원.$md$
-WHERE urn = 'sakila-mysql.sakila.store.dataset';
+WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.store';
 
 UPDATE catalog_datasets SET description = $md$## 개요
 점포 **직원 마스터**. 대여/결제 처리의 담당자이자 시스템 로그인 계정. 개인정보·자격증명 포함 — `CONFIDENTIAL`.
@@ -695,7 +695,7 @@ UPDATE catalog_datasets SET description = $md$## 개요
 
 ## 활용
 직원별 처리 실적 분석. 자격증명 컬럼은 어떤 분석 환경으로도 반출 금지.$md$
-WHERE urn = 'sakila-mysql.sakila.staff.dataset';
+WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.staff';
 
 UPDATE catalog_datasets SET description = $md$## 개요
 영화 **출연 배우 마스터**. film_actor 매핑을 통해 영화와 다대다로 연결된다.
@@ -705,7 +705,7 @@ UPDATE catalog_datasets SET description = $md$## 개요
 
 ## 활용
 배우별 출연작 검색, 인기 배우(출연작 대여량 기준) 분석.$md$
-WHERE urn = 'sakila-mysql.sakila.actor.dataset';
+WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.actor';
 
 UPDATE catalog_datasets SET description = $md$## 개요
 고객·직원·점포가 **공용으로 참조하는 주소 마스터**. 연락처(전화)와 공간 좌표 포함 — `CONFIDENTIAL`.
@@ -720,7 +720,7 @@ UPDATE catalog_datasets SET description = $md$## 개요
 
 ## 활용
 지역별 고객 분포, 점포 상권 분석. PII 컬럼은 마스킹 후 사용.$md$
-WHERE urn = 'sakila-mysql.sakila.address.dataset';
+WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.address';
 
 UPDATE catalog_datasets SET description = $md$## 개요
 주소 체계의 **도시 마스터**. country 의 하위 계층.
@@ -730,7 +730,7 @@ UPDATE catalog_datasets SET description = $md$## 개요
 
 ## 활용
 지역(도시) 단위 고객·매출 분포 집계의 차원 테이블.$md$
-WHERE urn = 'sakila-mysql.sakila.city.dataset';
+WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.city';
 
 UPDATE catalog_datasets SET description = $md$## 개요
 주소 체계의 **최상위 국가 마스터**.
@@ -740,42 +740,42 @@ UPDATE catalog_datasets SET description = $md$## 개요
 
 ## 활용
 국가 단위 롤업 집계의 차원 테이블.$md$
-WHERE urn = 'sakila-mysql.sakila.country.dataset';
+WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.country';
 
 UPDATE catalog_datasets SET description = $md$## 개요
 영화 **장르 분류 마스터** (Action/Comedy/Drama 등 16종). film_category 매핑으로 영화와 다대다 연결.
 
 ## 활용
 장르별 대여량·매출 분석, 추천(선호 장르) 피처의 기준 차원. 용어집 *장르* 용어와 연결됨.$md$
-WHERE urn = 'sakila-mysql.sakila.category.dataset';
+WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.category';
 
 UPDATE catalog_datasets SET description = $md$## 개요
 영화 **언어 마스터**. film 의 음성 언어(`language_id`)와 원어(`original_language_id`) 양쪽에서 참조된다.
 
 ## 활용
 언어별 카탈로그 구성 분석. 더빙/자막 전략 수립의 기준 차원.$md$
-WHERE urn = 'sakila-mysql.sakila.language.dataset';
+WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.language';
 
 UPDATE catalog_datasets SET description = $md$## 개요
 **영화 × 배우 다대다 매핑**. 복합 PK (`actor_id`, `film_id`).
 
 ## 활용
 배우별 출연작 조회, 영화별 캐스팅 조회의 브리지 테이블.$md$
-WHERE urn = 'sakila-mysql.sakila.film_actor.dataset';
+WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.film_actor';
 
 UPDATE catalog_datasets SET description = $md$## 개요
 **영화 × 장르 다대다 매핑**. 복합 PK (`film_id`, `category_id`). Sakila 에서는 영화당 장르 1개가 부여되어 있다.
 
 ## 활용
 장르 차원 분석의 브리지 테이블.$md$
-WHERE urn = 'sakila-mysql.sakila.film_category.dataset';
+WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.film_category';
 
 UPDATE catalog_datasets SET description = $md$## 개요
 영화 제목·줄거리의 **전문 검색(FULLTEXT) 전용 비정규 테이블** (MyISAM). film 과 동일 키(film_id)를 공유한다.
 
 ## 활용
 `MATCH(title, description) AGAINST(...)` 키워드 검색. 정합성은 트리거로 film 과 동기화되는 파생 데이터.$md$
-WHERE urn = 'sakila-mysql.sakila.film_text.dataset';
+WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.film_text';
 
 -- ---------------------------------------------------------------------------
 -- 3. 태그 + 데이터셋 태그 + 소유자
@@ -801,21 +801,21 @@ INSERT INTO catalog_dataset_tags (dataset_id, tag_id)
 SELECT d.id, t.id
 FROM catalog_datasets d
 JOIN catalog_tags t ON t.name = '미디어'
-WHERE d.urn IN ('sakila-mysql.sakila.film.dataset', 'sakila-mysql.sakila.actor.dataset', 'sakila-mysql.sakila.category.dataset')
+WHERE d.urn IN ('urn:argus:dataset:sakila-mysql:sakila.film', 'urn:argus:dataset:sakila-mysql:sakila.actor', 'urn:argus:dataset:sakila-mysql:sakila.category')
   AND NOT EXISTS (SELECT 1 FROM catalog_dataset_tags dt WHERE dt.dataset_id = d.id AND dt.tag_id = t.id);
 
 -- 핵심 테이블 소유자 (기술/비즈니스)
 INSERT INTO catalog_owners (dataset_id, owner_name, owner_type)
 SELECT d.id, o.owner_name, o.owner_type
 FROM (VALUES
-    ('sakila-mysql.sakila.film.dataset',     'admin',  'TECHNICAL_OWNER'),
-    ('sakila-mysql.sakila.film.dataset',     'mjkim',  'BUSINESS_OWNER'),
-    ('sakila-mysql.sakila.rental.dataset',   'admin',  'TECHNICAL_OWNER'),
-    ('sakila-mysql.sakila.rental.dataset',   'khshin', 'BUSINESS_OWNER'),
-    ('sakila-mysql.sakila.payment.dataset',  'admin',  'TECHNICAL_OWNER'),
-    ('sakila-mysql.sakila.payment.dataset',  'tkoh',   'BUSINESS_OWNER'),
-    ('sakila-mysql.sakila.customer.dataset', 'admin',  'TECHNICAL_OWNER'),
-    ('sakila-mysql.sakila.customer.dataset', 'ejcho',  'DATA_STEWARD')
+    ('urn:argus:dataset:sakila-mysql:sakila.film',     'admin',  'TECHNICAL_OWNER'),
+    ('urn:argus:dataset:sakila-mysql:sakila.film',     'mjkim',  'BUSINESS_OWNER'),
+    ('urn:argus:dataset:sakila-mysql:sakila.rental',   'admin',  'TECHNICAL_OWNER'),
+    ('urn:argus:dataset:sakila-mysql:sakila.rental',   'khshin', 'BUSINESS_OWNER'),
+    ('urn:argus:dataset:sakila-mysql:sakila.payment',  'admin',  'TECHNICAL_OWNER'),
+    ('urn:argus:dataset:sakila-mysql:sakila.payment',  'tkoh',   'BUSINESS_OWNER'),
+    ('urn:argus:dataset:sakila-mysql:sakila.customer', 'admin',  'TECHNICAL_OWNER'),
+    ('urn:argus:dataset:sakila-mysql:sakila.customer', 'ejcho',  'DATA_STEWARD')
 ) AS o(urn, owner_name, owner_type)
 JOIN catalog_datasets d ON d.urn = o.urn
 WHERE NOT EXISTS (
@@ -852,16 +852,16 @@ ON CONFLICT (term_type, name) DO NOTHING;
 INSERT INTO catalog_dataset_glossary_terms (dataset_id, term_id)
 SELECT d.id, g.id
 FROM (VALUES
-    ('sakila-mysql.sakila.rental.dataset',    '대여'),
-    ('sakila-mysql.sakila.rental.dataset',    '반납'),
-    ('sakila-mysql.sakila.payment.dataset',   '연체료'),
-    ('sakila-mysql.sakila.film.dataset',      '대여료'),
-    ('sakila-mysql.sakila.film.dataset',      '교체비용'),
-    ('sakila-mysql.sakila.film.dataset',      '관람등급'),
-    ('sakila-mysql.sakila.inventory.dataset', '영화재고'),
-    ('sakila-mysql.sakila.store.dataset',     '대여점포'),
-    ('sakila-mysql.sakila.customer.dataset',  '활성회원'),
-    ('sakila-mysql.sakila.category.dataset',  '장르')
+    ('urn:argus:dataset:sakila-mysql:sakila.rental',    '대여'),
+    ('urn:argus:dataset:sakila-mysql:sakila.rental',    '반납'),
+    ('urn:argus:dataset:sakila-mysql:sakila.payment',   '연체료'),
+    ('urn:argus:dataset:sakila-mysql:sakila.film',      '대여료'),
+    ('urn:argus:dataset:sakila-mysql:sakila.film',      '교체비용'),
+    ('urn:argus:dataset:sakila-mysql:sakila.film',      '관람등급'),
+    ('urn:argus:dataset:sakila-mysql:sakila.inventory', '영화재고'),
+    ('urn:argus:dataset:sakila-mysql:sakila.store',     '대여점포'),
+    ('urn:argus:dataset:sakila-mysql:sakila.customer',  '활성회원'),
+    ('urn:argus:dataset:sakila-mysql:sakila.category',  '장르')
 ) AS m(urn, term_name)
 JOIN catalog_datasets d ON d.urn = m.urn
 JOIN catalog_glossary_terms g ON g.name = m.term_name AND g.term_type = 'TERM'
@@ -1067,66 +1067,66 @@ INSERT INTO catalog_term_column_mapping (term_id, dataset_id, schema_id, mapping
 SELECT t.id, d.id, sc.id, m.mapping_type
 FROM (VALUES
     -- 기존 용어
-    ('대여번호',     'sakila-mysql.sakila.rental.dataset',        'rental_id',            'MATCHED'),
-    ('대여번호',     'sakila-mysql.sakila.payment.dataset',       'rental_id',            'MATCHED'),
-    ('고객번호',     'sakila-mysql.sakila.customer.dataset',      'customer_id',          'MATCHED'),
-    ('고객번호',     'sakila-mysql.sakila.rental.dataset',        'customer_id',          'MATCHED'),
-    ('고객번호',     'sakila-mysql.sakila.payment.dataset',       'customer_id',          'MATCHED'),
-    ('재고번호',     'sakila-mysql.sakila.inventory.dataset',     'inventory_id',         'MATCHED'),
-    ('재고번호',     'sakila-mysql.sakila.rental.dataset',        'inventory_id',         'MATCHED'),
-    ('점포코드',     'sakila-mysql.sakila.store.dataset',         'store_id',             'MATCHED'),
-    ('점포코드',     'sakila-mysql.sakila.customer.dataset',      'store_id',             'MATCHED'),
-    ('점포코드',     'sakila-mysql.sakila.inventory.dataset',     'store_id',             'MATCHED'),
-    ('점포코드',     'sakila-mysql.sakila.staff.dataset',         'store_id',             'MATCHED'),
-    ('등급코드',     'sakila-mysql.sakila.film.dataset',          'rating',               'SIMILAR'),
-    ('대여일자',     'sakila-mysql.sakila.rental.dataset',        'rental_date',          'MATCHED'),
-    ('반납일자',     'sakila-mysql.sakila.rental.dataset',        'return_date',          'MATCHED'),
-    ('결제금액',     'sakila-mysql.sakila.payment.dataset',       'amount',               'SIMILAR'),
-    ('영화명',       'sakila-mysql.sakila.film.dataset',          'title',                'SIMILAR'),
-    ('영화명',       'sakila-mysql.sakila.film_text.dataset',     'title',                'SIMILAR'),
+    ('대여번호',     'urn:argus:dataset:sakila-mysql:sakila.rental',        'rental_id',            'MATCHED'),
+    ('대여번호',     'urn:argus:dataset:sakila-mysql:sakila.payment',       'rental_id',            'MATCHED'),
+    ('고객번호',     'urn:argus:dataset:sakila-mysql:sakila.customer',      'customer_id',          'MATCHED'),
+    ('고객번호',     'urn:argus:dataset:sakila-mysql:sakila.rental',        'customer_id',          'MATCHED'),
+    ('고객번호',     'urn:argus:dataset:sakila-mysql:sakila.payment',       'customer_id',          'MATCHED'),
+    ('재고번호',     'urn:argus:dataset:sakila-mysql:sakila.inventory',     'inventory_id',         'MATCHED'),
+    ('재고번호',     'urn:argus:dataset:sakila-mysql:sakila.rental',        'inventory_id',         'MATCHED'),
+    ('점포코드',     'urn:argus:dataset:sakila-mysql:sakila.store',         'store_id',             'MATCHED'),
+    ('점포코드',     'urn:argus:dataset:sakila-mysql:sakila.customer',      'store_id',             'MATCHED'),
+    ('점포코드',     'urn:argus:dataset:sakila-mysql:sakila.inventory',     'store_id',             'MATCHED'),
+    ('점포코드',     'urn:argus:dataset:sakila-mysql:sakila.staff',         'store_id',             'MATCHED'),
+    ('등급코드',     'urn:argus:dataset:sakila-mysql:sakila.film',          'rating',               'SIMILAR'),
+    ('대여일자',     'urn:argus:dataset:sakila-mysql:sakila.rental',        'rental_date',          'MATCHED'),
+    ('반납일자',     'urn:argus:dataset:sakila-mysql:sakila.rental',        'return_date',          'MATCHED'),
+    ('결제금액',     'urn:argus:dataset:sakila-mysql:sakila.payment',       'amount',               'SIMILAR'),
+    ('영화명',       'urn:argus:dataset:sakila-mysql:sakila.film',          'title',                'SIMILAR'),
+    ('영화명',       'urn:argus:dataset:sakila-mysql:sakila.film_text',     'title',                'SIMILAR'),
     -- 확장 용어
-    ('영화번호',     'sakila-mysql.sakila.film.dataset',          'film_id',              'MATCHED'),
-    ('영화번호',     'sakila-mysql.sakila.inventory.dataset',     'film_id',              'MATCHED'),
-    ('영화번호',     'sakila-mysql.sakila.film_actor.dataset',    'film_id',              'MATCHED'),
-    ('영화번호',     'sakila-mysql.sakila.film_category.dataset', 'film_id',              'MATCHED'),
-    ('영화번호',     'sakila-mysql.sakila.film_text.dataset',     'film_id',              'MATCHED'),
-    ('배우번호',     'sakila-mysql.sakila.actor.dataset',         'actor_id',             'MATCHED'),
-    ('배우번호',     'sakila-mysql.sakila.film_actor.dataset',    'actor_id',             'MATCHED'),
-    ('직원번호',     'sakila-mysql.sakila.staff.dataset',         'staff_id',             'MATCHED'),
-    ('직원번호',     'sakila-mysql.sakila.rental.dataset',        'staff_id',             'MATCHED'),
-    ('직원번호',     'sakila-mysql.sakila.payment.dataset',       'staff_id',             'MATCHED'),
-    ('직원번호',     'sakila-mysql.sakila.store.dataset',         'manager_staff_id',     'SIMILAR'),
-    ('주소번호',     'sakila-mysql.sakila.address.dataset',       'address_id',           'MATCHED'),
-    ('주소번호',     'sakila-mysql.sakila.customer.dataset',      'address_id',           'MATCHED'),
-    ('주소번호',     'sakila-mysql.sakila.staff.dataset',         'address_id',           'MATCHED'),
-    ('주소번호',     'sakila-mysql.sakila.store.dataset',         'address_id',           'MATCHED'),
-    ('도시번호',     'sakila-mysql.sakila.city.dataset',          'city_id',              'MATCHED'),
-    ('도시번호',     'sakila-mysql.sakila.address.dataset',       'city_id',              'MATCHED'),
-    ('국가번호',     'sakila-mysql.sakila.country.dataset',       'country_id',           'MATCHED'),
-    ('국가번호',     'sakila-mysql.sakila.city.dataset',          'country_id',           'MATCHED'),
-    ('언어번호',     'sakila-mysql.sakila.language.dataset',      'language_id',          'MATCHED'),
-    ('언어번호',     'sakila-mysql.sakila.film.dataset',          'language_id',          'MATCHED'),
-    ('언어번호',     'sakila-mysql.sakila.film.dataset',          'original_language_id', 'SIMILAR'),
-    ('카테고리번호', 'sakila-mysql.sakila.category.dataset',      'category_id',          'MATCHED'),
-    ('카테고리번호', 'sakila-mysql.sakila.film_category.dataset', 'category_id',          'MATCHED'),
-    ('결제번호',     'sakila-mysql.sakila.payment.dataset',       'payment_id',           'MATCHED'),
-    ('전화번호',     'sakila-mysql.sakila.address.dataset',       'phone',                'SIMILAR'),
-    ('우편번호',     'sakila-mysql.sakila.address.dataset',       'postal_code',          'SIMILAR'),
-    ('결제일자',     'sakila-mysql.sakila.payment.dataset',       'payment_date',         'MATCHED'),
-    ('가입일자',     'sakila-mysql.sakila.customer.dataset',      'create_date',          'SIMILAR'),
-    ('대여금액',     'sakila-mysql.sakila.film.dataset',          'rental_rate',          'SIMILAR'),
-    ('도시명',       'sakila-mysql.sakila.city.dataset',          'city',                 'SIMILAR'),
-    ('국가명',       'sakila-mysql.sakila.country.dataset',       'country',              'SIMILAR'),
-    ('언어명',       'sakila-mysql.sakila.language.dataset',      'name',                 'SIMILAR'),
-    ('카테고리명',   'sakila-mysql.sakila.category.dataset',      'name',                 'SIMILAR'),
-    ('고객명',       'sakila-mysql.sakila.customer.dataset',      'first_name',           'SIMILAR'),
-    ('고객명',       'sakila-mysql.sakila.customer.dataset',      'last_name',            'SIMILAR'),
-    ('배우명',       'sakila-mysql.sakila.actor.dataset',         'first_name',           'SIMILAR'),
-    ('배우명',       'sakila-mysql.sakila.actor.dataset',         'last_name',            'SIMILAR'),
-    ('직원명',       'sakila-mysql.sakila.staff.dataset',         'first_name',           'SIMILAR'),
-    ('직원명',       'sakila-mysql.sakila.staff.dataset',         'last_name',            'SIMILAR'),
-    ('이메일주소',   'sakila-mysql.sakila.customer.dataset',      'email',                'SIMILAR'),
-    ('이메일주소',   'sakila-mysql.sakila.staff.dataset',         'email',                'SIMILAR')
+    ('영화번호',     'urn:argus:dataset:sakila-mysql:sakila.film',          'film_id',              'MATCHED'),
+    ('영화번호',     'urn:argus:dataset:sakila-mysql:sakila.inventory',     'film_id',              'MATCHED'),
+    ('영화번호',     'urn:argus:dataset:sakila-mysql:sakila.film_actor',    'film_id',              'MATCHED'),
+    ('영화번호',     'urn:argus:dataset:sakila-mysql:sakila.film_category', 'film_id',              'MATCHED'),
+    ('영화번호',     'urn:argus:dataset:sakila-mysql:sakila.film_text',     'film_id',              'MATCHED'),
+    ('배우번호',     'urn:argus:dataset:sakila-mysql:sakila.actor',         'actor_id',             'MATCHED'),
+    ('배우번호',     'urn:argus:dataset:sakila-mysql:sakila.film_actor',    'actor_id',             'MATCHED'),
+    ('직원번호',     'urn:argus:dataset:sakila-mysql:sakila.staff',         'staff_id',             'MATCHED'),
+    ('직원번호',     'urn:argus:dataset:sakila-mysql:sakila.rental',        'staff_id',             'MATCHED'),
+    ('직원번호',     'urn:argus:dataset:sakila-mysql:sakila.payment',       'staff_id',             'MATCHED'),
+    ('직원번호',     'urn:argus:dataset:sakila-mysql:sakila.store',         'manager_staff_id',     'SIMILAR'),
+    ('주소번호',     'urn:argus:dataset:sakila-mysql:sakila.address',       'address_id',           'MATCHED'),
+    ('주소번호',     'urn:argus:dataset:sakila-mysql:sakila.customer',      'address_id',           'MATCHED'),
+    ('주소번호',     'urn:argus:dataset:sakila-mysql:sakila.staff',         'address_id',           'MATCHED'),
+    ('주소번호',     'urn:argus:dataset:sakila-mysql:sakila.store',         'address_id',           'MATCHED'),
+    ('도시번호',     'urn:argus:dataset:sakila-mysql:sakila.city',          'city_id',              'MATCHED'),
+    ('도시번호',     'urn:argus:dataset:sakila-mysql:sakila.address',       'city_id',              'MATCHED'),
+    ('국가번호',     'urn:argus:dataset:sakila-mysql:sakila.country',       'country_id',           'MATCHED'),
+    ('국가번호',     'urn:argus:dataset:sakila-mysql:sakila.city',          'country_id',           'MATCHED'),
+    ('언어번호',     'urn:argus:dataset:sakila-mysql:sakila.language',      'language_id',          'MATCHED'),
+    ('언어번호',     'urn:argus:dataset:sakila-mysql:sakila.film',          'language_id',          'MATCHED'),
+    ('언어번호',     'urn:argus:dataset:sakila-mysql:sakila.film',          'original_language_id', 'SIMILAR'),
+    ('카테고리번호', 'urn:argus:dataset:sakila-mysql:sakila.category',      'category_id',          'MATCHED'),
+    ('카테고리번호', 'urn:argus:dataset:sakila-mysql:sakila.film_category', 'category_id',          'MATCHED'),
+    ('결제번호',     'urn:argus:dataset:sakila-mysql:sakila.payment',       'payment_id',           'MATCHED'),
+    ('전화번호',     'urn:argus:dataset:sakila-mysql:sakila.address',       'phone',                'SIMILAR'),
+    ('우편번호',     'urn:argus:dataset:sakila-mysql:sakila.address',       'postal_code',          'SIMILAR'),
+    ('결제일자',     'urn:argus:dataset:sakila-mysql:sakila.payment',       'payment_date',         'MATCHED'),
+    ('가입일자',     'urn:argus:dataset:sakila-mysql:sakila.customer',      'create_date',          'SIMILAR'),
+    ('대여금액',     'urn:argus:dataset:sakila-mysql:sakila.film',          'rental_rate',          'SIMILAR'),
+    ('도시명',       'urn:argus:dataset:sakila-mysql:sakila.city',          'city',                 'SIMILAR'),
+    ('국가명',       'urn:argus:dataset:sakila-mysql:sakila.country',       'country',              'SIMILAR'),
+    ('언어명',       'urn:argus:dataset:sakila-mysql:sakila.language',      'name',                 'SIMILAR'),
+    ('카테고리명',   'urn:argus:dataset:sakila-mysql:sakila.category',      'name',                 'SIMILAR'),
+    ('고객명',       'urn:argus:dataset:sakila-mysql:sakila.customer',      'first_name',           'SIMILAR'),
+    ('고객명',       'urn:argus:dataset:sakila-mysql:sakila.customer',      'last_name',            'SIMILAR'),
+    ('배우명',       'urn:argus:dataset:sakila-mysql:sakila.actor',         'first_name',           'SIMILAR'),
+    ('배우명',       'urn:argus:dataset:sakila-mysql:sakila.actor',         'last_name',            'SIMILAR'),
+    ('직원명',       'urn:argus:dataset:sakila-mysql:sakila.staff',         'first_name',           'SIMILAR'),
+    ('직원명',       'urn:argus:dataset:sakila-mysql:sakila.staff',         'last_name',            'SIMILAR'),
+    ('이메일주소',   'urn:argus:dataset:sakila-mysql:sakila.customer',      'email',                'SIMILAR'),
+    ('이메일주소',   'urn:argus:dataset:sakila-mysql:sakila.staff',         'email',                'SIMILAR')
 ) AS m(term_name, urn, field_path, mapping_type)
 JOIN catalog_standard_dictionary dict ON dict.dict_name = '영화대여 표준 사전'
 JOIN catalog_standard_term t ON t.dictionary_id = dict.id AND t.term_name = m.term_name
@@ -1167,31 +1167,31 @@ INSERT INTO argus_dataset_lineage
 SELECT s.id, t.id, e.relation_type, e.lineage_source, e.description, 'admin', 0
 FROM (VALUES
     -- 주소 체계: country → city → address → (customer/staff/store)
-    ('sakila-mysql.sakila.country.dataset',   'sakila-mysql.sakila.city.dataset',          'READ_WRITE', 'FK', '도시가 국가를 참조 (country_id)'),
-    ('sakila-mysql.sakila.city.dataset',      'sakila-mysql.sakila.address.dataset',       'READ_WRITE', 'FK', '주소가 도시를 참조 (city_id)'),
-    ('sakila-mysql.sakila.address.dataset',   'sakila-mysql.sakila.customer.dataset',      'READ_WRITE', 'FK', '고객 주소 (address_id)'),
-    ('sakila-mysql.sakila.address.dataset',   'sakila-mysql.sakila.staff.dataset',         'READ_WRITE', 'FK', '직원 주소 (address_id)'),
-    ('sakila-mysql.sakila.address.dataset',   'sakila-mysql.sakila.store.dataset',         'READ_WRITE', 'FK', '점포 소재지 (address_id)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.country',   'urn:argus:dataset:sakila-mysql:sakila.city',          'READ_WRITE', 'FK', '도시가 국가를 참조 (country_id)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.city',      'urn:argus:dataset:sakila-mysql:sakila.address',       'READ_WRITE', 'FK', '주소가 도시를 참조 (city_id)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.address',   'urn:argus:dataset:sakila-mysql:sakila.customer',      'READ_WRITE', 'FK', '고객 주소 (address_id)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.address',   'urn:argus:dataset:sakila-mysql:sakila.staff',         'READ_WRITE', 'FK', '직원 주소 (address_id)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.address',   'urn:argus:dataset:sakila-mysql:sakila.store',         'READ_WRITE', 'FK', '점포 소재지 (address_id)'),
     -- 조직: store ↔ staff
-    ('sakila-mysql.sakila.store.dataset',     'sakila-mysql.sakila.staff.dataset',         'READ_WRITE', 'FK', '직원 소속 점포 (store_id)'),
-    ('sakila-mysql.sakila.staff.dataset',     'sakila-mysql.sakila.store.dataset',         'READ_WRITE', 'FK', '점포 관리자 지정 (manager_staff_id)'),
-    ('sakila-mysql.sakila.store.dataset',     'sakila-mysql.sakila.customer.dataset',      'READ_WRITE', 'FK', '고객 주 거래 점포 (store_id)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.store',     'urn:argus:dataset:sakila-mysql:sakila.staff',         'READ_WRITE', 'FK', '직원 소속 점포 (store_id)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.staff',     'urn:argus:dataset:sakila-mysql:sakila.store',         'READ_WRITE', 'FK', '점포 관리자 지정 (manager_staff_id)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.store',     'urn:argus:dataset:sakila-mysql:sakila.customer',      'READ_WRITE', 'FK', '고객 주 거래 점포 (store_id)'),
     -- 영화 카탈로그: language/actor/category → film 계열
-    ('sakila-mysql.sakila.language.dataset',  'sakila-mysql.sakila.film.dataset',          'READ_WRITE', 'FK', '영화 음성/원어 언어 (language_id, original_language_id)'),
-    ('sakila-mysql.sakila.actor.dataset',     'sakila-mysql.sakila.film_actor.dataset',    'READ_WRITE', 'FK', '출연 배우 매핑 (actor_id)'),
-    ('sakila-mysql.sakila.film.dataset',      'sakila-mysql.sakila.film_actor.dataset',    'READ_WRITE', 'FK', '출연 영화 매핑 (film_id)'),
-    ('sakila-mysql.sakila.film.dataset',      'sakila-mysql.sakila.film_category.dataset', 'READ_WRITE', 'FK', '영화-장르 매핑 (film_id)'),
-    ('sakila-mysql.sakila.category.dataset',  'sakila-mysql.sakila.film_category.dataset', 'READ_WRITE', 'FK', '장르 분류 매핑 (category_id)'),
-    ('sakila-mysql.sakila.film.dataset',      'sakila-mysql.sakila.film_text.dataset',     'DERIVED', 'MANUAL', 'film 의 제목·줄거리를 트리거로 동기화하는 전문 검색 파생 테이블'),
+    ('urn:argus:dataset:sakila-mysql:sakila.language',  'urn:argus:dataset:sakila-mysql:sakila.film',          'READ_WRITE', 'FK', '영화 음성/원어 언어 (language_id, original_language_id)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.actor',     'urn:argus:dataset:sakila-mysql:sakila.film_actor',    'READ_WRITE', 'FK', '출연 배우 매핑 (actor_id)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.film',      'urn:argus:dataset:sakila-mysql:sakila.film_actor',    'READ_WRITE', 'FK', '출연 영화 매핑 (film_id)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.film',      'urn:argus:dataset:sakila-mysql:sakila.film_category', 'READ_WRITE', 'FK', '영화-장르 매핑 (film_id)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.category',  'urn:argus:dataset:sakila-mysql:sakila.film_category', 'READ_WRITE', 'FK', '장르 분류 매핑 (category_id)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.film',      'urn:argus:dataset:sakila-mysql:sakila.film_text',     'DERIVED', 'MANUAL', 'film 의 제목·줄거리를 트리거로 동기화하는 전문 검색 파생 테이블'),
     -- 재고/거래: film·store → inventory → rental → payment
-    ('sakila-mysql.sakila.film.dataset',      'sakila-mysql.sakila.inventory.dataset',     'READ_WRITE', 'FK', '재고가 보유 영화를 참조 (film_id)'),
-    ('sakila-mysql.sakila.store.dataset',     'sakila-mysql.sakila.inventory.dataset',     'READ_WRITE', 'FK', '재고 보유 점포 (store_id)'),
-    ('sakila-mysql.sakila.inventory.dataset', 'sakila-mysql.sakila.rental.dataset',        'READ_WRITE', 'FK', '대여 대상 재고 (inventory_id)'),
-    ('sakila-mysql.sakila.customer.dataset',  'sakila-mysql.sakila.rental.dataset',        'READ_WRITE', 'FK', '대여 고객 (customer_id)'),
-    ('sakila-mysql.sakila.staff.dataset',     'sakila-mysql.sakila.rental.dataset',        'READ_WRITE', 'FK', '대여 처리 직원 (staff_id)'),
-    ('sakila-mysql.sakila.rental.dataset',    'sakila-mysql.sakila.payment.dataset',       'READ_WRITE', 'FK', '대여 건에 대한 결제 (rental_id)'),
-    ('sakila-mysql.sakila.customer.dataset',  'sakila-mysql.sakila.payment.dataset',       'READ_WRITE', 'FK', '결제 고객 (customer_id)'),
-    ('sakila-mysql.sakila.staff.dataset',     'sakila-mysql.sakila.payment.dataset',       'READ_WRITE', 'FK', '결제 수납 직원 (staff_id)')
+    ('urn:argus:dataset:sakila-mysql:sakila.film',      'urn:argus:dataset:sakila-mysql:sakila.inventory',     'READ_WRITE', 'FK', '재고가 보유 영화를 참조 (film_id)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.store',     'urn:argus:dataset:sakila-mysql:sakila.inventory',     'READ_WRITE', 'FK', '재고 보유 점포 (store_id)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.inventory', 'urn:argus:dataset:sakila-mysql:sakila.rental',        'READ_WRITE', 'FK', '대여 대상 재고 (inventory_id)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.customer',  'urn:argus:dataset:sakila-mysql:sakila.rental',        'READ_WRITE', 'FK', '대여 고객 (customer_id)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.staff',     'urn:argus:dataset:sakila-mysql:sakila.rental',        'READ_WRITE', 'FK', '대여 처리 직원 (staff_id)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.rental',    'urn:argus:dataset:sakila-mysql:sakila.payment',       'READ_WRITE', 'FK', '대여 건에 대한 결제 (rental_id)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.customer',  'urn:argus:dataset:sakila-mysql:sakila.payment',       'READ_WRITE', 'FK', '결제 고객 (customer_id)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.staff',     'urn:argus:dataset:sakila-mysql:sakila.payment',       'READ_WRITE', 'FK', '결제 수납 직원 (staff_id)')
 ) AS e(src_urn, tgt_urn, relation_type, lineage_source, description)
 JOIN catalog_datasets s ON s.urn = e.src_urn
 JOIN catalog_datasets t ON t.urn = e.tgt_urn
@@ -1206,31 +1206,31 @@ WHERE NOT EXISTS (
 INSERT INTO argus_dataset_column_mapping (dataset_lineage_id, source_column, target_column, transform_type)
 SELECT l.id, m.source_column, m.target_column, m.transform_type
 FROM (VALUES
-    ('sakila-mysql.sakila.country.dataset',   'sakila-mysql.sakila.city.dataset',          'country_id',   'country_id',           'DIRECT'),
-    ('sakila-mysql.sakila.city.dataset',      'sakila-mysql.sakila.address.dataset',       'city_id',      'city_id',              'DIRECT'),
-    ('sakila-mysql.sakila.address.dataset',   'sakila-mysql.sakila.customer.dataset',      'address_id',   'address_id',           'DIRECT'),
-    ('sakila-mysql.sakila.address.dataset',   'sakila-mysql.sakila.staff.dataset',         'address_id',   'address_id',           'DIRECT'),
-    ('sakila-mysql.sakila.address.dataset',   'sakila-mysql.sakila.store.dataset',         'address_id',   'address_id',           'DIRECT'),
-    ('sakila-mysql.sakila.store.dataset',     'sakila-mysql.sakila.staff.dataset',         'store_id',     'store_id',             'DIRECT'),
-    ('sakila-mysql.sakila.staff.dataset',     'sakila-mysql.sakila.store.dataset',         'staff_id',     'manager_staff_id',     'DIRECT'),
-    ('sakila-mysql.sakila.store.dataset',     'sakila-mysql.sakila.customer.dataset',      'store_id',     'store_id',             'DIRECT'),
-    ('sakila-mysql.sakila.language.dataset',  'sakila-mysql.sakila.film.dataset',          'language_id',  'language_id',          'DIRECT'),
-    ('sakila-mysql.sakila.language.dataset',  'sakila-mysql.sakila.film.dataset',          'language_id',  'original_language_id', 'DIRECT'),
-    ('sakila-mysql.sakila.actor.dataset',     'sakila-mysql.sakila.film_actor.dataset',    'actor_id',     'actor_id',             'DIRECT'),
-    ('sakila-mysql.sakila.film.dataset',      'sakila-mysql.sakila.film_actor.dataset',    'film_id',      'film_id',              'DIRECT'),
-    ('sakila-mysql.sakila.film.dataset',      'sakila-mysql.sakila.film_category.dataset', 'film_id',      'film_id',              'DIRECT'),
-    ('sakila-mysql.sakila.category.dataset',  'sakila-mysql.sakila.film_category.dataset', 'category_id',  'category_id',          'DIRECT'),
-    ('sakila-mysql.sakila.film.dataset',      'sakila-mysql.sakila.film_text.dataset',     'film_id',      'film_id',              'DIRECT'),
-    ('sakila-mysql.sakila.film.dataset',      'sakila-mysql.sakila.film_text.dataset',     'title',        'title',                'DIRECT'),
-    ('sakila-mysql.sakila.film.dataset',      'sakila-mysql.sakila.film_text.dataset',     'description',  'description',          'DIRECT'),
-    ('sakila-mysql.sakila.film.dataset',      'sakila-mysql.sakila.inventory.dataset',     'film_id',      'film_id',              'DIRECT'),
-    ('sakila-mysql.sakila.store.dataset',     'sakila-mysql.sakila.inventory.dataset',     'store_id',     'store_id',             'DIRECT'),
-    ('sakila-mysql.sakila.inventory.dataset', 'sakila-mysql.sakila.rental.dataset',        'inventory_id', 'inventory_id',         'DIRECT'),
-    ('sakila-mysql.sakila.customer.dataset',  'sakila-mysql.sakila.rental.dataset',        'customer_id',  'customer_id',          'DIRECT'),
-    ('sakila-mysql.sakila.staff.dataset',     'sakila-mysql.sakila.rental.dataset',        'staff_id',     'staff_id',             'DIRECT'),
-    ('sakila-mysql.sakila.rental.dataset',    'sakila-mysql.sakila.payment.dataset',       'rental_id',    'rental_id',            'DIRECT'),
-    ('sakila-mysql.sakila.customer.dataset',  'sakila-mysql.sakila.payment.dataset',       'customer_id',  'customer_id',          'DIRECT'),
-    ('sakila-mysql.sakila.staff.dataset',     'sakila-mysql.sakila.payment.dataset',       'staff_id',     'staff_id',             'DIRECT')
+    ('urn:argus:dataset:sakila-mysql:sakila.country',   'urn:argus:dataset:sakila-mysql:sakila.city',          'country_id',   'country_id',           'DIRECT'),
+    ('urn:argus:dataset:sakila-mysql:sakila.city',      'urn:argus:dataset:sakila-mysql:sakila.address',       'city_id',      'city_id',              'DIRECT'),
+    ('urn:argus:dataset:sakila-mysql:sakila.address',   'urn:argus:dataset:sakila-mysql:sakila.customer',      'address_id',   'address_id',           'DIRECT'),
+    ('urn:argus:dataset:sakila-mysql:sakila.address',   'urn:argus:dataset:sakila-mysql:sakila.staff',         'address_id',   'address_id',           'DIRECT'),
+    ('urn:argus:dataset:sakila-mysql:sakila.address',   'urn:argus:dataset:sakila-mysql:sakila.store',         'address_id',   'address_id',           'DIRECT'),
+    ('urn:argus:dataset:sakila-mysql:sakila.store',     'urn:argus:dataset:sakila-mysql:sakila.staff',         'store_id',     'store_id',             'DIRECT'),
+    ('urn:argus:dataset:sakila-mysql:sakila.staff',     'urn:argus:dataset:sakila-mysql:sakila.store',         'staff_id',     'manager_staff_id',     'DIRECT'),
+    ('urn:argus:dataset:sakila-mysql:sakila.store',     'urn:argus:dataset:sakila-mysql:sakila.customer',      'store_id',     'store_id',             'DIRECT'),
+    ('urn:argus:dataset:sakila-mysql:sakila.language',  'urn:argus:dataset:sakila-mysql:sakila.film',          'language_id',  'language_id',          'DIRECT'),
+    ('urn:argus:dataset:sakila-mysql:sakila.language',  'urn:argus:dataset:sakila-mysql:sakila.film',          'language_id',  'original_language_id', 'DIRECT'),
+    ('urn:argus:dataset:sakila-mysql:sakila.actor',     'urn:argus:dataset:sakila-mysql:sakila.film_actor',    'actor_id',     'actor_id',             'DIRECT'),
+    ('urn:argus:dataset:sakila-mysql:sakila.film',      'urn:argus:dataset:sakila-mysql:sakila.film_actor',    'film_id',      'film_id',              'DIRECT'),
+    ('urn:argus:dataset:sakila-mysql:sakila.film',      'urn:argus:dataset:sakila-mysql:sakila.film_category', 'film_id',      'film_id',              'DIRECT'),
+    ('urn:argus:dataset:sakila-mysql:sakila.category',  'urn:argus:dataset:sakila-mysql:sakila.film_category', 'category_id',  'category_id',          'DIRECT'),
+    ('urn:argus:dataset:sakila-mysql:sakila.film',      'urn:argus:dataset:sakila-mysql:sakila.film_text',     'film_id',      'film_id',              'DIRECT'),
+    ('urn:argus:dataset:sakila-mysql:sakila.film',      'urn:argus:dataset:sakila-mysql:sakila.film_text',     'title',        'title',                'DIRECT'),
+    ('urn:argus:dataset:sakila-mysql:sakila.film',      'urn:argus:dataset:sakila-mysql:sakila.film_text',     'description',  'description',          'DIRECT'),
+    ('urn:argus:dataset:sakila-mysql:sakila.film',      'urn:argus:dataset:sakila-mysql:sakila.inventory',     'film_id',      'film_id',              'DIRECT'),
+    ('urn:argus:dataset:sakila-mysql:sakila.store',     'urn:argus:dataset:sakila-mysql:sakila.inventory',     'store_id',     'store_id',             'DIRECT'),
+    ('urn:argus:dataset:sakila-mysql:sakila.inventory', 'urn:argus:dataset:sakila-mysql:sakila.rental',        'inventory_id', 'inventory_id',         'DIRECT'),
+    ('urn:argus:dataset:sakila-mysql:sakila.customer',  'urn:argus:dataset:sakila-mysql:sakila.rental',        'customer_id',  'customer_id',          'DIRECT'),
+    ('urn:argus:dataset:sakila-mysql:sakila.staff',     'urn:argus:dataset:sakila-mysql:sakila.rental',        'staff_id',     'staff_id',             'DIRECT'),
+    ('urn:argus:dataset:sakila-mysql:sakila.rental',    'urn:argus:dataset:sakila-mysql:sakila.payment',       'rental_id',    'rental_id',            'DIRECT'),
+    ('urn:argus:dataset:sakila-mysql:sakila.customer',  'urn:argus:dataset:sakila-mysql:sakila.payment',       'customer_id',  'customer_id',          'DIRECT'),
+    ('urn:argus:dataset:sakila-mysql:sakila.staff',     'urn:argus:dataset:sakila-mysql:sakila.payment',       'staff_id',     'staff_id',             'DIRECT')
 ) AS m(src_urn, tgt_urn, source_column, target_column, transform_type)
 JOIN catalog_datasets s ON s.urn = m.src_urn
 JOIN catalog_datasets t ON t.urn = m.tgt_urn
@@ -1356,39 +1356,39 @@ INSERT INTO catalog_dataset_categories (dataset_id, category_id)
 SELECT d.id, cat.id
 FROM (VALUES
     -- 업무 도메인 매핑 (taxonomy, category, dataset urn)
-    ('업무 도메인', '회원 관리',     'sakila-mysql.sakila.customer.dataset'),
-    ('업무 도메인', '주소·지역',     'sakila-mysql.sakila.address.dataset'),
-    ('업무 도메인', '주소·지역',     'sakila-mysql.sakila.city.dataset'),
-    ('업무 도메인', '주소·지역',     'sakila-mysql.sakila.country.dataset'),
-    ('업무 도메인', '영화 카탈로그', 'sakila-mysql.sakila.film.dataset'),
-    ('업무 도메인', '영화 카탈로그', 'sakila-mysql.sakila.film_text.dataset'),
-    ('업무 도메인', '영화 카탈로그', 'sakila-mysql.sakila.language.dataset'),
-    ('업무 도메인', '장르·출연',     'sakila-mysql.sakila.category.dataset'),
-    ('업무 도메인', '장르·출연',     'sakila-mysql.sakila.film_category.dataset'),
-    ('업무 도메인', '장르·출연',     'sakila-mysql.sakila.actor.dataset'),
-    ('업무 도메인', '장르·출연',     'sakila-mysql.sakila.film_actor.dataset'),
-    ('업무 도메인', '재고 관리',     'sakila-mysql.sakila.inventory.dataset'),
-    ('업무 도메인', '점포·인사',     'sakila-mysql.sakila.store.dataset'),
-    ('업무 도메인', '점포·인사',     'sakila-mysql.sakila.staff.dataset'),
-    ('업무 도메인', '대여',          'sakila-mysql.sakila.rental.dataset'),
-    ('업무 도메인', '결제',          'sakila-mysql.sakila.payment.dataset'),
+    ('업무 도메인', '회원 관리',     'urn:argus:dataset:sakila-mysql:sakila.customer'),
+    ('업무 도메인', '주소·지역',     'urn:argus:dataset:sakila-mysql:sakila.address'),
+    ('업무 도메인', '주소·지역',     'urn:argus:dataset:sakila-mysql:sakila.city'),
+    ('업무 도메인', '주소·지역',     'urn:argus:dataset:sakila-mysql:sakila.country'),
+    ('업무 도메인', '영화 카탈로그', 'urn:argus:dataset:sakila-mysql:sakila.film'),
+    ('업무 도메인', '영화 카탈로그', 'urn:argus:dataset:sakila-mysql:sakila.film_text'),
+    ('업무 도메인', '영화 카탈로그', 'urn:argus:dataset:sakila-mysql:sakila.language'),
+    ('업무 도메인', '장르·출연',     'urn:argus:dataset:sakila-mysql:sakila.category'),
+    ('업무 도메인', '장르·출연',     'urn:argus:dataset:sakila-mysql:sakila.film_category'),
+    ('업무 도메인', '장르·출연',     'urn:argus:dataset:sakila-mysql:sakila.actor'),
+    ('업무 도메인', '장르·출연',     'urn:argus:dataset:sakila-mysql:sakila.film_actor'),
+    ('업무 도메인', '재고 관리',     'urn:argus:dataset:sakila-mysql:sakila.inventory'),
+    ('업무 도메인', '점포·인사',     'urn:argus:dataset:sakila-mysql:sakila.store'),
+    ('업무 도메인', '점포·인사',     'urn:argus:dataset:sakila-mysql:sakila.staff'),
+    ('업무 도메인', '대여',          'urn:argus:dataset:sakila-mysql:sakila.rental'),
+    ('업무 도메인', '결제',          'urn:argus:dataset:sakila-mysql:sakila.payment'),
     -- 데이터 유형 매핑
-    ('데이터 유형', '마스터',     'sakila-mysql.sakila.film.dataset'),
-    ('데이터 유형', '마스터',     'sakila-mysql.sakila.actor.dataset'),
-    ('데이터 유형', '마스터',     'sakila-mysql.sakila.customer.dataset'),
-    ('데이터 유형', '마스터',     'sakila-mysql.sakila.store.dataset'),
-    ('데이터 유형', '마스터',     'sakila-mysql.sakila.staff.dataset'),
-    ('데이터 유형', '마스터',     'sakila-mysql.sakila.address.dataset'),
-    ('데이터 유형', '마스터',     'sakila-mysql.sakila.city.dataset'),
-    ('데이터 유형', '마스터',     'sakila-mysql.sakila.country.dataset'),
-    ('데이터 유형', '마스터',     'sakila-mysql.sakila.category.dataset'),
-    ('데이터 유형', '마스터',     'sakila-mysql.sakila.language.dataset'),
-    ('데이터 유형', '마스터',     'sakila-mysql.sakila.inventory.dataset'),
-    ('데이터 유형', '트랜잭션',   'sakila-mysql.sakila.rental.dataset'),
-    ('데이터 유형', '트랜잭션',   'sakila-mysql.sakila.payment.dataset'),
-    ('데이터 유형', '매핑',       'sakila-mysql.sakila.film_actor.dataset'),
-    ('데이터 유형', '매핑',       'sakila-mysql.sakila.film_category.dataset'),
-    ('데이터 유형', '파생',       'sakila-mysql.sakila.film_text.dataset')
+    ('데이터 유형', '마스터',     'urn:argus:dataset:sakila-mysql:sakila.film'),
+    ('데이터 유형', '마스터',     'urn:argus:dataset:sakila-mysql:sakila.actor'),
+    ('데이터 유형', '마스터',     'urn:argus:dataset:sakila-mysql:sakila.customer'),
+    ('데이터 유형', '마스터',     'urn:argus:dataset:sakila-mysql:sakila.store'),
+    ('데이터 유형', '마스터',     'urn:argus:dataset:sakila-mysql:sakila.staff'),
+    ('데이터 유형', '마스터',     'urn:argus:dataset:sakila-mysql:sakila.address'),
+    ('데이터 유형', '마스터',     'urn:argus:dataset:sakila-mysql:sakila.city'),
+    ('데이터 유형', '마스터',     'urn:argus:dataset:sakila-mysql:sakila.country'),
+    ('데이터 유형', '마스터',     'urn:argus:dataset:sakila-mysql:sakila.category'),
+    ('데이터 유형', '마스터',     'urn:argus:dataset:sakila-mysql:sakila.language'),
+    ('데이터 유형', '마스터',     'urn:argus:dataset:sakila-mysql:sakila.inventory'),
+    ('데이터 유형', '트랜잭션',   'urn:argus:dataset:sakila-mysql:sakila.rental'),
+    ('데이터 유형', '트랜잭션',   'urn:argus:dataset:sakila-mysql:sakila.payment'),
+    ('데이터 유형', '매핑',       'urn:argus:dataset:sakila-mysql:sakila.film_actor'),
+    ('데이터 유형', '매핑',       'urn:argus:dataset:sakila-mysql:sakila.film_category'),
+    ('데이터 유형', '파생',       'urn:argus:dataset:sakila-mysql:sakila.film_text')
 ) AS m(taxonomy_name, category_name, urn)
 JOIN catalog_taxonomies t ON t.name = m.taxonomy_name
 JOIN catalog_categories cat ON cat.taxonomy_id = t.id AND cat.name = m.category_name
@@ -1406,78 +1406,78 @@ INSERT INTO catalog_quality_rule
 SELECT d.id, r.rule_name, r.check_type, r.column_name, r.expected_value, r.threshold, r.severity, 'true'
 FROM (VALUES
     -- film (5)
-    ('sakila-mysql.sakila.film.dataset',          'film_id 필수',            'NOT_NULL',        'film_id',      NULL,                   100.0, 'BREAKING'),
-    ('sakila-mysql.sakila.film.dataset',          'film_id 유일',            'UNIQUE',          'film_id',      NULL,                   100.0, 'BREAKING'),
-    ('sakila-mysql.sakila.film.dataset',          '대여료 0 이상',           'MIN_VALUE',       'rental_rate',  '0',                    100.0, 'WARNING'),
-    ('sakila-mysql.sakila.film.dataset',          '관람등급 허용값',         'ACCEPTED_VALUES', 'rating',       'G,PG,PG-13,R,NC-17',   100.0, 'WARNING'),
-    ('sakila-mysql.sakila.film.dataset',          '영화 1000편 이상',        'ROW_COUNT',       NULL,           '1000',                 100.0, 'INFO'),
+    ('urn:argus:dataset:sakila-mysql:sakila.film',          'film_id 필수',            'NOT_NULL',        'film_id',      NULL,                   100.0, 'BREAKING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.film',          'film_id 유일',            'UNIQUE',          'film_id',      NULL,                   100.0, 'BREAKING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.film',          '대여료 0 이상',           'MIN_VALUE',       'rental_rate',  '0',                    100.0, 'WARNING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.film',          '관람등급 허용값',         'ACCEPTED_VALUES', 'rating',       'G,PG,PG-13,R,NC-17',   100.0, 'WARNING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.film',          '영화 1000편 이상',        'ROW_COUNT',       NULL,           '1000',                 100.0, 'INFO'),
     -- actor (3)
-    ('sakila-mysql.sakila.actor.dataset',         'actor_id 필수',           'NOT_NULL',        'actor_id',     NULL,                   100.0, 'BREAKING'),
-    ('sakila-mysql.sakila.actor.dataset',         'actor_id 유일',           'UNIQUE',          'actor_id',     NULL,                   100.0, 'BREAKING'),
-    ('sakila-mysql.sakila.actor.dataset',         '배우 200명 이상',         'ROW_COUNT',       NULL,           '200',                  100.0, 'INFO'),
+    ('urn:argus:dataset:sakila-mysql:sakila.actor',         'actor_id 필수',           'NOT_NULL',        'actor_id',     NULL,                   100.0, 'BREAKING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.actor',         'actor_id 유일',           'UNIQUE',          'actor_id',     NULL,                   100.0, 'BREAKING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.actor',         '배우 200명 이상',         'ROW_COUNT',       NULL,           '200',                  100.0, 'INFO'),
     -- customer (4)
-    ('sakila-mysql.sakila.customer.dataset',      'customer_id 유일',        'UNIQUE',          'customer_id',  NULL,                   100.0, 'BREAKING'),
-    ('sakila-mysql.sakila.customer.dataset',      '이메일 형식',             'REGEX',           'email',        '^[^@]+@[^@]+$',        100.0, 'WARNING'),
-    ('sakila-mysql.sakila.customer.dataset',      '소속 점포 필수',          'NOT_NULL',        'store_id',     NULL,                   100.0, 'BREAKING'),
-    ('sakila-mysql.sakila.customer.dataset',      '회원 500명 이상',         'ROW_COUNT',       NULL,           '500',                  100.0, 'INFO'),
+    ('urn:argus:dataset:sakila-mysql:sakila.customer',      'customer_id 유일',        'UNIQUE',          'customer_id',  NULL,                   100.0, 'BREAKING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.customer',      '이메일 형식',             'REGEX',           'email',        '^[^@]+@[^@]+$',        100.0, 'WARNING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.customer',      '소속 점포 필수',          'NOT_NULL',        'store_id',     NULL,                   100.0, 'BREAKING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.customer',      '회원 500명 이상',         'ROW_COUNT',       NULL,           '500',                  100.0, 'INFO'),
     -- rental (4)
-    ('sakila-mysql.sakila.rental.dataset',        'rental_id 유일',          'UNIQUE',          'rental_id',    NULL,                   100.0, 'BREAKING'),
-    ('sakila-mysql.sakila.rental.dataset',        '대여 재고 필수',          'NOT_NULL',        'inventory_id', NULL,                   100.0, 'BREAKING'),
-    ('sakila-mysql.sakila.rental.dataset',        '대여 고객 필수',          'NOT_NULL',        'customer_id',  NULL,                   100.0, 'BREAKING'),
-    ('sakila-mysql.sakila.rental.dataset',        '대여 16,000건 이상',      'ROW_COUNT',       NULL,           '16000',                100.0, 'INFO'),
-    ('sakila-mysql.sakila.rental.dataset',        '고아 대여 검출 (재고 참조 끊김)', 'CUSTOM_SQL', NULL,
+    ('urn:argus:dataset:sakila-mysql:sakila.rental',        'rental_id 유일',          'UNIQUE',          'rental_id',    NULL,                   100.0, 'BREAKING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.rental',        '대여 재고 필수',          'NOT_NULL',        'inventory_id', NULL,                   100.0, 'BREAKING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.rental',        '대여 고객 필수',          'NOT_NULL',        'customer_id',  NULL,                   100.0, 'BREAKING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.rental',        '대여 16,000건 이상',      'ROW_COUNT',       NULL,           '16000',                100.0, 'INFO'),
+    ('urn:argus:dataset:sakila-mysql:sakila.rental',        '고아 대여 검출 (재고 참조 끊김)', 'CUSTOM_SQL', NULL,
      'SELECT count(*) FROM rental r LEFT JOIN inventory i ON i.inventory_id = r.inventory_id WHERE i.inventory_id IS NULL',
                                                                                                         100.0, 'BREAKING'),
-    ('sakila-mysql.sakila.rental.dataset',        '반납일 시간 역전 검출',   'CUSTOM_SQL',      NULL,
+    ('urn:argus:dataset:sakila-mysql:sakila.rental',        '반납일 시간 역전 검출',   'CUSTOM_SQL',      NULL,
      'SELECT count(*) FROM rental WHERE return_date IS NOT NULL AND return_date < rental_date',
                                                                                                         100.0, 'WARNING'),
-    ('sakila-mysql.sakila.rental.dataset',        '대여 기간 이상치 검사 (IQR)', 'CUSTOM_PYTHON', NULL,
+    ('urn:argus:dataset:sakila-mysql:sakila.rental',        '대여 기간 이상치 검사 (IQR)', 'CUSTOM_PYTHON', NULL,
      '{"module": "rental_checks", "fn": "rental_duration_outlier", "params": {"max_outlier_pct": 1.0}}',
                                                                                                         100.0, 'INFO'),
     -- payment (4)
-    ('sakila-mysql.sakila.payment.dataset',       'payment_id 유일',         'UNIQUE',          'payment_id',   NULL,                   100.0, 'BREAKING'),
-    ('sakila-mysql.sakila.payment.dataset',       '결제 금액 0 이상',        'MIN_VALUE',       'amount',       '0',                    100.0, 'BREAKING'),
-    ('sakila-mysql.sakila.payment.dataset',       '결제 고객 필수',          'NOT_NULL',        'customer_id',  NULL,                   100.0, 'BREAKING'),
-    ('sakila-mysql.sakila.payment.dataset',       '결제 16,000건 이상',      'ROW_COUNT',       NULL,           '16000',                100.0, 'INFO'),
+    ('urn:argus:dataset:sakila-mysql:sakila.payment',       'payment_id 유일',         'UNIQUE',          'payment_id',   NULL,                   100.0, 'BREAKING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.payment',       '결제 금액 0 이상',        'MIN_VALUE',       'amount',       '0',                    100.0, 'BREAKING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.payment',       '결제 고객 필수',          'NOT_NULL',        'customer_id',  NULL,                   100.0, 'BREAKING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.payment',       '결제 16,000건 이상',      'ROW_COUNT',       NULL,           '16000',                100.0, 'INFO'),
     -- inventory (3)
-    ('sakila-mysql.sakila.inventory.dataset',     'inventory_id 유일',       'UNIQUE',          'inventory_id', NULL,                   100.0, 'BREAKING'),
-    ('sakila-mysql.sakila.inventory.dataset',     '보유 영화 필수',          'NOT_NULL',        'film_id',      NULL,                   100.0, 'BREAKING'),
-    ('sakila-mysql.sakila.inventory.dataset',     '보유 점포 필수',          'NOT_NULL',        'store_id',     NULL,                   100.0, 'BREAKING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.inventory',     'inventory_id 유일',       'UNIQUE',          'inventory_id', NULL,                   100.0, 'BREAKING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.inventory',     '보유 영화 필수',          'NOT_NULL',        'film_id',      NULL,                   100.0, 'BREAKING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.inventory',     '보유 점포 필수',          'NOT_NULL',        'store_id',     NULL,                   100.0, 'BREAKING'),
     -- store (2)
-    ('sakila-mysql.sakila.store.dataset',         'store_id 유일',           'UNIQUE',          'store_id',     NULL,                   100.0, 'BREAKING'),
-    ('sakila-mysql.sakila.store.dataset',         '점포 2개 이상',           'ROW_COUNT',       NULL,           '2',                    100.0, 'INFO'),
+    ('urn:argus:dataset:sakila-mysql:sakila.store',         'store_id 유일',           'UNIQUE',          'store_id',     NULL,                   100.0, 'BREAKING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.store',         '점포 2개 이상',           'ROW_COUNT',       NULL,           '2',                    100.0, 'INFO'),
     -- staff (3)
-    ('sakila-mysql.sakila.staff.dataset',         'staff_id 유일',           'UNIQUE',          'staff_id',     NULL,                   100.0, 'BREAKING'),
-    ('sakila-mysql.sakila.staff.dataset',         '로그인 계정 필수',        'NOT_NULL',        'username',     NULL,                   100.0, 'BREAKING'),
-    ('sakila-mysql.sakila.staff.dataset',         '직원 비밀번호 해시 필수', 'NOT_NULL',        'password',     NULL,                   100.0, 'WARNING'),
-    ('sakila-mysql.sakila.staff.dataset',         '이메일 형식',             'REGEX',           'email',        '^[^@]+@[^@]+$',        100.0, 'WARNING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.staff',         'staff_id 유일',           'UNIQUE',          'staff_id',     NULL,                   100.0, 'BREAKING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.staff',         '로그인 계정 필수',        'NOT_NULL',        'username',     NULL,                   100.0, 'BREAKING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.staff',         '직원 비밀번호 해시 필수', 'NOT_NULL',        'password',     NULL,                   100.0, 'WARNING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.staff',         '이메일 형식',             'REGEX',           'email',        '^[^@]+@[^@]+$',        100.0, 'WARNING'),
     -- address (3)
-    ('sakila-mysql.sakila.address.dataset',       'address_id 유일',         'UNIQUE',          'address_id',   NULL,                   100.0, 'BREAKING'),
-    ('sakila-mysql.sakila.address.dataset',       '도시 참조 필수',          'NOT_NULL',        'city_id',      NULL,                   100.0, 'BREAKING'),
-    ('sakila-mysql.sakila.address.dataset',       '전화번호 입력률 90%',     'NOT_NULL',        'phone',        NULL,                    90.0, 'INFO'),
-    ('sakila-mysql.sakila.address.dataset',       '상세 주소(address2) 입력 필수', 'NOT_NULL',  'address2',     NULL,                   100.0, 'INFO'),
+    ('urn:argus:dataset:sakila-mysql:sakila.address',       'address_id 유일',         'UNIQUE',          'address_id',   NULL,                   100.0, 'BREAKING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.address',       '도시 참조 필수',          'NOT_NULL',        'city_id',      NULL,                   100.0, 'BREAKING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.address',       '전화번호 입력률 90%',     'NOT_NULL',        'phone',        NULL,                    90.0, 'INFO'),
+    ('urn:argus:dataset:sakila-mysql:sakila.address',       '상세 주소(address2) 입력 필수', 'NOT_NULL',  'address2',     NULL,                   100.0, 'INFO'),
     -- city (2)
-    ('sakila-mysql.sakila.city.dataset',          'city_id 유일',            'UNIQUE',          'city_id',      NULL,                   100.0, 'BREAKING'),
-    ('sakila-mysql.sakila.city.dataset',          '국가 참조 필수',          'NOT_NULL',        'country_id',   NULL,                   100.0, 'BREAKING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.city',          'city_id 유일',            'UNIQUE',          'city_id',      NULL,                   100.0, 'BREAKING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.city',          '국가 참조 필수',          'NOT_NULL',        'country_id',   NULL,                   100.0, 'BREAKING'),
     -- country (2)
-    ('sakila-mysql.sakila.country.dataset',       'country_id 유일',         'UNIQUE',          'country_id',   NULL,                   100.0, 'BREAKING'),
-    ('sakila-mysql.sakila.country.dataset',       '국가명 필수',             'NOT_NULL',        'country',      NULL,                   100.0, 'BREAKING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.country',       'country_id 유일',         'UNIQUE',          'country_id',   NULL,                   100.0, 'BREAKING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.country',       '국가명 필수',             'NOT_NULL',        'country',      NULL,                   100.0, 'BREAKING'),
     -- category (3)
-    ('sakila-mysql.sakila.category.dataset',      'category_id 유일',        'UNIQUE',          'category_id',  NULL,                   100.0, 'BREAKING'),
-    ('sakila-mysql.sakila.category.dataset',      '장르명 필수',             'NOT_NULL',        'name',         NULL,                   100.0, 'BREAKING'),
-    ('sakila-mysql.sakila.category.dataset',      '장르명 유일',             'UNIQUE',          'name',         NULL,                   100.0, 'WARNING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.category',      'category_id 유일',        'UNIQUE',          'category_id',  NULL,                   100.0, 'BREAKING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.category',      '장르명 필수',             'NOT_NULL',        'name',         NULL,                   100.0, 'BREAKING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.category',      '장르명 유일',             'UNIQUE',          'name',         NULL,                   100.0, 'WARNING'),
     -- language (2)
-    ('sakila-mysql.sakila.language.dataset',      'language_id 유일',        'UNIQUE',          'language_id',  NULL,                   100.0, 'BREAKING'),
-    ('sakila-mysql.sakila.language.dataset',      '언어명 필수',             'NOT_NULL',        'name',         NULL,                   100.0, 'BREAKING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.language',      'language_id 유일',        'UNIQUE',          'language_id',  NULL,                   100.0, 'BREAKING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.language',      '언어명 필수',             'NOT_NULL',        'name',         NULL,                   100.0, 'BREAKING'),
     -- film_actor (2)
-    ('sakila-mysql.sakila.film_actor.dataset',    '배우 참조 필수',          'NOT_NULL',        'actor_id',     NULL,                   100.0, 'BREAKING'),
-    ('sakila-mysql.sakila.film_actor.dataset',    '영화 참조 필수',          'NOT_NULL',        'film_id',      NULL,                   100.0, 'BREAKING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.film_actor',    '배우 참조 필수',          'NOT_NULL',        'actor_id',     NULL,                   100.0, 'BREAKING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.film_actor',    '영화 참조 필수',          'NOT_NULL',        'film_id',      NULL,                   100.0, 'BREAKING'),
     -- film_category (2)
-    ('sakila-mysql.sakila.film_category.dataset', '영화 참조 필수',          'NOT_NULL',        'film_id',      NULL,                   100.0, 'BREAKING'),
-    ('sakila-mysql.sakila.film_category.dataset', '장르 참조 필수',          'NOT_NULL',        'category_id',  NULL,                   100.0, 'BREAKING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.film_category', '영화 참조 필수',          'NOT_NULL',        'film_id',      NULL,                   100.0, 'BREAKING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.film_category', '장르 참조 필수',          'NOT_NULL',        'category_id',  NULL,                   100.0, 'BREAKING'),
     -- film_text (2)
-    ('sakila-mysql.sakila.film_text.dataset',     'film_id 유일',            'UNIQUE',          'film_id',      NULL,                   100.0, 'BREAKING'),
-    ('sakila-mysql.sakila.film_text.dataset',     '제목 필수',               'NOT_NULL',        'title',        NULL,                   100.0, 'WARNING')
+    ('urn:argus:dataset:sakila-mysql:sakila.film_text',     'film_id 유일',            'UNIQUE',          'film_id',      NULL,                   100.0, 'BREAKING'),
+    ('urn:argus:dataset:sakila-mysql:sakila.film_text',     '제목 필수',               'NOT_NULL',        'title',        NULL,                   100.0, 'WARNING')
 ) AS r(urn, rule_name, check_type, column_name, expected_value, threshold, severity)
 JOIN catalog_datasets d ON d.urn = r.urn
 WHERE NOT EXISTS (
@@ -1527,7 +1527,7 @@ SELECT d.id, now() - INTERVAL '14 days',
           "before": {"field_type": "NUMBER", "native_type": "DECIMAL(3,1)"},
           "after":  {"field_type": "NUMBER", "native_type": "DECIMAL(4,2)"}}]'
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.film.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.film'
   AND NOT EXISTS (
       SELECT 1 FROM catalog_schema_snapshots x
       WHERE x.dataset_id = d.id AND x.change_summary = '변경 1개'
@@ -1550,7 +1550,7 @@ SELECT d.id, now() - INTERVAL '3 days',
           "after": {"field_type": "ARRAY", "native_type": "SET",
                     "nullable": "true", "ordinal": 11}}]'
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.film.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.film'
   AND NOT EXISTS (
       SELECT 1 FROM catalog_schema_snapshots x
       WHERE x.dataset_id = d.id AND x.change_summary = '추가 1개'
@@ -1573,7 +1573,7 @@ SELECT d.id, now() - INTERVAL '7 days',
           "before": {"field_type": "STRING", "native_type": "VARCHAR(50)"},
           "after":  {"field_type": "STRING", "native_type": "VARCHAR(100)"}}]'
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.customer.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.customer'
   AND NOT EXISTS (
       SELECT 1 FROM catalog_schema_snapshots x
       WHERE x.dataset_id = d.id AND x.change_summary = '변경 1개'
@@ -1596,7 +1596,7 @@ SELECT d.id, now() - INTERVAL '10 days',
           "before": {"field_type": "DATE", "native_type": "DATETIME", "nullable": "false"},
           "after":  {"field_type": "DATE", "native_type": "DATETIME", "nullable": "true"}}]'
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.rental.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.rental'
   AND NOT EXISTS (
       SELECT 1 FROM catalog_schema_snapshots x
       WHERE x.dataset_id = d.id AND x.change_summary = '변경 1개'
@@ -1610,170 +1610,170 @@ WHERE d.urn = 'sakila-mysql.sakila.rental.dataset'
 -- ---------------------------------------------------------------------------
 
 -- 12.1 데이터셋 row_count — 실측값으로 갱신 (재실행 시 동일 값)
-UPDATE catalog_datasets SET row_count = 200 WHERE urn = 'sakila-mysql.sakila.actor.dataset';
-UPDATE catalog_datasets SET row_count = 603 WHERE urn = 'sakila-mysql.sakila.address.dataset';
-UPDATE catalog_datasets SET row_count = 16 WHERE urn = 'sakila-mysql.sakila.category.dataset';
-UPDATE catalog_datasets SET row_count = 600 WHERE urn = 'sakila-mysql.sakila.city.dataset';
-UPDATE catalog_datasets SET row_count = 109 WHERE urn = 'sakila-mysql.sakila.country.dataset';
-UPDATE catalog_datasets SET row_count = 599 WHERE urn = 'sakila-mysql.sakila.customer.dataset';
-UPDATE catalog_datasets SET row_count = 1000 WHERE urn = 'sakila-mysql.sakila.film.dataset';
-UPDATE catalog_datasets SET row_count = 5462 WHERE urn = 'sakila-mysql.sakila.film_actor.dataset';
-UPDATE catalog_datasets SET row_count = 1000 WHERE urn = 'sakila-mysql.sakila.film_category.dataset';
-UPDATE catalog_datasets SET row_count = 1000 WHERE urn = 'sakila-mysql.sakila.film_text.dataset';
-UPDATE catalog_datasets SET row_count = 4581 WHERE urn = 'sakila-mysql.sakila.inventory.dataset';
-UPDATE catalog_datasets SET row_count = 6 WHERE urn = 'sakila-mysql.sakila.language.dataset';
-UPDATE catalog_datasets SET row_count = 16044 WHERE urn = 'sakila-mysql.sakila.payment.dataset';
-UPDATE catalog_datasets SET row_count = 16044 WHERE urn = 'sakila-mysql.sakila.rental.dataset';
-UPDATE catalog_datasets SET row_count = 2 WHERE urn = 'sakila-mysql.sakila.staff.dataset';
-UPDATE catalog_datasets SET row_count = 2 WHERE urn = 'sakila-mysql.sakila.store.dataset';
+UPDATE catalog_datasets SET row_count = 200 WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.actor';
+UPDATE catalog_datasets SET row_count = 603 WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.address';
+UPDATE catalog_datasets SET row_count = 16 WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.category';
+UPDATE catalog_datasets SET row_count = 600 WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.city';
+UPDATE catalog_datasets SET row_count = 109 WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.country';
+UPDATE catalog_datasets SET row_count = 599 WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.customer';
+UPDATE catalog_datasets SET row_count = 1000 WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.film';
+UPDATE catalog_datasets SET row_count = 5462 WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.film_actor';
+UPDATE catalog_datasets SET row_count = 1000 WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.film_category';
+UPDATE catalog_datasets SET row_count = 1000 WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.film_text';
+UPDATE catalog_datasets SET row_count = 4581 WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.inventory';
+UPDATE catalog_datasets SET row_count = 6 WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.language';
+UPDATE catalog_datasets SET row_count = 16044 WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.payment';
+UPDATE catalog_datasets SET row_count = 16044 WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.rental';
+UPDATE catalog_datasets SET row_count = 2 WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.staff';
+UPDATE catalog_datasets SET row_count = 2 WHERE urn = 'urn:argus:dataset:sakila-mysql:sakila.store';
 
 -- 12.2 컬럼 프로파일 (데이터셋별 최신 1건, 전체 컬럼 통계 JSON)
 INSERT INTO catalog_data_profile (dataset_id, row_count, profile_json)
 SELECT d.id, 1000, '[{"column_name": "film_id", "column_type": "NUMBER", "total_count": 1000, "null_count": 0, "null_percent": 0.0, "unique_count": 1000, "unique_percent": 100.0, "min_value": "1", "max_value": "1000", "mean_value": 500.5, "top_values": null}, {"column_name": "title", "column_type": "STRING", "total_count": 1000, "null_count": 0, "null_percent": 0.0, "unique_count": 1000, "unique_percent": 100.0, "min_value": "ACADEMY DINOSAUR", "max_value": "ZORRO ARK", "mean_value": null, "top_values": null}, {"column_name": "description", "column_type": "STRING", "total_count": 1000, "null_count": 0, "null_percent": 0.0, "unique_count": 1000, "unique_percent": 100.0, "min_value": "A Action-Packed Character Study of a Astronaut And a Explorer who must Reach a Monkey in A MySQL Convention", "max_value": "A Unbelieveable Yarn of a Student And a Database Administrator who must Outgun a Husband in An Abandoned Mine Shaft", "mean_value": null, "top_values": null}, {"column_name": "release_year", "column_type": "NUMBER", "total_count": 1000, "null_count": 0, "null_percent": 0.0, "unique_count": 1, "unique_percent": 0.1, "min_value": "2006", "max_value": "2006", "mean_value": 2006.0, "top_values": [{"value": "2006", "count": 1000}]}, {"column_name": "language_id", "column_type": "NUMBER", "total_count": 1000, "null_count": 0, "null_percent": 0.0, "unique_count": 1, "unique_percent": 0.1, "min_value": "1", "max_value": "1", "mean_value": 1.0, "top_values": [{"value": "1", "count": 1000}]}, {"column_name": "original_language_id", "column_type": "NUMBER", "total_count": 1000, "null_count": 1000, "null_percent": 100.0, "unique_count": 0, "unique_percent": 0.0, "min_value": null, "max_value": null, "mean_value": null, "top_values": null}, {"column_name": "rental_duration", "column_type": "NUMBER", "total_count": 1000, "null_count": 0, "null_percent": 0.0, "unique_count": 5, "unique_percent": 0.5, "min_value": "3", "max_value": "7", "mean_value": 4.985, "top_values": [{"value": "6", "count": 212}, {"value": "3", "count": 203}, {"value": "4", "count": 203}, {"value": "7", "count": 191}, {"value": "5", "count": 191}]}, {"column_name": "rental_rate", "column_type": "NUMBER", "total_count": 1000, "null_count": 0, "null_percent": 0.0, "unique_count": 3, "unique_percent": 0.3, "min_value": "0.99", "max_value": "4.99", "mean_value": 2.98, "top_values": [{"value": "0.99", "count": 341}, {"value": "4.99", "count": 336}, {"value": "2.99", "count": 323}]}, {"column_name": "length", "column_type": "NUMBER", "total_count": 1000, "null_count": 0, "null_percent": 0.0, "unique_count": 140, "unique_percent": 14.0, "min_value": "46", "max_value": "185", "mean_value": 115.272, "top_values": null}, {"column_name": "replacement_cost", "column_type": "NUMBER", "total_count": 1000, "null_count": 0, "null_percent": 0.0, "unique_count": 21, "unique_percent": 2.1, "min_value": "9.99", "max_value": "29.99", "mean_value": 19.984, "top_values": null}, {"column_name": "rating", "column_type": "ENUM", "total_count": 1000, "null_count": 0, "null_percent": 0.0, "unique_count": 5, "unique_percent": 0.5, "min_value": "G", "max_value": "R", "mean_value": null, "top_values": [{"value": "PG-13", "count": 223}, {"value": "NC-17", "count": 210}, {"value": "R", "count": 195}, {"value": "PG", "count": 194}, {"value": "G", "count": 178}]}, {"column_name": "special_features", "column_type": "ARRAY", "total_count": 1000, "null_count": 0, "null_percent": 0.0, "unique_count": 15, "unique_percent": 1.5, "min_value": "Behind the Scenes", "max_value": "Trailers,Deleted Scenes,Behind the Scenes", "mean_value": null, "top_values": [{"value": "Trailers,Commentaries,Behind the Scenes", "count": 79}, {"value": "Trailers", "count": 72}, {"value": "Trailers,Commentaries", "count": 72}, {"value": "Trailers,Behind the Scenes", "count": 72}, {"value": "Deleted Scenes,Behind the Scenes", "count": 71}]}, {"column_name": "last_update", "column_type": "DATE", "total_count": 1000, "null_count": 0, "null_percent": 0.0, "unique_count": 1, "unique_percent": 0.1, "min_value": "2006-02-15 05:03:42", "max_value": "2006-02-15 05:03:42", "mean_value": null, "top_values": [{"value": "2006-02-15 05:03:42", "count": 1000}]}]'
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.film.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.film'
   AND NOT EXISTS (SELECT 1 FROM catalog_data_profile p WHERE p.dataset_id = d.id);
 
 INSERT INTO catalog_data_profile (dataset_id, row_count, profile_json)
 SELECT d.id, 200, '[{"column_name": "actor_id", "column_type": "INT64", "total_count": 200, "null_count": 0, "null_percent": 0.0, "unique_count": 200, "unique_percent": 100.0, "min_value": "1", "max_value": "200", "mean_value": 100.5, "top_values": null}, {"column_name": "first_name", "column_type": "STR", "total_count": 200, "null_count": 0, "null_percent": 0.0, "unique_count": 128, "unique_percent": 64.0, "min_value": "ADAM", "max_value": "ZERO", "mean_value": null, "top_values": null}, {"column_name": "last_name", "column_type": "STR", "total_count": 200, "null_count": 0, "null_percent": 0.0, "unique_count": 121, "unique_percent": 60.5, "min_value": "AKROYD", "max_value": "ZELLWEGER", "mean_value": null, "top_values": null}, {"column_name": "last_update", "column_type": "DATETIME64[US]", "total_count": 200, "null_count": 0, "null_percent": 0.0, "unique_count": 1, "unique_percent": 0.5, "min_value": "2006-02-15 04:34:33", "max_value": "2006-02-15 04:34:33", "mean_value": null, "top_values": null}]'
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.actor.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.actor'
   AND NOT EXISTS (SELECT 1 FROM catalog_data_profile p WHERE p.dataset_id = d.id);
 
 INSERT INTO catalog_data_profile (dataset_id, row_count, profile_json)
 SELECT d.id, 599, '[{"column_name": "customer_id", "column_type": "INT64", "total_count": 599, "null_count": 0, "null_percent": 0.0, "unique_count": 599, "unique_percent": 100.0, "min_value": "1", "max_value": "599", "mean_value": 300.0, "top_values": null}, {"column_name": "store_id", "column_type": "INT64", "total_count": 599, "null_count": 0, "null_percent": 0.0, "unique_count": 2, "unique_percent": 0.33, "min_value": "1", "max_value": "2", "mean_value": 1.4557595993322203, "top_values": null}, {"column_name": "first_name", "column_type": "STR", "total_count": 599, "null_count": 0, "null_percent": 0.0, "unique_count": 591, "unique_percent": 98.66, "min_value": "AARON", "max_value": "ZACHARY", "mean_value": null, "top_values": null}, {"column_name": "last_name", "column_type": "STR", "total_count": 599, "null_count": 0, "null_percent": 0.0, "unique_count": 599, "unique_percent": 100.0, "min_value": "ABNEY", "max_value": "YOUNG", "mean_value": null, "top_values": null}, {"column_name": "email", "column_type": "STR", "total_count": 599, "null_count": 0, "null_percent": 0.0, "unique_count": 599, "unique_percent": 100.0, "min_value": "AARON.SELBY@sakilacustomer.org", "max_value": "ZACHARY.HITE@sakilacustomer.org", "mean_value": null, "top_values": null}, {"column_name": "address_id", "column_type": "INT64", "total_count": 599, "null_count": 0, "null_percent": 0.0, "unique_count": 599, "unique_percent": 100.0, "min_value": "5", "max_value": "605", "mean_value": 304.7245409015025, "top_values": null}, {"column_name": "active", "column_type": "INT64", "total_count": 599, "null_count": 0, "null_percent": 0.0, "unique_count": 2, "unique_percent": 0.33, "min_value": "0", "max_value": "1", "mean_value": 0.9749582637729549, "top_values": null}, {"column_name": "create_date", "column_type": "DATETIME64[US]", "total_count": 599, "null_count": 0, "null_percent": 0.0, "unique_count": 2, "unique_percent": 0.33, "min_value": "2006-02-14 22:04:36", "max_value": "2006-02-14 22:04:37", "mean_value": null, "top_values": null}, {"column_name": "last_update", "column_type": "DATETIME64[US]", "total_count": 599, "null_count": 0, "null_percent": 0.0, "unique_count": 1, "unique_percent": 0.17, "min_value": "2006-02-15 04:57:20", "max_value": "2006-02-15 04:57:20", "mean_value": null, "top_values": null}]'
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.customer.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.customer'
   AND NOT EXISTS (SELECT 1 FROM catalog_data_profile p WHERE p.dataset_id = d.id);
 
 INSERT INTO catalog_data_profile (dataset_id, row_count, profile_json)
 SELECT d.id, 16044, '[{"column_name": "rental_id", "column_type": "NUMBER", "total_count": 16044, "null_count": 0, "null_percent": 0.0, "unique_count": 16044, "unique_percent": 100.0, "min_value": "1", "max_value": "16049", "mean_value": 8025.3715, "top_values": null}, {"column_name": "rental_date", "column_type": "DATE", "total_count": 16044, "null_count": 0, "null_percent": 0.0, "unique_count": 15815, "unique_percent": 98.57, "min_value": "2005-05-24 22:53:30", "max_value": "2006-02-14 15:16:03", "mean_value": null, "top_values": null}, {"column_name": "inventory_id", "column_type": "NUMBER", "total_count": 16044, "null_count": 0, "null_percent": 0.0, "unique_count": 4580, "unique_percent": 28.55, "min_value": "1", "max_value": "4581", "mean_value": 2291.8426, "top_values": null}, {"column_name": "customer_id", "column_type": "NUMBER", "total_count": 16044, "null_count": 0, "null_percent": 0.0, "unique_count": 599, "unique_percent": 3.73, "min_value": "1", "max_value": "599", "mean_value": 297.1432, "top_values": null}, {"column_name": "return_date", "column_type": "DATE", "total_count": 16044, "null_count": 183, "null_percent": 1.14, "unique_count": 15836, "unique_percent": 98.7, "min_value": "2005-05-25 23:55:21", "max_value": "2005-09-02 02:35:22", "mean_value": null, "top_values": null}, {"column_name": "staff_id", "column_type": "NUMBER", "total_count": 16044, "null_count": 0, "null_percent": 0.0, "unique_count": 2, "unique_percent": 0.01, "min_value": "1", "max_value": "2", "mean_value": 1.4989, "top_values": null}, {"column_name": "last_update", "column_type": "DATE", "total_count": 16044, "null_count": 0, "null_percent": 0.0, "unique_count": 2, "unique_percent": 0.01, "min_value": "2006-02-15 21:30:53", "max_value": "2006-02-23 04:12:08", "mean_value": null, "top_values": null}]'
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.rental.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.rental'
   AND NOT EXISTS (SELECT 1 FROM catalog_data_profile p WHERE p.dataset_id = d.id);
 
 INSERT INTO catalog_data_profile (dataset_id, row_count, profile_json)
 SELECT d.id, 16044, '[{"column_name": "payment_id", "column_type": "INT64", "total_count": 16044, "null_count": 0, "null_percent": 0.0, "unique_count": 16044, "unique_percent": 100.0, "min_value": "1", "max_value": "16049", "mean_value": 8024.48373223635, "top_values": null}, {"column_name": "customer_id", "column_type": "INT64", "total_count": 16044, "null_count": 0, "null_percent": 0.0, "unique_count": 599, "unique_percent": 3.73, "min_value": "1", "max_value": "599", "mean_value": 297.14316878583895, "top_values": null}, {"column_name": "staff_id", "column_type": "INT64", "total_count": 16044, "null_count": 0, "null_percent": 0.0, "unique_count": 2, "unique_percent": 0.01, "min_value": "1", "max_value": "2", "mean_value": 1.4980054849164797, "top_values": null}, {"column_name": "rental_id", "column_type": "INT64", "total_count": 16044, "null_count": 0, "null_percent": 0.0, "unique_count": 16044, "unique_percent": 100.0, "min_value": "1", "max_value": "16049", "mean_value": 8025.371478434306, "top_values": null}, {"column_name": "amount", "column_type": "FLOAT64", "total_count": 16044, "null_count": 0, "null_percent": 0.0, "unique_count": 19, "unique_percent": 0.12, "min_value": "0.0", "max_value": "11.99", "mean_value": 4.2013562702567935, "top_values": null}, {"column_name": "payment_date", "column_type": "DATETIME64[US]", "total_count": 16044, "null_count": 0, "null_percent": 0.0, "unique_count": 15815, "unique_percent": 98.57, "min_value": "2005-05-24 22:53:30", "max_value": "2006-02-14 15:16:03", "mean_value": null, "top_values": null}, {"column_name": "last_update", "column_type": "DATETIME64[US]", "total_count": 16044, "null_count": 0, "null_percent": 0.0, "unique_count": 704, "unique_percent": 4.39, "min_value": "2006-02-15 22:12:30", "max_value": "2006-02-15 22:24:13", "mean_value": null, "top_values": null}]'
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.payment.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.payment'
   AND NOT EXISTS (SELECT 1 FROM catalog_data_profile p WHERE p.dataset_id = d.id);
 
 INSERT INTO catalog_data_profile (dataset_id, row_count, profile_json)
 SELECT d.id, 4581, '[{"column_name": "inventory_id", "column_type": "INT64", "total_count": 4581, "null_count": 0, "null_percent": 0.0, "unique_count": 4581, "unique_percent": 100.0, "min_value": "1", "max_value": "4581", "mean_value": 2291.0, "top_values": null}, {"column_name": "film_id", "column_type": "INT64", "total_count": 4581, "null_count": 0, "null_percent": 0.0, "unique_count": 958, "unique_percent": 20.91, "min_value": "1", "max_value": "1000", "mean_value": 500.9362584588518, "top_values": null}, {"column_name": "store_id", "column_type": "INT64", "total_count": 4581, "null_count": 0, "null_percent": 0.0, "unique_count": 2, "unique_percent": 0.04, "min_value": "1", "max_value": "2", "mean_value": 1.5044750054573237, "top_values": null}, {"column_name": "last_update", "column_type": "DATETIME64[US]", "total_count": 4581, "null_count": 0, "null_percent": 0.0, "unique_count": 1, "unique_percent": 0.02, "min_value": "2006-02-15 05:09:17", "max_value": "2006-02-15 05:09:17", "mean_value": null, "top_values": null}]'
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.inventory.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.inventory'
   AND NOT EXISTS (SELECT 1 FROM catalog_data_profile p WHERE p.dataset_id = d.id);
 
 INSERT INTO catalog_data_profile (dataset_id, row_count, profile_json)
 SELECT d.id, 2, '[{"column_name": "store_id", "column_type": "INT64", "total_count": 2, "null_count": 0, "null_percent": 0.0, "unique_count": 2, "unique_percent": 100.0, "min_value": "1", "max_value": "2", "mean_value": 1.5, "top_values": null}, {"column_name": "manager_staff_id", "column_type": "INT64", "total_count": 2, "null_count": 0, "null_percent": 0.0, "unique_count": 2, "unique_percent": 100.0, "min_value": "1", "max_value": "2", "mean_value": 1.5, "top_values": null}, {"column_name": "address_id", "column_type": "INT64", "total_count": 2, "null_count": 0, "null_percent": 0.0, "unique_count": 2, "unique_percent": 100.0, "min_value": "1", "max_value": "2", "mean_value": 1.5, "top_values": null}, {"column_name": "last_update", "column_type": "DATETIME64[US]", "total_count": 2, "null_count": 0, "null_percent": 0.0, "unique_count": 1, "unique_percent": 50.0, "min_value": "2006-02-15 04:57:12", "max_value": "2006-02-15 04:57:12", "mean_value": null, "top_values": null}]'
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.store.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.store'
   AND NOT EXISTS (SELECT 1 FROM catalog_data_profile p WHERE p.dataset_id = d.id);
 
 INSERT INTO catalog_data_profile (dataset_id, row_count, profile_json)
 SELECT d.id, 2, '[{"column_name": "staff_id", "column_type": "INT64", "total_count": 2, "null_count": 0, "null_percent": 0.0, "unique_count": 2, "unique_percent": 100.0, "min_value": "1", "max_value": "2", "mean_value": 1.5, "top_values": null}, {"column_name": "first_name", "column_type": "STR", "total_count": 2, "null_count": 0, "null_percent": 0.0, "unique_count": 2, "unique_percent": 100.0, "min_value": "Jon", "max_value": "Mike", "mean_value": null, "top_values": null}, {"column_name": "last_name", "column_type": "STR", "total_count": 2, "null_count": 0, "null_percent": 0.0, "unique_count": 2, "unique_percent": 100.0, "min_value": "Hillyer", "max_value": "Stephens", "mean_value": null, "top_values": null}, {"column_name": "address_id", "column_type": "INT64", "total_count": 2, "null_count": 0, "null_percent": 0.0, "unique_count": 2, "unique_percent": 100.0, "min_value": "3", "max_value": "4", "mean_value": 3.5, "top_values": null}, {"column_name": "picture", "column_type": "OBJECT", "total_count": 2, "null_count": 1, "null_percent": 50.0, "unique_count": 1, "unique_percent": 50.0, "min_value": null, "max_value": null, "mean_value": null, "top_values": null}, {"column_name": "email", "column_type": "STR", "total_count": 2, "null_count": 0, "null_percent": 0.0, "unique_count": 2, "unique_percent": 100.0, "min_value": "Jon.Stephens@sakilastaff.com", "max_value": "Mike.Hillyer@sakilastaff.com", "mean_value": null, "top_values": null}, {"column_name": "store_id", "column_type": "INT64", "total_count": 2, "null_count": 0, "null_percent": 0.0, "unique_count": 2, "unique_percent": 100.0, "min_value": "1", "max_value": "2", "mean_value": 1.5, "top_values": null}, {"column_name": "active", "column_type": "INT64", "total_count": 2, "null_count": 0, "null_percent": 0.0, "unique_count": 1, "unique_percent": 50.0, "min_value": "1", "max_value": "1", "mean_value": 1.0, "top_values": null}, {"column_name": "username", "column_type": "STR", "total_count": 2, "null_count": 0, "null_percent": 0.0, "unique_count": 2, "unique_percent": 100.0, "min_value": "Jon", "max_value": "Mike", "mean_value": null, "top_values": null}, {"column_name": "password", "column_type": "STR", "total_count": 2, "null_count": 1, "null_percent": 50.0, "unique_count": 1, "unique_percent": 50.0, "min_value": "8cb2237d0679ca88db6464eac60da96345513964", "max_value": "8cb2237d0679ca88db6464eac60da96345513964", "mean_value": null, "top_values": null}, {"column_name": "last_update", "column_type": "DATETIME64[US]", "total_count": 2, "null_count": 0, "null_percent": 0.0, "unique_count": 1, "unique_percent": 50.0, "min_value": "2006-02-15 03:57:16", "max_value": "2006-02-15 03:57:16", "mean_value": null, "top_values": null}]'
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.staff.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.staff'
   AND NOT EXISTS (SELECT 1 FROM catalog_data_profile p WHERE p.dataset_id = d.id);
 
 INSERT INTO catalog_data_profile (dataset_id, row_count, profile_json)
 SELECT d.id, 603, '[{"column_name": "address_id", "column_type": "INT64", "total_count": 603, "null_count": 0, "null_percent": 0.0, "unique_count": 603, "unique_percent": 100.0, "min_value": "1", "max_value": "605", "mean_value": 302.71973466003317, "top_values": null}, {"column_name": "address", "column_type": "STR", "total_count": 603, "null_count": 0, "null_percent": 0.0, "unique_count": 603, "unique_percent": 100.0, "min_value": "1 Valle de Santiago Avenue", "max_value": "999 Sanaa Loop", "mean_value": null, "top_values": null}, {"column_name": "address2", "column_type": "STR", "total_count": 603, "null_count": 4, "null_percent": 0.66, "unique_count": 1, "unique_percent": 0.17, "min_value": "", "max_value": "", "mean_value": null, "top_values": null}, {"column_name": "district", "column_type": "STR", "total_count": 603, "null_count": 0, "null_percent": 0.0, "unique_count": 378, "unique_percent": 62.69, "min_value": "", "max_value": "al-Sharqiya", "mean_value": null, "top_values": null}, {"column_name": "city_id", "column_type": "INT64", "total_count": 603, "null_count": 0, "null_percent": 0.0, "unique_count": 599, "unique_percent": 99.34, "min_value": "1", "max_value": "600", "mean_value": 300.5257048092869, "top_values": null}, {"column_name": "postal_code", "column_type": "STR", "total_count": 603, "null_count": 0, "null_percent": 0.0, "unique_count": 597, "unique_percent": 99.0, "min_value": "", "max_value": "99865", "mean_value": null, "top_values": null}, {"column_name": "phone", "column_type": "STR", "total_count": 603, "null_count": 0, "null_percent": 0.0, "unique_count": 602, "unique_percent": 99.83, "min_value": "", "max_value": "99883471275", "mean_value": null, "top_values": null}, {"column_name": "last_update", "column_type": "DATETIME64[US]", "total_count": 603, "null_count": 0, "null_percent": 0.0, "unique_count": 247, "unique_percent": 40.96, "min_value": "2014-09-25 22:29:59", "max_value": "2014-09-25 22:34:11", "mean_value": null, "top_values": null}]'
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.address.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.address'
   AND NOT EXISTS (SELECT 1 FROM catalog_data_profile p WHERE p.dataset_id = d.id);
 
 INSERT INTO catalog_data_profile (dataset_id, row_count, profile_json)
 SELECT d.id, 600, '[{"column_name": "city_id", "column_type": "INT64", "total_count": 600, "null_count": 0, "null_percent": 0.0, "unique_count": 600, "unique_percent": 100.0, "min_value": "1", "max_value": "600", "mean_value": 300.5, "top_values": null}, {"column_name": "city", "column_type": "STR", "total_count": 600, "null_count": 0, "null_percent": 0.0, "unique_count": 599, "unique_percent": 99.83, "min_value": "A Coruña (La Coruña)", "max_value": "Šostka", "mean_value": null, "top_values": null}, {"column_name": "country_id", "column_type": "INT64", "total_count": 600, "null_count": 0, "null_percent": 0.0, "unique_count": 109, "unique_percent": 18.17, "min_value": "1", "max_value": "109", "mean_value": 56.4, "top_values": null}, {"column_name": "last_update", "column_type": "DATETIME64[US]", "total_count": 600, "null_count": 0, "null_percent": 0.0, "unique_count": 1, "unique_percent": 0.17, "min_value": "2006-02-15 04:45:25", "max_value": "2006-02-15 04:45:25", "mean_value": null, "top_values": null}]'
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.city.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.city'
   AND NOT EXISTS (SELECT 1 FROM catalog_data_profile p WHERE p.dataset_id = d.id);
 
 INSERT INTO catalog_data_profile (dataset_id, row_count, profile_json)
 SELECT d.id, 109, '[{"column_name": "country_id", "column_type": "INT64", "total_count": 109, "null_count": 0, "null_percent": 0.0, "unique_count": 109, "unique_percent": 100.0, "min_value": "1", "max_value": "109", "mean_value": 55.0, "top_values": null}, {"column_name": "country", "column_type": "STR", "total_count": 109, "null_count": 0, "null_percent": 0.0, "unique_count": 109, "unique_percent": 100.0, "min_value": "Afghanistan", "max_value": "Zambia", "mean_value": null, "top_values": null}, {"column_name": "last_update", "column_type": "DATETIME64[US]", "total_count": 109, "null_count": 0, "null_percent": 0.0, "unique_count": 1, "unique_percent": 0.92, "min_value": "2006-02-15 04:44:00", "max_value": "2006-02-15 04:44:00", "mean_value": null, "top_values": null}]'
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.country.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.country'
   AND NOT EXISTS (SELECT 1 FROM catalog_data_profile p WHERE p.dataset_id = d.id);
 
 INSERT INTO catalog_data_profile (dataset_id, row_count, profile_json)
 SELECT d.id, 16, '[{"column_name": "category_id", "column_type": "INT64", "total_count": 16, "null_count": 0, "null_percent": 0.0, "unique_count": 16, "unique_percent": 100.0, "min_value": "1", "max_value": "16", "mean_value": 8.5, "top_values": null}, {"column_name": "name", "column_type": "STR", "total_count": 16, "null_count": 0, "null_percent": 0.0, "unique_count": 16, "unique_percent": 100.0, "min_value": "Action", "max_value": "Travel", "mean_value": null, "top_values": null}, {"column_name": "last_update", "column_type": "DATETIME64[US]", "total_count": 16, "null_count": 0, "null_percent": 0.0, "unique_count": 1, "unique_percent": 6.25, "min_value": "2006-02-15 04:46:27", "max_value": "2006-02-15 04:46:27", "mean_value": null, "top_values": null}]'
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.category.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.category'
   AND NOT EXISTS (SELECT 1 FROM catalog_data_profile p WHERE p.dataset_id = d.id);
 
 INSERT INTO catalog_data_profile (dataset_id, row_count, profile_json)
 SELECT d.id, 6, '[{"column_name": "language_id", "column_type": "INT64", "total_count": 6, "null_count": 0, "null_percent": 0.0, "unique_count": 6, "unique_percent": 100.0, "min_value": "1", "max_value": "6", "mean_value": 3.5, "top_values": null}, {"column_name": "name", "column_type": "STR", "total_count": 6, "null_count": 0, "null_percent": 0.0, "unique_count": 6, "unique_percent": 100.0, "min_value": "English", "max_value": "Mandarin", "mean_value": null, "top_values": null}, {"column_name": "last_update", "column_type": "DATETIME64[US]", "total_count": 6, "null_count": 0, "null_percent": 0.0, "unique_count": 1, "unique_percent": 16.67, "min_value": "2006-02-15 05:02:19", "max_value": "2006-02-15 05:02:19", "mean_value": null, "top_values": null}]'
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.language.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.language'
   AND NOT EXISTS (SELECT 1 FROM catalog_data_profile p WHERE p.dataset_id = d.id);
 
 INSERT INTO catalog_data_profile (dataset_id, row_count, profile_json)
 SELECT d.id, 5462, '[{"column_name": "actor_id", "column_type": "INT64", "total_count": 5462, "null_count": 0, "null_percent": 0.0, "unique_count": 200, "unique_percent": 3.66, "min_value": "1", "max_value": "200", "mean_value": 100.95239838886854, "top_values": null}, {"column_name": "film_id", "column_type": "INT64", "total_count": 5462, "null_count": 0, "null_percent": 0.0, "unique_count": 997, "unique_percent": 18.25, "min_value": "1", "max_value": "1000", "mean_value": 501.14243866715486, "top_values": null}, {"column_name": "last_update", "column_type": "DATETIME64[US]", "total_count": 5462, "null_count": 0, "null_percent": 0.0, "unique_count": 1, "unique_percent": 0.02, "min_value": "2006-02-15 05:05:03", "max_value": "2006-02-15 05:05:03", "mean_value": null, "top_values": null}]'
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.film_actor.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.film_actor'
   AND NOT EXISTS (SELECT 1 FROM catalog_data_profile p WHERE p.dataset_id = d.id);
 
 INSERT INTO catalog_data_profile (dataset_id, row_count, profile_json)
 SELECT d.id, 1000, '[{"column_name": "film_id", "column_type": "INT64", "total_count": 1000, "null_count": 0, "null_percent": 0.0, "unique_count": 1000, "unique_percent": 100.0, "min_value": "1", "max_value": "1000", "mean_value": 500.5, "top_values": null}, {"column_name": "category_id", "column_type": "INT64", "total_count": 1000, "null_count": 0, "null_percent": 0.0, "unique_count": 16, "unique_percent": 1.6, "min_value": "1", "max_value": "16", "mean_value": 8.478, "top_values": null}, {"column_name": "last_update", "column_type": "DATETIME64[US]", "total_count": 1000, "null_count": 0, "null_percent": 0.0, "unique_count": 1, "unique_percent": 0.1, "min_value": "2006-02-15 05:07:09", "max_value": "2006-02-15 05:07:09", "mean_value": null, "top_values": null}]'
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.film_category.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.film_category'
   AND NOT EXISTS (SELECT 1 FROM catalog_data_profile p WHERE p.dataset_id = d.id);
 
 INSERT INTO catalog_data_profile (dataset_id, row_count, profile_json)
 SELECT d.id, 1000, '[{"column_name": "film_id", "column_type": "INT64", "total_count": 1000, "null_count": 0, "null_percent": 0.0, "unique_count": 1000, "unique_percent": 100.0, "min_value": "1", "max_value": "1000", "mean_value": 500.5, "top_values": null}, {"column_name": "title", "column_type": "STR", "total_count": 1000, "null_count": 0, "null_percent": 0.0, "unique_count": 1000, "unique_percent": 100.0, "min_value": "ACADEMY DINOSAUR", "max_value": "ZORRO ARK", "mean_value": null, "top_values": null}, {"column_name": "description", "column_type": "STR", "total_count": 1000, "null_count": 0, "null_percent": 0.0, "unique_count": 1000, "unique_percent": 100.0, "min_value": "A Action-Packed Character Study of a Astronaut And a Explorer who must Reach a Monkey in A MySQL Convention", "max_value": "A Unbelieveable Yarn of a Student And a Database Administrator who must Outgun a Husband in An Abandoned Mine Shaft", "mean_value": null, "top_values": null}]'
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.film_text.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.film_text'
   AND NOT EXISTS (SELECT 1 FROM catalog_data_profile p WHERE p.dataset_id = d.id);
 
 -- 12.3 규칙별 검증 결과 (규칙별 최신 1건)
 INSERT INTO catalog_quality_result (rule_id, dataset_id, passed, actual_value, detail)
 SELECT q.id, d.id, v.passed, v.actual_value, v.detail
 FROM (VALUES
-    ('sakila-mysql.sakila.address.dataset', '전화번호 입력률 90%', 'true', '100.0%', '비-NULL 100.0% (임계값 90.0%)'),
-    ('sakila-mysql.sakila.country.dataset', '국가명 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)'),
-    ('sakila-mysql.sakila.customer.dataset', '회원 500명 이상', 'true', '599', '행 수 599 (기대 ≥ 500)'),
-    ('sakila-mysql.sakila.film_text.dataset', 'film_id 유일', 'true', '100.0%', '고유값 100.0% (임계값 100.0%)'),
-    ('sakila-mysql.sakila.address.dataset', '도시 참조 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)'),
-    ('sakila-mysql.sakila.inventory.dataset', 'inventory_id 유일', 'true', '100.0%', '고유값 100.0% (임계값 100.0%)'),
-    ('sakila-mysql.sakila.category.dataset', '장르명 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)'),
-    ('sakila-mysql.sakila.address.dataset', 'address_id 유일', 'true', '100.0%', '고유값 100.0% (임계값 100.0%)'),
-    ('sakila-mysql.sakila.customer.dataset', 'customer_id 유일', 'true', '100.0%', '고유값 100.0% (임계값 100.0%)'),
-    ('sakila-mysql.sakila.category.dataset', 'category_id 유일', 'true', '100.0%', '고유값 100.0% (임계값 100.0%)'),
-    ('sakila-mysql.sakila.customer.dataset', '소속 점포 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)'),
-    ('sakila-mysql.sakila.payment.dataset', '결제 16,000건 이상', 'true', '16044', '행 수 16044 (기대 ≥ 16000)'),
-    ('sakila-mysql.sakila.rental.dataset', 'rental_id 유일', 'true', '100.0%', '고유값 100.0% (임계값 100.0%)'),
-    ('sakila-mysql.sakila.actor.dataset', '배우 200명 이상', 'true', '200', '행 수 200 (기대 ≥ 200)'),
-    ('sakila-mysql.sakila.customer.dataset', '이메일 형식', 'true', '위반 0행', '정규식 ''^[^@]+@[^@]+$'' 기준 위반 0행 (전체 데이터 검사)'),
-    ('sakila-mysql.sakila.language.dataset', '언어명 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)'),
-    ('sakila-mysql.sakila.store.dataset', '점포 2개 이상', 'true', '2', '행 수 2 (기대 ≥ 2)'),
-    ('sakila-mysql.sakila.payment.dataset', '결제 고객 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)'),
-    ('sakila-mysql.sakila.payment.dataset', 'payment_id 유일', 'true', '100.0%', '고유값 100.0% (임계값 100.0%)'),
-    ('sakila-mysql.sakila.staff.dataset', '이메일 형식', 'true', '위반 0행', '정규식 ''^[^@]+@[^@]+$'' 기준 위반 0행 (전체 데이터 검사)'),
-    ('sakila-mysql.sakila.inventory.dataset', '보유 영화 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)'),
-    ('sakila-mysql.sakila.country.dataset', 'country_id 유일', 'true', '100.0%', '고유값 100.0% (임계값 100.0%)'),
-    ('sakila-mysql.sakila.actor.dataset', 'actor_id 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)'),
-    ('sakila-mysql.sakila.language.dataset', 'language_id 유일', 'true', '100.0%', '고유값 100.0% (임계값 100.0%)'),
-    ('sakila-mysql.sakila.rental.dataset', '대여 재고 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)'),
-    ('sakila-mysql.sakila.category.dataset', '장르명 유일', 'true', '100.0%', '고유값 100.0% (임계값 100.0%)'),
-    ('sakila-mysql.sakila.film_category.dataset', '영화 참조 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)'),
-    ('sakila-mysql.sakila.payment.dataset', '결제 금액 0 이상', 'true', '0.0', '최소값 0.0 (기대 ≥ 0.0)'),
-    ('sakila-mysql.sakila.film_text.dataset', '제목 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)'),
-    ('sakila-mysql.sakila.rental.dataset', '대여 고객 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)'),
-    ('sakila-mysql.sakila.film.dataset', 'film_id 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)'),
-    ('sakila-mysql.sakila.store.dataset', 'store_id 유일', 'true', '100.0%', '고유값 100.0% (임계값 100.0%)'),
-    ('sakila-mysql.sakila.film.dataset', '대여료 0 이상', 'true', '0.99', '최소값 0.99 (기대 ≥ 0.0)'),
-    ('sakila-mysql.sakila.film.dataset', 'film_id 유일', 'true', '100.0%', '고유값 100.0% (임계값 100.0%)'),
-    ('sakila-mysql.sakila.film.dataset', '관람등급 허용값', 'true', '위반 0행', '허용 값 [''G'', ''PG'', ''PG-13'', ''R'', ''NC-17''] 기준 위반 0행 (전체 데이터 검사)'),
-    ('sakila-mysql.sakila.staff.dataset', '로그인 계정 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)'),
-    ('sakila-mysql.sakila.film.dataset', '영화 1000편 이상', 'true', '1000', '행 수 1000 (기대 ≥ 1000)'),
-    ('sakila-mysql.sakila.film_category.dataset', '장르 참조 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)'),
-    ('sakila-mysql.sakila.city.dataset', '국가 참조 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)'),
-    ('sakila-mysql.sakila.city.dataset', 'city_id 유일', 'true', '100.0%', '고유값 100.0% (임계값 100.0%)'),
-    ('sakila-mysql.sakila.staff.dataset', 'staff_id 유일', 'true', '100.0%', '고유값 100.0% (임계값 100.0%)'),
-    ('sakila-mysql.sakila.actor.dataset', 'actor_id 유일', 'true', '100.0%', '고유값 100.0% (임계값 100.0%)'),
-    ('sakila-mysql.sakila.film_actor.dataset', '영화 참조 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)'),
-    ('sakila-mysql.sakila.rental.dataset', '대여 16,000건 이상', 'true', '16044', '행 수 16044 (기대 ≥ 16000)'),
-    ('sakila-mysql.sakila.film_actor.dataset', '배우 참조 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)'),
-    ('sakila-mysql.sakila.inventory.dataset', '보유 점포 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)')
+    ('urn:argus:dataset:sakila-mysql:sakila.address', '전화번호 입력률 90%', 'true', '100.0%', '비-NULL 100.0% (임계값 90.0%)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.country', '국가명 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.customer', '회원 500명 이상', 'true', '599', '행 수 599 (기대 ≥ 500)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.film_text', 'film_id 유일', 'true', '100.0%', '고유값 100.0% (임계값 100.0%)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.address', '도시 참조 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.inventory', 'inventory_id 유일', 'true', '100.0%', '고유값 100.0% (임계값 100.0%)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.category', '장르명 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.address', 'address_id 유일', 'true', '100.0%', '고유값 100.0% (임계값 100.0%)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.customer', 'customer_id 유일', 'true', '100.0%', '고유값 100.0% (임계값 100.0%)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.category', 'category_id 유일', 'true', '100.0%', '고유값 100.0% (임계값 100.0%)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.customer', '소속 점포 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.payment', '결제 16,000건 이상', 'true', '16044', '행 수 16044 (기대 ≥ 16000)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.rental', 'rental_id 유일', 'true', '100.0%', '고유값 100.0% (임계값 100.0%)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.actor', '배우 200명 이상', 'true', '200', '행 수 200 (기대 ≥ 200)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.customer', '이메일 형식', 'true', '위반 0행', '정규식 ''^[^@]+@[^@]+$'' 기준 위반 0행 (전체 데이터 검사)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.language', '언어명 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.store', '점포 2개 이상', 'true', '2', '행 수 2 (기대 ≥ 2)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.payment', '결제 고객 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.payment', 'payment_id 유일', 'true', '100.0%', '고유값 100.0% (임계값 100.0%)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.staff', '이메일 형식', 'true', '위반 0행', '정규식 ''^[^@]+@[^@]+$'' 기준 위반 0행 (전체 데이터 검사)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.inventory', '보유 영화 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.country', 'country_id 유일', 'true', '100.0%', '고유값 100.0% (임계값 100.0%)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.actor', 'actor_id 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.language', 'language_id 유일', 'true', '100.0%', '고유값 100.0% (임계값 100.0%)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.rental', '대여 재고 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.category', '장르명 유일', 'true', '100.0%', '고유값 100.0% (임계값 100.0%)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.film_category', '영화 참조 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.payment', '결제 금액 0 이상', 'true', '0.0', '최소값 0.0 (기대 ≥ 0.0)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.film_text', '제목 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.rental', '대여 고객 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.film', 'film_id 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.store', 'store_id 유일', 'true', '100.0%', '고유값 100.0% (임계값 100.0%)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.film', '대여료 0 이상', 'true', '0.99', '최소값 0.99 (기대 ≥ 0.0)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.film', 'film_id 유일', 'true', '100.0%', '고유값 100.0% (임계값 100.0%)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.film', '관람등급 허용값', 'true', '위반 0행', '허용 값 [''G'', ''PG'', ''PG-13'', ''R'', ''NC-17''] 기준 위반 0행 (전체 데이터 검사)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.staff', '로그인 계정 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.film', '영화 1000편 이상', 'true', '1000', '행 수 1000 (기대 ≥ 1000)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.film_category', '장르 참조 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.city', '국가 참조 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.city', 'city_id 유일', 'true', '100.0%', '고유값 100.0% (임계값 100.0%)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.staff', 'staff_id 유일', 'true', '100.0%', '고유값 100.0% (임계값 100.0%)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.actor', 'actor_id 유일', 'true', '100.0%', '고유값 100.0% (임계값 100.0%)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.film_actor', '영화 참조 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.rental', '대여 16,000건 이상', 'true', '16044', '행 수 16044 (기대 ≥ 16000)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.film_actor', '배우 참조 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)'),
+    ('urn:argus:dataset:sakila-mysql:sakila.inventory', '보유 점포 필수', 'true', '100.0%', '비-NULL 100.0% (임계값 100.0%)')
 ) AS v(urn, rule_name, passed, actual_value, detail)
 JOIN catalog_datasets d ON d.urn = v.urn
 JOIN catalog_quality_rule q ON q.dataset_id = d.id AND q.rule_name = v.rule_name
@@ -1783,97 +1783,97 @@ WHERE NOT EXISTS (SELECT 1 FROM catalog_quality_result x WHERE x.rule_id = q.id)
 INSERT INTO catalog_quality_score (dataset_id, score, total_rules, passed_rules, warning_rules, failed_rules)
 SELECT d.id, 100.0, 5, 5, 0, 0
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.film.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.film'
   AND NOT EXISTS (SELECT 1 FROM catalog_quality_score s WHERE s.dataset_id = d.id);
 
 INSERT INTO catalog_quality_score (dataset_id, score, total_rules, passed_rules, warning_rules, failed_rules)
 SELECT d.id, 100.0, 3, 3, 0, 0
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.actor.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.actor'
   AND NOT EXISTS (SELECT 1 FROM catalog_quality_score s WHERE s.dataset_id = d.id);
 
 INSERT INTO catalog_quality_score (dataset_id, score, total_rules, passed_rules, warning_rules, failed_rules)
 SELECT d.id, 100.0, 4, 4, 0, 0
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.customer.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.customer'
   AND NOT EXISTS (SELECT 1 FROM catalog_quality_score s WHERE s.dataset_id = d.id);
 
 INSERT INTO catalog_quality_score (dataset_id, score, total_rules, passed_rules, warning_rules, failed_rules)
 SELECT d.id, 100.0, 4, 4, 0, 0
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.rental.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.rental'
   AND NOT EXISTS (SELECT 1 FROM catalog_quality_score s WHERE s.dataset_id = d.id);
 
 INSERT INTO catalog_quality_score (dataset_id, score, total_rules, passed_rules, warning_rules, failed_rules)
 SELECT d.id, 100.0, 4, 4, 0, 0
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.payment.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.payment'
   AND NOT EXISTS (SELECT 1 FROM catalog_quality_score s WHERE s.dataset_id = d.id);
 
 INSERT INTO catalog_quality_score (dataset_id, score, total_rules, passed_rules, warning_rules, failed_rules)
 SELECT d.id, 100.0, 3, 3, 0, 0
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.inventory.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.inventory'
   AND NOT EXISTS (SELECT 1 FROM catalog_quality_score s WHERE s.dataset_id = d.id);
 
 INSERT INTO catalog_quality_score (dataset_id, score, total_rules, passed_rules, warning_rules, failed_rules)
 SELECT d.id, 100.0, 2, 2, 0, 0
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.store.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.store'
   AND NOT EXISTS (SELECT 1 FROM catalog_quality_score s WHERE s.dataset_id = d.id);
 
 INSERT INTO catalog_quality_score (dataset_id, score, total_rules, passed_rules, warning_rules, failed_rules)
 SELECT d.id, 75.0, 4, 3, 0, 1
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.staff.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.staff'
   AND NOT EXISTS (SELECT 1 FROM catalog_quality_score s WHERE s.dataset_id = d.id);
 
 INSERT INTO catalog_quality_score (dataset_id, score, total_rules, passed_rules, warning_rules, failed_rules)
 SELECT d.id, 75.0, 4, 3, 0, 1
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.address.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.address'
   AND NOT EXISTS (SELECT 1 FROM catalog_quality_score s WHERE s.dataset_id = d.id);
 
 INSERT INTO catalog_quality_score (dataset_id, score, total_rules, passed_rules, warning_rules, failed_rules)
 SELECT d.id, 100.0, 2, 2, 0, 0
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.city.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.city'
   AND NOT EXISTS (SELECT 1 FROM catalog_quality_score s WHERE s.dataset_id = d.id);
 
 INSERT INTO catalog_quality_score (dataset_id, score, total_rules, passed_rules, warning_rules, failed_rules)
 SELECT d.id, 100.0, 2, 2, 0, 0
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.country.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.country'
   AND NOT EXISTS (SELECT 1 FROM catalog_quality_score s WHERE s.dataset_id = d.id);
 
 INSERT INTO catalog_quality_score (dataset_id, score, total_rules, passed_rules, warning_rules, failed_rules)
 SELECT d.id, 100.0, 3, 3, 0, 0
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.category.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.category'
   AND NOT EXISTS (SELECT 1 FROM catalog_quality_score s WHERE s.dataset_id = d.id);
 
 INSERT INTO catalog_quality_score (dataset_id, score, total_rules, passed_rules, warning_rules, failed_rules)
 SELECT d.id, 100.0, 2, 2, 0, 0
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.language.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.language'
   AND NOT EXISTS (SELECT 1 FROM catalog_quality_score s WHERE s.dataset_id = d.id);
 
 INSERT INTO catalog_quality_score (dataset_id, score, total_rules, passed_rules, warning_rules, failed_rules)
 SELECT d.id, 100.0, 2, 2, 0, 0
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.film_actor.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.film_actor'
   AND NOT EXISTS (SELECT 1 FROM catalog_quality_score s WHERE s.dataset_id = d.id);
 
 INSERT INTO catalog_quality_score (dataset_id, score, total_rules, passed_rules, warning_rules, failed_rules)
 SELECT d.id, 100.0, 2, 2, 0, 0
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.film_category.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.film_category'
   AND NOT EXISTS (SELECT 1 FROM catalog_quality_score s WHERE s.dataset_id = d.id);
 
 INSERT INTO catalog_quality_score (dataset_id, score, total_rules, passed_rules, warning_rules, failed_rules)
 SELECT d.id, 100.0, 2, 2, 0, 0
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.film_text.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.film_text'
   AND NOT EXISTS (SELECT 1 FROM catalog_quality_score s WHERE s.dataset_id = d.id);
 
 
@@ -1883,8 +1883,8 @@ WHERE d.urn = 'sakila-mysql.sakila.film_text.dataset'
 INSERT INTO catalog_quality_result (rule_id, dataset_id, passed, actual_value, detail, failed_samples)
 SELECT q.id, d.id, 'false', v.actual_value, v.detail, v.failed_samples
 FROM (VALUES
-    ('sakila-mysql.sakila.address.dataset', '상세 주소(address2) 입력 필수', '99.3%', '비-NULL 99.3% (임계값 100.0%)', '[{"address_id": "1", "address": "47 MySakila Drive", "address2": null, "district": "Alberta", "city_id": "300", "postal_code": "", "phone": "", "last_update": "2014-09-25 22:30:27"}, {"address_id": "2", "address": "28 MySQL Boulevard", "address2": null, "district": "QLD", "city_id": "576", "postal_code": "", "phone": "", "last_update": "2014-09-25 22:30:09"}, {"address_id": "3", "address": "23 Workhaven Lane", "address2": null, "district": "Alberta", "city_id": "300", "postal_code": "", "phone": "14033335568", "last_update": "2014-09-25 22:30:27"}, {"address_id": "4", "address": "1411 Lillydale Drive", "address2": null, "district": "QLD", "city_id": "576", "postal_code": "", "phone": "6172235589", "last_update": "2014-09-25 22:30:09"}]'),
-    ('sakila-mysql.sakila.staff.dataset', '직원 비밀번호 해시 필수', '50.0%', '비-NULL 50.0% (임계값 100.0%)', '[{"staff_id": "2", "first_name": "Jon", "last_name": "Stephens", "address_id": "4", "email": "Jon.Stephens@sakilastaff.com", "store_id": "2", "active": "1", "username": "Jon", "password": null, "last_update": "2006-02-15 03:57:16"}]')
+    ('urn:argus:dataset:sakila-mysql:sakila.address', '상세 주소(address2) 입력 필수', '99.3%', '비-NULL 99.3% (임계값 100.0%)', '[{"address_id": "1", "address": "47 MySakila Drive", "address2": null, "district": "Alberta", "city_id": "300", "postal_code": "", "phone": "", "last_update": "2014-09-25 22:30:27"}, {"address_id": "2", "address": "28 MySQL Boulevard", "address2": null, "district": "QLD", "city_id": "576", "postal_code": "", "phone": "", "last_update": "2014-09-25 22:30:09"}, {"address_id": "3", "address": "23 Workhaven Lane", "address2": null, "district": "Alberta", "city_id": "300", "postal_code": "", "phone": "14033335568", "last_update": "2014-09-25 22:30:27"}, {"address_id": "4", "address": "1411 Lillydale Drive", "address2": null, "district": "QLD", "city_id": "576", "postal_code": "", "phone": "6172235589", "last_update": "2014-09-25 22:30:09"}]'),
+    ('urn:argus:dataset:sakila-mysql:sakila.staff', '직원 비밀번호 해시 필수', '50.0%', '비-NULL 50.0% (임계값 100.0%)', '[{"staff_id": "2", "first_name": "Jon", "last_name": "Stephens", "address_id": "4", "email": "Jon.Stephens@sakilastaff.com", "store_id": "2", "active": "1", "username": "Jon", "password": null, "last_update": "2006-02-15 03:57:16"}]')
 ) AS v(urn, rule_name, actual_value, detail, failed_samples)
 JOIN catalog_datasets d ON d.urn = v.urn
 JOIN catalog_quality_rule q ON q.dataset_id = d.id AND q.rule_name = v.rule_name
@@ -1893,16 +1893,16 @@ WHERE NOT EXISTS (SELECT 1 FROM catalog_quality_result x WHERE x.rule_id = q.id)
 -- 12.6 데이터셋 품질 점수/상태 — 실측 (staff·address 는 실패 데모로 WARN)
 UPDATE catalog_datasets SET quality_score = 100, quality_status = 'GOOD'
 WHERE urn LIKE 'sakila-mysql.%' AND urn NOT IN
-    ('sakila-mysql.sakila.staff.dataset', 'sakila-mysql.sakila.address.dataset');
+    ('urn:argus:dataset:sakila-mysql:sakila.staff', 'urn:argus:dataset:sakila-mysql:sakila.address');
 UPDATE catalog_datasets SET quality_score = 75, quality_status = 'WARN'
-WHERE urn IN ('sakila-mysql.sakila.staff.dataset', 'sakila-mysql.sakila.address.dataset');
+WHERE urn IN ('urn:argus:dataset:sakila-mysql:sakila.staff', 'urn:argus:dataset:sakila-mysql:sakila.address');
 
 -- 12.7 품질 실패 데모 알림 (거버넌스 > 알림 — QUALITY_FAILED)
 INSERT INTO argus_lineage_alert (alert_type, severity, source_dataset_id, rule_id, change_summary, change_detail, status)
 SELECT 'QUALITY_FAILED', v.severity, d.id, ar.id, v.change_summary, v.change_detail, 'OPEN'
 FROM (VALUES
-    ('sakila-mysql.sakila.address.dataset', 'INFO', '품질 검증 실패: sakila.address — 상세 주소(address2) 입력 필수 (점수 75.0%)', '{"score": 75.0, "failed_rules": [{"rule_name": "상세 주소(address2) 입력 필수", "check_type": "NOT_NULL", "severity": "INFO", "actual": "99.3%", "detail": "비-NULL 99.3% (임계값 100.0%)"}]}'),
-    ('sakila-mysql.sakila.staff.dataset', 'WARNING', '품질 검증 실패: sakila.staff — 직원 비밀번호 해시 필수 (점수 75.0%)', '{"score": 75.0, "failed_rules": [{"rule_name": "직원 비밀번호 해시 필수", "check_type": "NOT_NULL", "severity": "WARNING", "actual": "50.0%", "detail": "비-NULL 50.0% (임계값 100.0%)"}]}')
+    ('urn:argus:dataset:sakila-mysql:sakila.address', 'INFO', '품질 검증 실패: sakila.address — 상세 주소(address2) 입력 필수 (점수 75.0%)', '{"score": 75.0, "failed_rules": [{"rule_name": "상세 주소(address2) 입력 필수", "check_type": "NOT_NULL", "severity": "INFO", "actual": "99.3%", "detail": "비-NULL 99.3% (임계값 100.0%)"}]}'),
+    ('urn:argus:dataset:sakila-mysql:sakila.staff', 'WARNING', '품질 검증 실패: sakila.staff — 직원 비밀번호 해시 필수 (점수 75.0%)', '{"score": 75.0, "failed_rules": [{"rule_name": "직원 비밀번호 해시 필수", "check_type": "NOT_NULL", "severity": "WARNING", "actual": "50.0%", "detail": "비-NULL 50.0% (임계값 100.0%)"}]}')
 ) AS v(urn, severity, change_summary, change_detail)
 JOIN catalog_datasets d ON d.urn = v.urn
 LEFT JOIN argus_alert_rule ar ON ar.rule_name = 'Sakila 품질 검증 실패 통지'
@@ -1947,7 +1947,7 @@ SELECT 'rental 핵심 컬럼 감시',
        '{"columns": ["rental_date", "return_date", "customer_id"], "change_types": ["DROP", "MODIFY"]}',
        'BREAKING', 'IN_APP,EMAIL', 'true', 'khshin@data-dynamics.io,iuhong@data-dynamics.io', 'true', 'admin'
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.rental.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.rental'
   AND NOT EXISTS (SELECT 1 FROM argus_alert_rule r WHERE r.rule_name = 'rental 핵심 컬럼 감시');
 
 -- 13.4 payment 금액 컬럼 감시 — 회계 영향 (치명 강제)
@@ -1960,7 +1960,7 @@ SELECT 'payment 금액 컬럼 감시',
        '{"columns": ["amount"], "change_types": ["DROP", "MODIFY"]}',
        'BREAKING', 'IN_APP,EMAIL', 'true', 'tkoh@data-dynamics.io', 'true', 'admin'
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.payment.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.payment'
   AND NOT EXISTS (SELECT 1 FROM argus_alert_rule r WHERE r.rule_name = 'payment 금액 컬럼 감시');
 
 -- 13.5 film → film_text 파생 매핑 감시 — 매핑된 컬럼 변경 시에만 발동
@@ -1972,8 +1972,8 @@ SELECT 'film 검색 파생 매핑 감시',
        'LINEAGE', l.id, 'MAPPING_BROKEN', '{}',
        'WARNING', 'IN_APP', 'true', 'mjkim@data-dynamics.io', 'true', 'admin'
 FROM argus_dataset_lineage l
-JOIN catalog_datasets s ON s.id = l.source_dataset_id AND s.urn = 'sakila-mysql.sakila.film.dataset'
-JOIN catalog_datasets t ON t.id = l.target_dataset_id AND t.urn = 'sakila-mysql.sakila.film_text.dataset'
+JOIN catalog_datasets s ON s.id = l.source_dataset_id AND s.urn = 'urn:argus:dataset:sakila-mysql:sakila.film'
+JOIN catalog_datasets t ON t.id = l.target_dataset_id AND t.urn = 'urn:argus:dataset:sakila-mysql:sakila.film_text'
 WHERE NOT EXISTS (SELECT 1 FROM argus_alert_rule r WHERE r.rule_name = 'film 검색 파생 매핑 감시');
 
 -- 13.6 Sakila 품질 검증 실패 통지 — 품질 진단에서 실패 규칙이 있으면 발동
@@ -1998,7 +1998,7 @@ SELECT 'customer PII 컬럼 변경 감시',
        '{"columns": ["email", "first_name", "last_name"], "change_types": ["ADD", "DROP", "MODIFY"]}',
        'WARNING', 'IN_APP', 'false', 'ejcho@data-dynamics.io', 'false', 'admin'
 FROM catalog_datasets d
-WHERE d.urn = 'sakila-mysql.sakila.customer.dataset'
+WHERE d.urn = 'urn:argus:dataset:sakila-mysql:sakila.customer'
   AND NOT EXISTS (SELECT 1 FROM argus_alert_rule r WHERE r.rule_name = 'customer PII 컬럼 변경 감시');
 
 -- 14. 소유권 보정 — 시드 자산의 생성자를 admin 으로 (행 단위 소유권 기본값)

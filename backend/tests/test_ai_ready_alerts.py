@@ -201,3 +201,22 @@ def test_trigger_config_validation() -> None:
         with pytest.raises(ValueError):
             normalize_trigger_config(trigger, cfg)
     assert asyncio.iscoroutinefunction(ai_ready_alerts.alert_loop)
+
+
+def test_due_date_follows_display_timezone_setting(env) -> None:
+    """TODO-157 — 기한 날짜는 서버 표시 시간대 설정(``catalog_display_timezone``)을 따른다. 기본은 Asia/Seoul."""
+    from app.settings.models import CatalogConfiguration
+
+    c, _who, ids, run = env
+    _setup(run, ("REPORT_DUE", "ALL", {"days_before": 2}))
+    bug = _post(c, ids["bare"], "bug")
+    now = datetime(2026, 11, 24, 0, 0, tzinfo=timezone.utc)
+    due = datetime(2026, 11, 24, 23, 45, tzinfo=timezone.utc)   # UTC 로는 11-24, KST 로는 11-25
+
+    async def _go(db):
+        await db.execute(update(Comment).where(Comment.id == bug["id"]).values(due_at=due))
+        db.add(CatalogConfiguration(category="catalog", config_key="catalog_display_timezone", config_value="UTC"))
+    run(_go)
+    assert _call(run, ai_ready_alerts.evaluate_due_alerts, now)["created"] == 1
+    (a,) = _alerts(run, "REPORT_DUE")
+    assert "(기한 2026-11-24)" in a.change_summary, a.change_summary

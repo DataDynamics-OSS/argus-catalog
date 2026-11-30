@@ -19,8 +19,10 @@ GET  /health: 헬스체크
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
+import os
 import threading
 import time
 import urllib.error
@@ -44,6 +46,21 @@ _MAX_TURNS = 20
 _MAX_CONVERSATIONS = 500
 
 
+# 토큰 확인(/auth/me) 결과를 짧게 기억한다(TODO-043) — 키는 (API 주소, 토큰) 해시, 값은 (만료 시각, 소유자 키).
+# 확인에 성공한 토큰만 기억한다(거부 · 연결 실패는 매번 다시 묻는다). 대가로 로그아웃 · 폐기한 토큰이 이 시간 동안 통할 수 있다.
+# ARGUS_AI_AUTH_CACHE_SECONDS 로 바꾸고 0 이면 끈다.
+_owner_cache: OrderedDict[str, tuple[float, str]] = OrderedDict()
+_owner_lock = threading.Lock()
+_MAX_OWNER_CACHE = 1000
+
+
+def _owner_cache_ttl() -> float:
+    try:
+        return max(0.0, float(os.environ.get("ARGUS_AI_AUTH_CACHE_SECONDS", "60")))
+    except ValueError:
+        return 60.0
+
+
 class OwnerLookupError(Exception):
     """카탈로그 API 에 닿지 못해 토큰의 사용자를 확인하지 못함(토큰이 틀린 것과 구분)."""
 
@@ -57,6 +74,27 @@ def _bearer_token(header: str) -> str:
 
 
 def _verify_owner(api_url: str, token: str, timeout: float = 10) -> str | None:
+    """:func:`_lookup_owner` 결과를 ``ARGUS_AI_AUTH_CACHE_SECONDS``(기본 60초) 동안 기억한다(TODO-043)."""
+    ttl = _owner_cache_ttl()
+    if ttl <= 0:
+        return _lookup_owner(api_url, token, timeout)
+    key = hashlib.sha256(f"{api_url}\n{token}".encode()).hexdigest()
+    now = time.monotonic()
+    with _owner_lock:
+        hit = _owner_cache.get(key)
+        if hit and hit[0] > now:
+            return hit[1]
+        _owner_cache.pop(key, None)
+    owner = _lookup_owner(api_url, token, timeout)
+    if owner is not None:
+        with _owner_lock:
+            _owner_cache[key] = (now + ttl, owner)
+            while len(_owner_cache) > _MAX_OWNER_CACHE:
+                _owner_cache.popitem(last=False)
+    return owner
+
+
+def _lookup_owner(api_url: str, token: str, timeout: float = 10) -> str | None:
     """카탈로그 API ``GET /auth/me`` 로 토큰을 검증하고 대화 이력 소유자 키를 돌려준다.
 
     검증된 사용자의 ``sub`` 만 쓴다 — 서명을 검증하지 않은 payload 나 토큰 해시를 쓰면 위조할 수 있고(DEF-029),

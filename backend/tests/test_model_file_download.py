@@ -108,9 +108,9 @@ async def db(data_dir):
     async with make() as s:
         s.add(OciModel(name="m", storage_prefix="m/", bucket="model-artifacts"))
         s.add(OciModel(name="legacy", storage_prefix="legacy", bucket="model-artifacts"))  # 끝 "/" 없는 예전 데이터
-        s.add(RegisteredModel(name="argus.it.iris", urn="argus.it.iris.PROD.model",
+        s.add(RegisteredModel(name="argus.it.iris", urn="urn:argus:model:argus.it.iris",
                               storage_location=f"file://{root / 'argus.it.iris'}"))
-        s.add(RegisteredModel(name="argus.it.gone", urn="argus.it.gone.PROD.model", status="deleted",
+        s.add(RegisteredModel(name="argus.it.gone", urn="urn:argus:model:argus.it.gone", status="deleted",
                               storage_location=f"file://{root / 'argus.it.gone'}"))
         await s.commit()
     yield make

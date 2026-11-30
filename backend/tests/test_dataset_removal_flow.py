@@ -38,7 +38,7 @@ async def _make_session():
 
 
 def _ds(datasource, name):
-    return cm.Dataset(urn=f"{datasource.datasource_id}.{name}.dataset", name=name,
+    return cm.Dataset(urn=f"urn:argus:dataset:{datasource.datasource_id}:{name}", name=name,
                       datasource_id=datasource.id, origin="DEV",
                       qualified_name=f"{datasource.datasource_id}.{name}", status="active")
 

@@ -212,3 +212,37 @@ class AssistantFeedbackRequest(BaseModel):
 class AssistantFeedbackResponse(BaseModel):
     answer_id: str
     rating: Literal["up", "down"] | None
+
+
+# ---------------------------------------------------------------------------
+# SQL 테이블 · 컬럼 카탈로그 대조 (TODO-038) — 어시스턴트 validate_sql 도구가 부른다
+# ---------------------------------------------------------------------------
+
+class SqlReferenceCheckRequest(BaseModel):
+    sql: str = Field(min_length=1, max_length=20000)
+    dialect: str | None = Field(None, max_length=30, description="sqlglot dialect (예: trino · hive · mysql). 비우면 자동")
+
+
+class SqlReferenceDataset(BaseModel):
+    id: int
+    name: str
+
+
+class SqlReferenceTable(BaseModel):
+    name: str
+    found: bool
+    datasets: list[SqlReferenceDataset] = Field(default_factory=list)
+
+
+class SqlReferenceMissingColumn(BaseModel):
+    table: str | None = Field(None, description="한정자로 가리킨 테이블. 한정자가 없으면 null")
+    column: str
+
+
+class SqlReferenceCheckResponse(BaseModel):
+    parser: Literal["sqlglot", "basic"]
+    columns_checked: bool = Field(description="false 면 SQL 을 해석하지 못해 테이블만 확인했다")
+    tables: list[SqlReferenceTable]
+    missing_tables: list[str]
+    missing_columns: list[SqlReferenceMissingColumn]
+    note: str | None = None

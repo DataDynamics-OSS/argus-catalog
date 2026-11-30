@@ -160,7 +160,7 @@ async def _test_lineage_includes_last_level_edges() -> None:
         await db.commit()
         nodes = {}
         for n in ("R", "A", "B"):
-            d = cm.Dataset(urn=f"hub.{n}.dataset", name=n, datasource_id=ds.id,
+            d = cm.Dataset(urn=f"urn:argus:dataset:hub:{n}", name=n, datasource_id=ds.id,
                            status="active", origin="PROD")
             db.add(d)
             nodes[n] = d
@@ -173,15 +173,15 @@ async def _test_lineage_includes_last_level_edges() -> None:
             ))
         await db.commit()
 
-        g = await service.build_lineage_graph(db, "hub.R.dataset", depth=1)
+        g = await service.build_lineage_graph(db, "urn:argus:dataset:hub:R", depth=1)
         pairs = {(e.source_urn, e.target_urn) for e in g.edges}
         assert pairs == {
-            ("hub.R.dataset", "hub.A.dataset"),
-            ("hub.R.dataset", "hub.B.dataset"),
-            ("hub.A.dataset", "hub.B.dataset"),
+            ("urn:argus:dataset:hub:R", "urn:argus:dataset:hub:A"),
+            ("urn:argus:dataset:hub:R", "urn:argus:dataset:hub:B"),
+            ("urn:argus:dataset:hub:A", "urn:argus:dataset:hub:B"),
         }
-        g0 = await service.build_lineage_graph(db, "hub.R.dataset", depth=0)
-        assert g0.edges == [] and [n.urn for n in g0.nodes] == ["hub.R.dataset"]
+        g0 = await service.build_lineage_graph(db, "urn:argus:dataset:hub:R", depth=0)
+        assert g0.edges == [] and [n.urn for n in g0.nodes] == ["urn:argus:dataset:hub:R"]
 
 
 async def _test_keyword_like_escape() -> None:

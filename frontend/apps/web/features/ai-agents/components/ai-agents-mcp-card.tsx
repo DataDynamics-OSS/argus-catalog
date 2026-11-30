@@ -50,7 +50,7 @@ import { MutatingBadge } from "@/components/mutating-badge"
 const AUTH_OPTIONS = ["none", "bearer", "api_key", "basic", "oauth2"]
 
 function deploymentHref(name: string) {
-  return `/dashboard/mcp-servers?deployment=${encodeURIComponent(name)}`
+  return `/console/mcp-servers?deployment=${encodeURIComponent(name)}`
 }
 
 function RegisteredBadge({ m }: { m: AIAgentMcpServer }) {
@@ -290,7 +290,7 @@ function AddMcpForm({
       {mode === "catalog" ? (
         deployments.length === 0 ? (
           <span className="text-xs">
-            등록된 MCP 배포가 없습니다. <a href="/dashboard/mcp-servers" className="text-primary hover:underline">MCP Server 카탈로그</a>에서 먼저 등록하세요.
+            등록된 MCP 배포가 없습니다. <a href="/console/mcp-servers" className="text-primary hover:underline">MCP Server 카탈로그</a>에서 먼저 등록하세요.
           </span>
         ) : (
           <Select value={deployment} onValueChange={setDeployment}>

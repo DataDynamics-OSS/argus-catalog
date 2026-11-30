@@ -25,7 +25,7 @@ export async function AppSidebar() {
         {/* relative — 펼침 상태의 접기 버튼(‹)이 브랜드 행 오른쪽에 absolute 로 붙는다 */}
         <SidebarMenu className="relative">
           <SidebarMenuItem>
-            {/* 제품명 · 회사명 · 링크는 설정 > 사이드바 표시 */}
+            {/* 제품명 · 회사명 · 링크는 설정 > 브랜드 · 화면 표시 */}
             <SidebarBrand />
           </SidebarMenuItem>
           {/* 사이드바 접기/펼치기 — 펼침: 브랜드 옆 ‹, 접힘: 로고 아래 › */}
@@ -33,7 +33,7 @@ export async function AppSidebar() {
         </SidebarMenu>
       </SidebarHeader>
 
-      <SidebarContent>
+      <SidebarContent data-tour="sidebar-nav">
         <AppSidebarNav groups={menu.groups} />
       </SidebarContent>
 

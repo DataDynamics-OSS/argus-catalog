@@ -22,9 +22,9 @@ export const MANUAL_BASE = "/manual/argus-catalog"
 
 export const HELP_TOPICS: HelpTopic[] = [
   // 데이터 카탈로그
-  { id: "dashboard", title: "대시보드", route: "/dashboard", page: "catalog/dashboard" },
-  { id: "datasets", title: "데이터셋", route: "/dashboard/datasets", page: "catalog/datasets" },
-  { id: "dataset-detail", title: "데이터셋 상세", route: "/dashboard/datasets/[id]", page: "catalog/datasets", anchor: "help-dataset-detail" },
+  { id: "dashboard", title: "대시보드", route: "/console", page: "catalog/dashboard" },
+  { id: "datasets", title: "데이터셋", route: "/console/datasets", page: "catalog/datasets" },
+  { id: "dataset-detail", title: "데이터셋 상세", route: "/console/datasets/[id]", page: "catalog/datasets", anchor: "help-dataset-detail" },
   { id: "dataset-metadata", title: "데이터셋 상세 — 메타데이터 탭", page: "catalog/datasets", anchor: "help-dataset-metadata" },
   { id: "dataset-ddl", title: "데이터셋 상세 — DDL 탭", page: "catalog/datasets", anchor: "help-dataset-ddl" },
   { id: "dataset-sample", title: "데이터셋 상세 — 샘플 탭", page: "catalog/datasets", anchor: "help-dataset-sample" },
@@ -40,51 +40,61 @@ export const HELP_TOPICS: HelpTopic[] = [
   { id: "dataset-lineage", title: "데이터셋 상세 — 리니지 탭", page: "catalog/lineage", anchor: "help-dataset-lineage" },
   { id: "dataset-relationships", title: "데이터셋 상세 — 관계 탭", page: "catalog/lineage", anchor: "help-dataset-relationships" },
   { id: "dataset-erd", title: "데이터셋 상세 — ER 다이어그램 탭", page: "catalog/lineage", anchor: "help-dataset-erd" },
-  { id: "catalogs", title: "카탈로그", route: "/dashboard/catalogs", page: "catalog/catalogs" },
-  { id: "datasources", title: "데이터 소스", route: "/dashboard/datasources", page: "catalog/platforms" },
-  { id: "sync-runs", title: "메타데이터 수집", route: "/dashboard/sync-runs", page: "catalog/platforms", anchor: "help-sync-runs" },
-  { id: "quality-runs", title: "데이터 품질", route: "/dashboard/quality-runs", page: "catalog/quality", anchor: "help-quality-runs" },
-  { id: "taxonomies", title: "분류 체계", route: "/dashboard/taxonomies", page: "catalog/taxonomies" },
+  { id: "catalogs", title: "카탈로그", route: "/console/catalogs", page: "catalog/catalogs" },
+  { id: "datasources", title: "데이터 소스", route: "/console/datasources", page: "catalog/platforms" },
+  { id: "sync-runs", title: "메타데이터 수집", route: "/console/sync-runs", page: "catalog/platforms", anchor: "help-sync-runs" },
+  { id: "quality-runs", title: "데이터 품질", route: "/console/quality-runs", page: "catalog/quality", anchor: "help-quality-runs" },
+  { id: "taxonomies", title: "분류 체계", route: "/console/taxonomies", page: "catalog/taxonomies" },
 
   // 변경 관리
-  { id: "changes", title: "변경 관리", route: "/dashboard/changes", page: "governance/change-management" },
-  { id: "change-detail", title: "변경 요청 상세", route: "/dashboard/changes/[id]", page: "governance/change-management" },
-  { id: "change-new", title: "변경 요청 만들기", route: "/dashboard/changes/new", page: "governance/change-management", anchor: "help-change-new" },
-  { id: "my-approvals", title: "내 결재함", route: "/dashboard/my-approvals", page: "governance/change-management", anchor: "help-my-approvals" },
+  { id: "changes", title: "변경 관리", route: "/console/changes", page: "governance/change-management" },
+  { id: "change-detail", title: "변경 요청 상세", route: "/console/changes/[id]", page: "governance/change-management" },
+  { id: "change-new", title: "변경 요청 만들기", route: "/console/changes/new", page: "governance/change-management", anchor: "help-change-new" },
+  { id: "my-approvals", title: "내 결재함", route: "/console/my-approvals", page: "governance/change-management", anchor: "help-my-approvals" },
 
   // 페더레이션
-  { id: "federation", title: "페더레이션", route: "/dashboard/federation", page: "federation/index" },
-  { id: "federation-datasets", title: "페더레이션 데이터셋", route: "/dashboard/federation/datasets", page: "federation/browse-search" },
+  { id: "federation", title: "페더레이션", route: "/console/federation", page: "federation/index" },
+  { id: "federation-datasets", title: "페더레이션 데이터셋", route: "/console/federation/datasets", page: "federation/browse-search" },
 
   // AI · 모델 · API 카탈로그
-  { id: "ai-agents", title: "AI Agent", route: "/dashboard/ai-agents", page: "governance/ai-agent-catalog" },
-  { id: "mcp-servers", title: "MCP Server", route: "/dashboard/mcp-servers", page: "governance/mcp-server-catalog" },
-  { id: "models", title: "MLflow 모델", route: "/dashboard/models", page: "models/registry" },
-  { id: "model-detail", title: "MLflow 모델 상세", route: "/dashboard/models/[name]", page: "models/registry" },
-  { id: "mlflow-files", title: "MLflow 모델 파일", route: "/dashboard/mlflow-files", page: "models/registry" },
-  { id: "oci-hub", title: "OCI 모델 허브", route: "/dashboard/oci-hub", page: "models/oci-hub" },
-  { id: "oci-hub-detail", title: "OCI 모델 상세", route: "/dashboard/oci-hub/[name]", page: "models/oci-hub" },
-  { id: "oci-files", title: "OCI 모델 파일", route: "/dashboard/oci-files", page: "models/oci-hub" },
-  { id: "apis", title: "API", route: "/dashboard/apis", page: "governance/api-catalog" },
-  { id: "api-favorites", title: "API 즐겨찾기", route: "/dashboard/apis/favorites", page: "governance/api-catalog" },
+  { id: "ai-agents", title: "AI Agent", route: "/console/ai-agents", page: "governance/ai-agent-catalog" },
+  { id: "mcp-servers", title: "MCP Server", route: "/console/mcp-servers", page: "governance/mcp-server-catalog" },
+  { id: "models", title: "MLflow 모델", route: "/console/models", page: "models/registry" },
+  { id: "model-detail", title: "MLflow 모델 상세", route: "/console/models/[name]", page: "models/registry" },
+  { id: "mlflow-files", title: "MLflow 모델 파일", route: "/console/mlflow-files", page: "models/registry" },
+  { id: "oci-hub", title: "OCI 모델 허브", route: "/console/oci-hub", page: "models/oci-hub" },
+  { id: "oci-hub-detail", title: "OCI 모델 상세", route: "/console/oci-hub/[name]", page: "models/oci-hub" },
+  { id: "oci-files", title: "OCI 모델 파일", route: "/console/oci-files", page: "models/oci-hub" },
+  { id: "apis", title: "API", route: "/console/apis", page: "governance/api-catalog" },
+  { id: "api-favorites", title: "API 즐겨찾기", route: "/console/apis/favorites", page: "governance/api-catalog" },
 
   // 거버넌스
-  { id: "standards", title: "데이터 표준", route: "/dashboard/standards", page: "governance/standards" },
-  { id: "glossary", title: "용어집", route: "/dashboard/glossary", page: "governance/glossary" },
-  { id: "tags", title: "태그", route: "/dashboard/tags", page: "governance/tags" },
-  { id: "ai-ready", title: "AI-Ready 점검", route: "/dashboard/ai-ready", page: "governance/ai-ready" },
-  { id: "data-reports", title: "오류 신고 처리", route: "/dashboard/data-reports", page: "governance/data-reports" },
-  { id: "alerts", title: "알림", route: "/dashboard/alerts", page: "governance/alerts" },
+  { id: "standards", title: "데이터 표준", route: "/console/standards", page: "governance/standards" },
+  { id: "glossary", title: "용어집", route: "/console/glossary", page: "governance/glossary" },
+  { id: "tags", title: "태그", route: "/console/tags", page: "governance/tags" },
+  { id: "ai-ready", title: "AI-Ready 점검", route: "/console/ai-ready", page: "governance/ai-ready" },
+  { id: "data-reports", title: "오류 신고 처리", route: "/console/data-reports", page: "governance/data-reports" },
+  { id: "alerts", title: "알림", route: "/console/alerts", page: "governance/alerts" },
+
+  // 포털 운영(TODO-UI-024)
+  { id: "portal-notices", title: "포털 운영 · 공지사항", route: "/console/portal/notices", page: "ops/portal-ops", anchor: "help-portal-notices" },
+  { id: "portal-use-cases", title: "포털 운영 · 활용 사례", route: "/console/portal/use-cases", page: "ops/portal-ops", anchor: "help-portal-use-cases" },
+  { id: "portal-faq", title: "포털 운영 · 자주 묻는 질문", route: "/console/portal/faq", page: "ops/portal-ops", anchor: "help-portal-faq" },
+  { id: "portal-notice-new", title: "포털 운영 · 공지 작성", route: "/console/portal/notices/new", page: "ops/portal-ops", anchor: "help-portal-write" },
+  { id: "portal-notice-edit", title: "포털 운영 · 공지 수정", route: "/console/portal/notices/[id]/edit", page: "ops/portal-ops", anchor: "help-portal-write" },
+  { id: "portal-use-case-new", title: "포털 운영 · 활용 사례 등록", route: "/console/portal/use-cases/new", page: "ops/portal-ops", anchor: "help-portal-write" },
+  { id: "portal-use-case-edit", title: "포털 운영 · 활용 사례 수정", route: "/console/portal/use-cases/[id]/edit", page: "ops/portal-ops", anchor: "help-portal-write" },
 
   // 운영
-  { id: "search", title: "검색", route: "/dashboard/search", page: "ops/search" },
-  { id: "users", title: "사용자 관리", route: "/dashboard/users", page: "ops/users" },
-  { id: "settings", title: "설정", route: "/dashboard/settings", page: "ops/settings" },
-  { id: "permissions", title: "권한 관리", route: "/dashboard/permissions", page: "ops/permissions" },
-  { id: "audit", title: "감사 로그", route: "/dashboard/audit", page: "ops/audit" },
+  { id: "search", title: "검색", route: "/console/search", page: "ops/search" },
+  { id: "users", title: "사용자 관리", route: "/console/users", page: "ops/users" },
+  { id: "settings", title: "설정", route: "/console/settings", page: "ops/settings" },
+  { id: "permissions", title: "권한 관리", route: "/console/permissions", page: "ops/permissions" },
+  { id: "audit", title: "감사 로그", route: "/console/audit", page: "ops/audit" },
+  { id: "access-ledger", title: "이용 권한 대장", route: "/console/access-ledger", page: "ops/access-ledger" },
 
   // 플러그인 화면 — 플러그인이 PluginScreen.help 를 주지 않았을 때
-  { id: "plugin", title: "플러그인 화면", route: "/dashboard/x/[...slug]", page: "plugin/usage" },
+  { id: "plugin", title: "플러그인 화면", route: "/console/x/[...slug]", page: "plugin/usage" },
 ]
 
 /** 맞는 주제가 없을 때 — 매뉴얼 첫 쪽 */

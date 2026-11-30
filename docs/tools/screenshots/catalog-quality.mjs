@@ -37,7 +37,7 @@ const { browser, page } = await open();
 
 /** 데이터셋 상세의 품질 탭을 연다. */
 async function qualityTab(p, id) {
-  await goto(p, `/dashboard/datasets/${id}?tab=quality`);
+  await goto(p, `/console/datasets/${id}?tab=quality`);
   await p.getByText('품질 점수').first().waitFor({ timeout: 15000 });
   await settle(p, 800);
 }
@@ -206,7 +206,7 @@ try {
   }
 
   // 기능 권한 표 — 데이터셋 그룹의 품질 규칙 관리 · 품질 진단 실행 · 진단 주기 설정
-  await goto(page, '/dashboard/permissions');
+  await goto(page, '/console/permissions');
   await scrollTop(page, page.getByText('품질 규칙 관리', { exact: true }).first(), 330);
   await shot(page, `${AREA}/feature-permissions`);
 
@@ -245,7 +245,7 @@ try {
     await api(token, 'POST', '/quality/jobs', { name: JOBS[2], targets: [{ type: 'dataset', dataset_id: SHOP_CUSTOMERS }], definition_ids: [required.id, unique.id], schedule_type: 'HOURLY', schedule_interval_hours: 6 });
 
     // 품질 지표 탭 — 지표 목록
-    await goto(page, '/dashboard/quality-runs?tab=definitions');
+    await goto(page, '/console/quality-runs?tab=definitions');
     await page.getByText('필수값').first().waitFor();
     await settle(page, 500);
     await shot(page, `${AREA}/definitions`);
@@ -266,7 +266,7 @@ try {
     await closeDialog();
 
     // 품질 진단 작업 탭 — 작업 목록(대상 · 품질 지표 · 주기 · 다음 실행)
-    await goto(page, '/dashboard/quality-runs?tab=jobs');
+    await goto(page, '/console/quality-runs?tab=jobs');
     await page.getByText(JOBS[0]).first().waitFor();
     await settle(page, 500);
     await shot(page, `${AREA}/jobs`);

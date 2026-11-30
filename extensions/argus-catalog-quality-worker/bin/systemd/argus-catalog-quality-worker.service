@@ -1,0 +1,35 @@
+# argus-catalog-quality-worker — Argus Catalog 품질 진단 워커
+# bin/systemd/install.sh 가 @HOME@ @USER@ @GROUP@ 을 채워 /etc/systemd/system 에 둡니다.
+[Unit]
+Description=Argus Catalog Quality Worker (data quality runs on Trino)
+After=network-online.target
+Wants=network-online.target
+PartOf=argus-catalog-quality-worker.target
+
+[Service]
+Type=simple
+User=@USER@
+Group=@GROUP@
+WorkingDirectory=@HOME@
+# config/env.sh 를 읽고 같은 명령을 exec 합니다 (bin/start.sh 와 동일한 실행 방식)
+ExecStart=/bin/bash @HOME@/bin/run.sh quality-worker
+# 설정을 다시 읽지 않습니다. 설정을 바꾸면 restart 합니다
+Restart=on-failure
+RestartSec=5s
+# SIGTERM 을 받으면 실행 중인 Trino 쿼리를 취소하고 그 실행을 대기열로 되돌린 뒤 끝납니다
+KillSignal=SIGTERM
+TimeoutStopSec=30s
+# 로그는 config.properties 의 log.dir(기본 @HOME@/logs) 로 갑니다. 시작 실패·트레이스백은 journald 에 남습니다
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=argus-catalog-quality-worker
+# 보호 설정: 홈 디렉토리의 logs/ 만 쓸 수 있습니다
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=read-only
+ReadWritePaths=@HOME@/logs
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

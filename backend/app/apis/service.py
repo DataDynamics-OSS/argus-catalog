@@ -5,13 +5,14 @@
 - 등록: 스펙(원문/URL) 기반(source=spec) 또는 수동(source=manual). 스펙 버전 업로드 시 Breaking 변경을 감지해 알림 생성.
 - 수동 엔드포인트 CRUD, 리니지(provides/consumes/depends_on), 즐겨찾기, 상태 이력, 린트·버전 비교.
 - 자격증명: 시크릿을 Fernet 으로 암호화해 저장하고, Try-it 호출 시 서버에서만 복호화해 주입한다.
-- Try-it 프록시: SSRF 방어(``guarded_request``) 후 호출, 알려진 API 면 호출 로그(비밀 값 마스킹)를 남긴다.
+- Try-it 프록시: SSRF 방어(``_guarded_fetch`` — ``app.core.outbound.check_url``) 후 응답 본문을 상한까지만 받아, 알려진 API 면 호출 로그(비밀 값 마스킹)를 남긴다.
 
 라우터는 반환값 None 을 404 로, ``ValueError`` 계열을 400/409 로 변환한다(라우터 참고).
 """
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import logging
@@ -19,14 +20,14 @@ import re
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 import httpx
 from sqlalchemy import String, case, cast, delete, func, literal_column, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.apis import crypto
+from app.apis import crypto, spec_cache
 from app.apis import diff as specdiff
 from app.apis import lint as speclint
 from app.apis import openapi_parser as parser
@@ -50,6 +51,7 @@ from app.apis.schemas import (
     ApiInvocationResponse,
     ApiLintResponse,
     ApiOwnerInfo,
+    ApiSpecResponse,
     ApiStats,
     ApiStatusHistoryResponse,
     ApiSummary,
@@ -71,9 +73,10 @@ from app.apis.schemas import (
     SpecUpload,
 )
 from app.core.config import settings
-from app.core.outbound import OutboundBlockedError, OutboundResolveError, guarded_request
+from app.core.outbound import _MAX_REDIRECTS, OutboundBlockedError, OutboundResolveError, check_url
 from app.core.secrets import InsecureSecretError
 from app.core.sql import LIKE_ESCAPE, like_contains
+from app.core.urn import api_urn
 from app.usermgr.models import ArgusUser
 
 logger = logging.getLogger(__name__)
@@ -97,17 +100,30 @@ async def _auto_name(session: AsyncSession, title: str | None) -> str:
     """스펙 제목으로 식별자 자동 생성 — 이미 있으면 -2, -3 … 을 붙여 비어 있는 이름을 고른다.
     (제목이 한글뿐이면 slug 가 'api' 가 되므로 번호로 구분된다)"""
     base = _slugify(title or "")[:240].strip("-.") or "api"
-    name, n = base, 2
-    while await _get_by_name(session, name):
-        name = f"{base}-{n}"
+    # base 와 base-N 이름을 한 번에 읽어 비어 있는 가장 작은 번호를 고른다(번호마다 조회하지 않음)
+    esc = base.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    # MariaDB 는 대소문자를 가리지 않는 비교라 소문자로 맞춰 본다(slug 는 늘 소문자)
+    taken = {n.lower() for n in (await session.execute(
+        select(CatalogApi.name).where(or_(CatalogApi.name == base, CatalogApi.name.like(f"{esc}-%", escape=LIKE_ESCAPE)))
+    )).scalars().all()}
+    if base not in taken:
+        return base
+    n = 2
+    while f"{base}-{n}" in taken:
         n += 1
-    return name
+    return f"{base}-{n}"
+
+
+async def _parse_spec(text: str, source_url: str | None) -> dict:
+    """가져오기용 스펙 파싱 — 크기 상한 검사 후 스레드에서(YAML 파싱이 이벤트 루프를 막지 않게)."""
+    parser.check_spec_size(text, settings.api_max_spec_bytes)
+    return await asyncio.to_thread(parser.parse, text, source_url, for_import=True)
 
 
 async def preview_spec(session: AsyncSession, req: SpecPreviewRequest) -> SpecPreviewResponse:
     """등록 전 미리보기 — 스펙을 파싱해 요약과 사용될 식별자를 돌려준다(저장하지 않음)."""
     text, source_url = await _resolve_spec_text(req.spec_text, req.spec_url)
-    parsed = parser.parse(text, source_url, for_import=True)
+    parsed = await _parse_spec(text, source_url)
     info = parsed["parsed"]
     if req.name:
         name, auto, available = req.name, False, await is_name_available(session, req.name)
@@ -128,9 +144,67 @@ async def preview_spec(session: AsyncSession, req: SpecPreviewRequest) -> SpecPr
     )
 
 
+class _BodyTooLargeError(Exception):
+    """외부 응답 본문이 상한을 넘음(``_guarded_fetch(..., fail_over_cap=True)``)."""
+
+
+async def _guarded_fetch(
+    client: httpx.AsyncClient, method: str, url: str, max_bytes: int, *, fail_over_cap: bool = False, **kwargs,
+) -> tuple[httpx.Response, bytes, bool]:
+    """SSRF 검사 후 요청하고 본문을 ``max_bytes`` 까지만 스트리밍으로 받는다. (응답, 본문, 잘림 여부)
+
+    ``app.core.outbound.guarded_request`` 와 같은 규칙 — hop 마다 ``check_url`` 로 검사하고 리다이렉트를 최대
+    ``_MAX_REDIRECTS`` 번 직접 따라간다. 상한을 넘으면 거기서 읽기를 멈추고 연결을 닫는다
+    (``fail_over_cap`` 이면 ``_BodyTooLargeError``). ``max_bytes`` 가 0 이하면 상한 없음.
+    """
+    for _ in range(_MAX_REDIRECTS + 1):
+        await check_url(url)
+        resp = await client.send(client.build_request(method, url, **kwargs), stream=True, follow_redirects=False)
+        try:
+            location = resp.headers.get("location")
+            if resp.is_redirect and location:
+                url = urljoin(str(resp.url), location)
+                # 303, 그리고 POST 의 301/302 는 브라우저와 같이 GET(본문 없음)으로 바꾼다
+                if resp.status_code == 303 or (resp.status_code in (301, 302) and method.upper() == "POST"):
+                    method = "GET"
+                    for k in ("content", "json", "data"):
+                        kwargs.pop(k, None)
+                logger.info("외부 호출 리다이렉트 → %s", _mask_url_query(url))
+                continue
+            chunks: list[bytes] = []
+            size, truncated = 0, False
+            async for chunk in resp.aiter_bytes():
+                if max_bytes > 0 and size + len(chunk) > max_bytes:
+                    if fail_over_cap:
+                        raise _BodyTooLargeError()
+                    chunks.append(chunk[: max_bytes - size])
+                    truncated = True
+                    break
+                chunks.append(chunk)
+                size += len(chunk)
+            return resp, b"".join(chunks), truncated
+        finally:
+            await resp.aclose()
+    logger.warning("외부 호출 리다이렉트 횟수 초과: max=%d", _MAX_REDIRECTS)
+    raise OutboundBlockedError(f"리다이렉트가 너무 많습니다(최대 {_MAX_REDIRECTS}회).")
+
+
+def _decode_body(resp: httpx.Response, body: bytes) -> str:
+    """응답 문자셋(없으면 UTF-8)으로 디코딩 — 상한에서 잘린 마지막 글자 조각은 대체 문자로."""
+    try:
+        return body.decode(resp.encoding or "utf-8", errors="replace")
+    except LookupError:
+        return body.decode("utf-8", errors="replace")
+
+
 async def _resolve_spec_text(req_text: str | None, req_url: str | None) -> tuple[str, str | None]:
-    """스펙 텍스트를 직접 또는 URL 에서 가져와 반환. (text, source_url)"""
+    """스펙 텍스트를 직접 또는 URL 에서 가져와 반환. (text, source_url)
+
+    원문·URL 본문 모두 ``apis.max_spec_bytes`` 를 넘으면 ``SpecTooLargeError``(→ 413). URL 본문은 상한까지만 받는다.
+    """
+    limit = settings.api_max_spec_bytes
     if req_text and req_text.strip():
+        parser.check_spec_size(req_text, limit)
         return req_text, None
     if req_url and req_url.strip():
         url = req_url.strip()
@@ -138,11 +212,17 @@ async def _resolve_spec_text(req_text: str | None, req_url: str | None) -> tuple
         safe_url = _mask_url_query(url)
         logger.debug("스펙 URL 조회 시작: url=%s", safe_url)
         # URL 조회 실패는 사용자 입력 문제이므로 500 이 아닌 SpecParseError(→ 400)로 원인을 구분해 알려준다.
-        # SSRF 방어: guarded_request 가 대상·리다이렉트 hop 을 검사(app.core.outbound).
+        # SSRF 방어: _guarded_fetch 가 대상·리다이렉트 hop 을 검사(app.core.outbound).
         try:
             async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as client:
-                resp = await guarded_request(client, "GET", url)
+                resp, body, _ = await _guarded_fetch(client, "GET", url, limit, fail_over_cap=True)
                 resp.raise_for_status()
+        except _BodyTooLargeError:
+            logger.warning("스펙 URL 본문이 크기 상한 초과: url=%s limit=%d", safe_url, limit)
+            raise parser.SpecTooLargeError(
+                f"스펙 URL 의 내용이 너무 큽니다 — 최대 {parser.format_size(limit)} 까지 등록할 수 있습니다"
+                "(설정 apis.max_spec_bytes)."
+            ) from None
         except OutboundBlockedError as e:
             logger.warning("스펙 URL 호출이 보안 정책으로 차단됨: url=%s reason=%s", safe_url, e)
             raise parser.SpecParseError(f"스펙 URL 호출이 보안 정책으로 차단되었습니다: {e}") from e
@@ -161,8 +241,9 @@ async def _resolve_spec_text(req_text: str | None, req_url: str | None) -> tuple
         except httpx.HTTPError as e:
             logger.warning("스펙 URL 접속 실패: url=%s error=%s", safe_url, type(e).__name__)
             raise parser.SpecParseError(f"스펙 URL에 접속할 수 없습니다 ({type(e).__name__}): {url}") from e
-        logger.debug("스펙 URL 조회 완료: url=%s length=%d", safe_url, len(resp.text))
-        return resp.text, url
+        text = _decode_body(resp, body)
+        logger.debug("스펙 URL 조회 완료: url=%s length=%d", safe_url, len(text))
+        return text, url
     raise parser.SpecParseError("스펙 텍스트 또는 URL 중 하나는 필수입니다.")
 
 
@@ -241,7 +322,7 @@ async def create_api(session: AsyncSession, req: ApiCreate, created_by: str | No
     # 사용자가 준 Base URL 은 스펙을 가져오기 전에 검사(잘못된 값이면 외부 조회 없이 400)
     user_base_url = normalize_base_url(req.base_url)
     text, source_url = await _resolve_spec_text(req.spec_text, req.spec_url)
-    parsed = parser.parse(text, source_url, for_import=True)
+    parsed = await _parse_spec(text, source_url)
 
     # 식별자: 입력값이 있으면 그대로(중복이면 409), 없으면 스펙 제목으로 자동 생성(중복 회피)
     if req.name:
@@ -255,7 +336,7 @@ async def create_api(session: AsyncSession, req: ApiCreate, created_by: str | No
 
     api = CatalogApi(
         name=name,
-        urn=f"{name}.api",
+        urn=api_urn(name),
         display_name=req.display_name or parsed.get("title"),
         description=req.description or parsed.get("description"),
         version=parsed.get("version") or "1.0.0",
@@ -307,7 +388,7 @@ async def _create_manual_api(session: AsyncSession, req: ApiCreate, created_by: 
     base_url = normalize_base_url(req.base_url)
     api = CatalogApi(
         name=name,
-        urn=f"{name}.api",
+        urn=api_urn(name),
         display_name=req.display_name or name,
         description=req.description,
         version=(req.version or "1.0.0").strip(),
@@ -452,6 +533,11 @@ async def delete_endpoint(session: AsyncSession, name: str, ep_id: int) -> bool 
     return True
 
 
+def _spec_endpoints(raw: str | None) -> list[dict]:
+    """저장된 스펙 원문의 엔드포인트 목록(동기 — 스레드에서 부른다)."""
+    return parser.parse(raw or "")["endpoints"]
+
+
 async def add_spec(session: AsyncSession, name: str, req: SpecUpload, created_by: str | None = None) -> ApiSummary | None:
     """기존 스펙 기반 API 에 새 스펙 버전을 올린다. API 없으면 None.
 
@@ -465,7 +551,7 @@ async def add_spec(session: AsyncSession, name: str, req: SpecUpload, created_by
         # 수동 API 의 엔드포인트는 직접 관리 — 스펙을 올리면 모두 교체되므로 막는다
         raise ValueError("수동 등록 API 에는 스펙 버전을 등록할 수 없습니다.")
     text, source_url = await _resolve_spec_text(req.spec_text, req.spec_url)
-    parsed = parser.parse(text, source_url, for_import=True)
+    parsed = await _parse_spec(text, source_url)
 
     # 같은 버전 번호는 (api_id, version) 유니크 — 무엇도 바꾸기 전에 명확한 메시지로 거부
     new_version = parsed.get("version") or api.version
@@ -502,7 +588,12 @@ async def add_spec(session: AsyncSession, name: str, req: SpecUpload, created_by
 
     # Breaking 변경 감지 → 알림 자동 생성
     if prev_spec is not None:
-        _maybe_create_breaking_alert(session, api, prev_spec, new_spec, parsed, created_by)
+        try:
+            old_eps = await asyncio.to_thread(_spec_endpoints, prev_spec.raw)
+        except Exception as e:  # 파싱 실패 시 알림 생략(스펙 등록 자체는 진행)
+            logger.warning("Breaking 비교용 스펙 파싱 실패(api=%s): %s", api.name, e)
+        else:
+            _maybe_create_breaking_alert(session, api, prev_spec, new_spec, old_eps, parsed["endpoints"], created_by)
 
     await session.commit()
     await session.refresh(api)
@@ -520,16 +611,11 @@ def _maybe_create_breaking_alert(
     api: CatalogApi,
     prev_spec: CatalogApiSpec,
     new_spec: CatalogApiSpec,
-    parsed: dict,
+    old_eps: list[dict],
+    new_eps: list[dict],
     created_by: str | None,
 ) -> None:
-    """직전 current 스펙과 새 스펙을 비교해 Breaking 변경이 있으면 알림을 생성한다(미커밋)."""
-    try:
-        old_eps = parser.parse(prev_spec.raw or "")["endpoints"]
-        new_eps = parsed["endpoints"]
-    except Exception as e:  # 파싱 실패 시 알림 생략(스펙 등록 자체는 진행)
-        logger.warning("Breaking 비교용 스펙 파싱 실패(api=%s): %s", api.name, e)
-        return
+    """직전 current 스펙과 새 스펙의 엔드포인트를 비교해 Breaking 변경이 있으면 알림을 생성한다(미커밋)."""
     d = specdiff.diff_endpoints(old_eps, new_eps)
     if not d.get("breaking"):
         return
@@ -876,21 +962,54 @@ async def get_detail(session: AsyncSession, name: str) -> ApiDetailResponse | No
     servers = (await session.execute(select(CatalogApiServer).where(CatalogApiServer.api_id == api.id).order_by(CatalogApiServer.id))).scalars().all()
     schemes = (await session.execute(select(CatalogApiSecurityScheme).where(CatalogApiSecurityScheme.api_id == api.id).order_by(CatalogApiSecurityScheme.id))).scalars().all()
     endpoints = (await session.execute(select(CatalogApiEndpoint).where(CatalogApiEndpoint.api_id == api.id).order_by(CatalogApiEndpoint.sort_order, CatalogApiEndpoint.id))).scalars().all()
-    specs = (await session.execute(select(CatalogApiSpec).where(CatalogApiSpec.api_id == api.id).order_by(CatalogApiSpec.id.desc()))).scalars().all()
-    current_spec = next((sp for sp in specs if sp.is_current == "true"), specs[0] if specs else None)
+    # 스펙 버전 목록은 메타데이터 컬럼만 — 원문(raw)·파싱 결과는 현재 스펙 한 건만 따로 읽는다
+    specs = (await session.execute(
+        select(*_SPEC_META_COLS).where(CatalogApiSpec.api_id == api.id).order_by(CatalogApiSpec.id.desc())
+    )).all()
+    current_meta = next((sp for sp in specs if sp.is_current == "true"), specs[0] if specs else None)
     detail.servers = [s for s in servers]  # type: ignore
     detail.security_schemes = [s for s in schemes]  # type: ignore
     detail.endpoints = [e for e in endpoints]  # type: ignore
-    detail.specs = [sp for sp in specs]  # type: ignore
-    detail.raw_spec = current_spec.raw if current_spec else None
-    # 엔드포인트 카테고리(최상위 tags) 정의 — 현재 스펙 raw 에서 추출
-    if current_spec and current_spec.raw:
-        try:
-            detail.tag_defs = parser.tag_defs(parser.load_spec(current_spec.raw))
-        except Exception as e:  # noqa: BLE001
-            logger.warning("태그 정의 추출 실패(api=%s): %s", name, e)
-            detail.tag_defs = []
+    detail.specs = [ApiSpecResponse.model_validate(sp) for sp in specs]
+    if current_meta is not None:
+        # parsed 는 명세 전체(수 MB JSON)라 통째로 읽으면 디코딩이 비싸다 — DB 에서 tag_defs 만 꺼낸다
+        cur = (await session.execute(
+            select(CatalogApiSpec.raw, CatalogApiSpec.parsed["tag_defs"].label("tag_defs"))
+            .where(CatalogApiSpec.id == current_meta.id)
+        )).first()
+        detail.raw_spec = cur.raw if cur else None
+        # 엔드포인트 카테고리(최상위 tags) 정의 — 등록 때 parsed 에 담아 둔 값, 옛 버전이면 원문에서 추출
+        if cur and cur.raw:
+            detail.tag_defs = await _spec_tag_defs(cur.raw, {"tag_defs": cur.tag_defs}, name)
     return detail
+
+
+# 스펙 버전 목록(상세 화면) 컬럼 — ApiSpecResponse 필드
+_SPEC_META_COLS = (
+    CatalogApiSpec.id, CatalogApiSpec.version, CatalogApiSpec.format, CatalogApiSpec.source_url,
+    CatalogApiSpec.is_current, CatalogApiSpec.created_at, CatalogApiSpec.created_by,
+)
+
+
+async def _spec_tag_defs(raw: str, parsed: Any, api_name: str) -> list[dict[str, str]]:
+    """현재 스펙의 태그 정의. ``parsed.tag_defs`` 가 없는 옛 버전만 원문을 스레드에서 파싱(결과는 캐시)."""
+    if isinstance(parsed, dict) and isinstance(parsed.get("tag_defs"), list):
+        return parsed["tag_defs"]
+
+    def compute() -> list[dict[str, str]]:
+        key = spec_cache.content_key(raw)
+        hit = spec_cache.tag_defs_cache.get(key)
+        if hit is not None:
+            return hit
+        defs = parser.tag_defs(parser.load_spec(raw))
+        spec_cache.tag_defs_cache.put(key, defs)
+        return defs
+
+    try:
+        return await asyncio.to_thread(compute)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("태그 정의 추출 실패(api=%s): %s", api_name, e)
+        return []
 
 
 async def update_api(session: AsyncSession, name: str, req: ApiUpdate, changed_by: str | None = None) -> ApiSummary | None:
@@ -1030,8 +1149,30 @@ async def lint_api(session: AsyncSession, name: str, spec_id: int | None = None)
         )).scalars().first()
     if spec is None or not spec.raw:
         return ApiLintResponse(spec_id=None, version=None, score=0, error_count=0, warning_count=0, info_count=0, findings=[])
-    result = speclint.lint_spec(spec.raw)
+    result = await asyncio.to_thread(_lint_cached, spec.raw)
     return ApiLintResponse(spec_id=spec.id, version=spec.version, **result)
+
+
+def _lint_cached(raw: str) -> dict[str, Any]:
+    """스펙 원문 린트 — 저장된 스펙 버전은 바뀌지 않으므로 원문 내용 키로 캐시(동기 — 스레드에서)."""
+    key = spec_cache.content_key(raw)
+    hit = spec_cache.lint_cache.get(key)
+    if hit is not None:
+        return hit
+    result = speclint.lint_spec(raw)
+    spec_cache.lint_cache.put(key, result)
+    return result
+
+
+def _diff_cached(from_raw: str | None, to_raw: str | None) -> dict[str, Any]:
+    """두 스펙 원문의 엔드포인트 비교 — 원문 내용 키 쌍으로 캐시(동기 — 스레드에서). 파싱 실패는 예외."""
+    key = (spec_cache.content_key(from_raw), spec_cache.content_key(to_raw))
+    hit = spec_cache.diff_cache.get(key)
+    if hit is not None:
+        return hit
+    d = specdiff.diff_endpoints(_spec_endpoints(from_raw), _spec_endpoints(to_raw))
+    spec_cache.diff_cache.put(key, d)
+    return d
 
 
 async def diff_specs(session: AsyncSession, name: str, from_id: int | None, to_id: int | None) -> SpecDiffResponse | None:
@@ -1042,26 +1183,31 @@ async def diff_specs(session: AsyncSession, name: str, from_id: int | None, to_i
     api = await _get_by_name(session, name)
     if not api:
         return None
-    specs = (await session.execute(
-        select(CatalogApiSpec).where(CatalogApiSpec.api_id == api.id).order_by(CatalogApiSpec.id.desc())
-    )).scalars().all()
-    if len(specs) < 2 and not (from_id and to_id):
-        return SpecDiffResponse(message="비교할 이전 스펙 버전이 없습니다.")
-
-    by_id = {sp.id: sp for sp in specs}
-    to_spec = by_id.get(to_id) if to_id else specs[0]
-    from_spec = by_id.get(from_id) if from_id else specs[1]
+    # 지정이 없는 쪽은 최신 두 버전(id 내림차순)으로 — 원문은 비교할 두 버전만 읽는다
+    latest: list[int] = []
+    if not (from_id and to_id):
+        latest = list((await session.execute(
+            select(CatalogApiSpec.id).where(CatalogApiSpec.api_id == api.id).order_by(CatalogApiSpec.id.desc()).limit(2)
+        )).scalars().all())
+        if len(latest) < 2:
+            return SpecDiffResponse(message="비교할 이전 스펙 버전이 없습니다.")
+    want_to = to_id or latest[0]
+    want_from = from_id or latest[1]
+    rows = (await session.execute(
+        select(CatalogApiSpec.id, CatalogApiSpec.version, CatalogApiSpec.raw)
+        .where(CatalogApiSpec.api_id == api.id, CatalogApiSpec.id.in_({want_from, want_to}))
+    )).all()
+    by_id = {r.id: r for r in rows}
+    to_spec, from_spec = by_id.get(want_to), by_id.get(want_from)
     if not to_spec or not from_spec:
         return SpecDiffResponse(message="지정한 스펙 버전을 찾을 수 없습니다.")
 
     try:
-        old_eps = parser.parse(from_spec.raw or "")["endpoints"]
-        new_eps = parser.parse(to_spec.raw or "")["endpoints"]
+        d = await asyncio.to_thread(_diff_cached, from_spec.raw, to_spec.raw)
     except Exception as e:
         logger.warning("스펙 비교용 파싱 실패: api=%s from=%s to=%s error=%s", name, from_spec.id, to_spec.id, e)
         return SpecDiffResponse(message=f"스펙 파싱 실패: {e}")
 
-    d = specdiff.diff_endpoints(old_eps, new_eps)
     return SpecDiffResponse(
         from_spec_id=from_spec.id, to_spec_id=to_spec.id,
         from_version=from_spec.version, to_version=to_spec.version,
@@ -1276,19 +1422,22 @@ async def invoke(session: AsyncSession, req: InvokeRequest, called_by: str | Non
         if aq:
             sep = "&" if "?" in url else "?"
             url = f"{url}{sep}{urlencode(aq)}"
-    # SSRF 방어 — guarded_request 가 첫 요청과 리다이렉트 hop 마다 검사한다. 차단되면
+    # SSRF 방어 — _guarded_fetch 가 첫 요청과 리다이렉트 hop 마다 검사한다. 차단되면
     # OutboundBlockedError 를 그대로 올려 라우터가 400 으로 응답한다(호출 로그 미기록).
     # 호스트 해석 실패 등 일반 오류는 기존처럼 응답의 error 로 돌려준다.
     start = time.monotonic()
     status, body, resp_headers, error = 0, "", {}, None
     try:
         async with httpx.AsyncClient(timeout=req.timeout, follow_redirects=False) as client:
-            resp = await guarded_request(
-                client, req.method.upper(), url,
+            # 본문은 화면에 보일 만큼(_INVOKE_BODY_MAX_CHARS 글자)까지만 받는다 — 큰 응답을 끝까지 내려받지 않게
+            resp, raw_body, truncated = await _guarded_fetch(
+                client, req.method.upper(), url, _INVOKE_BODY_MAX_CHARS * 4,
                 headers=headers,
                 content=None if req.body is None else (req.body if isinstance(req.body, str) else json.dumps(req.body)),
             )
-        status, body, resp_headers = resp.status_code, resp.text[:200000], dict(resp.headers)
+        status, body, resp_headers = resp.status_code, _decode_body(resp, raw_body)[:_INVOKE_BODY_MAX_CHARS], dict(resp.headers)
+        if truncated:
+            logger.debug("Try-it 응답 본문을 상한에서 자름: bytes=%d", len(raw_body))
     except OutboundBlockedError:
         logger.warning("Try-it 호출이 보안 정책으로 차단됨: url=%s by=%s", _mask_url_query(req.url), called_by)
         raise
@@ -1318,7 +1467,6 @@ async def invoke(session: AsyncSession, req: InvokeRequest, called_by: str | Non
         except Exception as log_err:  # noqa: BLE001
             await session.rollback()
             logger.warning("호출 로그 기록 실패(api=%s): %s", api.name, log_err)
-        await _maybe_purge_invocations(session)
 
     return InvokeResponse(status=status, headers=resp_headers, body=body, latency_ms=latency, error=error)
 
@@ -1327,6 +1475,10 @@ async def invoke(session: AsyncSession, req: InvokeRequest, called_by: str | Non
 _SECRET_QUERY_HINTS = ("token", "secret", "password", "passwd", "apikey", "api_key", "api-key", "signature", "credential")
 _SECRET_QUERY_KEYS = {"key", "sig", "auth", "authorization", "pwd", "code_verifier"}
 _MASK = "***"
+
+
+# Try-it 응답 본문을 화면에 돌려줄 최대 글자 수(이보다 길면 잘라서 돌려준다)
+_INVOKE_BODY_MAX_CHARS = 200000
 
 
 def _is_secret_param(name: str) -> bool:
@@ -1353,31 +1505,55 @@ def _mask_url_query(url: str) -> str:
         return url
 
 
-# 보관 기간 지난 호출 기록 정리 — 호출 기록 시 최대 6시간에 한 번(프로세스 단위)
-_PURGE_INTERVAL_SEC = 6 * 3600
-_last_purge_at: float | None = None
+# 보관 기간 지난 호출 기록 정리 — 백그라운드 루프(역할 all·worker)가 1시간마다, 잠금을 잡은 프로세스 하나만
+INVOCATION_PURGE_INTERVAL_SEC = 3600
 
 
-async def _maybe_purge_invocations(session: AsyncSession) -> None:
-    """보관 기간(``api_invocation_retention_days``, 0 이하면 끔)이 지난 호출 기록을 지운다.
+async def purge_expired_invocations(session: AsyncSession, batch: int = 5000) -> int:
+    """보관 기간(``api_invocation_retention_days``, 0 이하면 끔)이 지난 호출 기록을 ``batch`` 건씩 지운다.
 
-    프로세스당 최대 ``_PURGE_INTERVAL_SEC`` 마다 한 번만 실행하며, 실패해도 예외를 올리지 않는다.
+    묶음마다 커밋하고 이벤트 루프를 양보한다(긴 잠금·긴 트랜잭션 방지). 지운 건수를 돌려준다.
     """
-    global _last_purge_at
     days = settings.api_invocation_retention_days
-    now = time.monotonic()
-    if days <= 0 or (_last_purge_at is not None and now - _last_purge_at < _PURGE_INTERVAL_SEC):
-        return
-    _last_purge_at = now
-    try:
-        cutoff = datetime.now(timezone.utc) - timedelta(days=days)
-        res = await session.execute(delete(CatalogApiInvocation).where(CatalogApiInvocation.created_at < cutoff))
+    if days <= 0:
+        return 0
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    removed = 0
+    while True:
+        ids = list((await session.execute(
+            select(CatalogApiInvocation.id).where(CatalogApiInvocation.created_at < cutoff).limit(batch)
+        )).scalars().all())
+        if not ids:
+            break
+        await session.execute(delete(CatalogApiInvocation).where(CatalogApiInvocation.id.in_(ids)))
         await session.commit()
-        if res.rowcount:
-            logger.info("보관 기간(%d일) 지난 API 호출 기록 %d건 삭제", days, res.rowcount)
-    except Exception as e:  # noqa: BLE001 — 정리 실패가 호출 응답을 막지 않도록
-        await session.rollback()
-        logger.warning("API 호출 기록 정리 실패: %s", e)
+        removed += len(ids)
+        await asyncio.sleep(0)
+    if removed:
+        logger.info("보관 기간(%d일) 지난 API 호출 기록 %d건 삭제", days, removed)
+    return removed
+
+
+async def invocation_purge_loop() -> None:
+    """lifespan(역할 all·worker)에서 기동 — 1시간마다 호출 기록 보관 기간 정리. 프로세스가 여럿이면 잠금을 잡은 하나만."""
+    from app.core.database import async_session
+    from app.core.job_lock import job_lock
+
+    logger.info("API 호출 기록 정리 루프 시작 (간격 %ds, 보관 %d일)",
+                INVOCATION_PURGE_INTERVAL_SEC, settings.api_invocation_retention_days)
+    while True:
+        try:
+            if settings.api_invocation_retention_days > 0:
+                async with job_lock("api_invocation_purge") as got:
+                    if got:
+                        async with async_session() as session:
+                            await purge_expired_invocations(session)
+        except asyncio.CancelledError:
+            logger.info("API 호출 기록 정리 루프 중지됨")
+            raise
+        except Exception as e:  # noqa: BLE001 — 루프 보호(표가 아직 없는 설치 등)
+            logger.warning("API 호출 기록 정리 실패: %r", e)
+        await asyncio.sleep(INVOCATION_PURGE_INTERVAL_SEC)
 
 
 _SECRET_HEADER_KEYS = {"authorization", "x-api-key", "api-key", "cookie", "proxy-authorization", "x-auth-token"}

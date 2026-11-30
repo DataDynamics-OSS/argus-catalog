@@ -2,7 +2,7 @@
 """API Catalog 라우터 — /api/v1/apis.
 
 서비스 함수를 호출하고 HTTP 변환만 담당한다. 서비스가 None 을 돌려주면 404, ``SpecParseError``·
-``ApiInputError``·자격증명 오류는 400, 이름 중복 등 ``ValueError`` 는 409(등록) 또는 400(그 밖)으로 바꾼다.
+``ApiInputError``·자격증명 오류는 400(스펙 크기 상한 초과 ``SpecTooLargeError`` 는 413), 이름 중복 등 ``ValueError`` 는 409(등록) 또는 400(그 밖)으로 바꾼다.
 
 권한: 라우터 전체에 메뉴 권한(main.py 의 ``require_menu("apis")``)이 걸린다. 등록은 ``apis.register``,
 자격증명 목록·저장 자격증명 호출은 ``apis.credentials`` 기능 권한이 필요하다. 수정·삭제·스펙/엔드포인트 변경·
@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.apis import service
-from app.apis.openapi_parser import SpecParseError
+from app.apis.openapi_parser import SpecParseError, SpecTooLargeError
 from app.apis.schemas import (
     ApiAlertResponse,
     ApiCreate,
@@ -113,6 +113,9 @@ async def create_api(req: ApiCreate, current: CurrentUser, _perm=Depends(require
     logger.info("POST /apis: name=%s", req.name)
     try:
         return await service.create_api(session, req, created_by=current.username)
+    except SpecTooLargeError as e:
+        logger.warning("POST /apis 스펙 크기 초과: name=%s", req.name)
+        raise HTTPException(status_code=413, detail=str(e))
     except (SpecParseError, service.ApiInputError) as e:
         logger.warning("POST /apis 입력 오류: name=%s reason=%s", req.name, e)
         raise HTTPException(status_code=400, detail=str(e))
@@ -128,6 +131,9 @@ async def preview_spec(req: SpecPreviewRequest, _current: CurrentUser, session: 
         raise HTTPException(status_code=400, detail="스펙 원문 또는 URL을 입력하세요.")
     try:
         return await service.preview_spec(session, req)
+    except SpecTooLargeError as e:
+        logger.warning("POST /apis/preview 스펙 크기 초과")
+        raise HTTPException(status_code=413, detail=str(e))
     except SpecParseError as e:
         logger.warning("POST /apis/preview 파싱 실패: %s", e)
         raise HTTPException(status_code=400, detail=str(e))
@@ -229,6 +235,9 @@ async def upload_spec(name: str, req: SpecUpload, current: CurrentUser, session:
     logger.info("POST /apis/%s/specs by=%s", name, current.username)
     try:
         res = await service.add_spec(session, name, req, created_by=current.username or current.email)
+    except SpecTooLargeError as e:
+        logger.warning("POST /apis/%s/specs 스펙 크기 초과", name)
+        raise HTTPException(status_code=413, detail=str(e))
     except (SpecParseError, ValueError) as e:
         logger.warning("POST /apis/%s/specs 거부: %s", name, e)
         raise HTTPException(status_code=400, detail=str(e))

@@ -1,0 +1,60 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "argus-catalog-metadata-sync"
+version = "1.0.0"
+description = "Metadata synchronization service for Argus Catalog"
+license = {text = "Apache-2.0"}
+authors = [{name = "Data Dynamics Inc."}]
+requires-python = ">=3.11"
+dependencies = [
+    "argus-sql-parse",          # 로컬 모노레포 패키지(../argus-sql-parse). dev: pip install -e
+    "argus-relationship-analyzer",  # recompute 엔드포인트용(../argus-relationship-analyzer)
+    "pyyaml>=6.0",
+    "requests>=2.31",
+    "pydantic>=2.0",
+    "pydantic-settings>=2.0",
+    "fastapi>=0.100",
+    "uvicorn[standard]>=0.24",
+    "hmsclient>=0.1",
+    "sqlalchemy>=2.0",
+    "psycopg2-binary>=2.9",
+    "pymysql>=1.1",
+    "sqlglot>=30.30",  # argus-sql-parse 의 검증 하한과 맞춤
+]
+
+[project.optional-dependencies]
+kudu = [
+    "kudu-python>=1.17.0",
+]
+oracle = [
+    "oracledb>=2.0",
+]
+mssql = [
+    "pymssql>=2.2",
+]
+trino = [
+    "trino>=0.327",             # SQLAlchemy dialect(trino://) 내장 — 구 sqlalchemy-trino 는 불필요
+]
+iceberg = [
+    "pyiceberg[pyarrow]>=0.7",
+]
+kerberos = [
+    "kerberos>=1.3",
+]
+dev = [
+    "pytest>=7.0",
+    "ruff>=0.4",
+]
+
+[project.scripts]
+metadata-sync = "sync.main:main"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.setuptools.packages.find]
+where = ["src"]

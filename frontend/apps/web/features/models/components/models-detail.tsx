@@ -41,7 +41,7 @@ const LEGACY_TABS: Record<string, Tab> = {
   card: "overview", metrics: "performance", download: "activity", comments: "activity",
 }
 
-/** MLflow 등록 모델 상세 — `/dashboard/models/{name}?tab=...`. */
+/** MLflow 등록 모델 상세 — `/console/models/{name}?tab=...`. */
 export function ModelsDetail({ modelName, onBack }: ModelsDetailProps) {
   const { user } = useAuth()
   const { canUseFeature } = usePermissions()

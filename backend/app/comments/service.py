@@ -24,6 +24,7 @@ from app.comments.schemas import (
     ReportItem,
 )
 from app.core.html_sanitize import html_to_plain
+from app.notifications.service import notify_mentions
 
 logger = logging.getLogger(__name__)
 
@@ -349,9 +350,11 @@ async def create_comment(
         comment.status = "OPEN"
         comment.due_at = _now() + timedelta(days=await report_due_days(session))
     session.add(comment)
+    await session.flush()
     if comment.status is not None:
-        await session.flush()
         await _notify_received(session, comment)
+    # 본문에서 멘션한 사용자에게 내 알림(TODO-081)
+    await notify_mentions(session, comment, actor_username=getattr(author, "username", None))
     await session.commit()
     await session.refresh(comment)
 
@@ -366,6 +369,7 @@ async def update_comment(
     session: AsyncSession,
     comment_id: int,
     req: CommentUpdate,
+    actor_username: str | None = None,
 ) -> CommentResponse | None:
     """댓글의 본문 또는 분류를 수정한다. 댓글이 없거나 삭제됐으면 None.
 
@@ -382,6 +386,7 @@ async def update_comment(
             raise ValueError("담당자가 처리 중인 신고는 분류를 바꿀 수 없습니다. 새 댓글로 남겨 주세요.")
         raise ValueError("담당자가 해결·소명한 신고는 분류를 바꿀 수 없습니다. 새 댓글로 남겨 주세요.")
 
+    previous_content = comment.content
     comment.content = req.content
     # 평문이 없으면 새 본문에서 만든다 — 예전 평문이 남아 바뀐 본문과 어긋나지 않게(DEF-133)
     comment.content_plain = req.content_plain if (req.content_plain or "").strip() else html_to_plain(req.content)
@@ -393,6 +398,8 @@ async def update_comment(
             await _notify_received(session, comment)
         elif was is not None and comment.status is None:
             await _resolve_alerts(session, comment)
+    # 수정으로 새로 멘션한 사용자에게만 알린다(TODO-081)
+    await notify_mentions(session, comment, previous_content, actor_username)
 
     await session.commit()
     await session.refresh(comment)

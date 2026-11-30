@@ -21,6 +21,7 @@ import { getIcon } from "@/lib/icon-map"
 import { usePermissions } from "@/features/permissions/use-permissions"
 import { menuGrantedByFeature, urlToMenuKey } from "@/lib/permission-registry"
 import { getMyInboxCount } from "@/features/change-mgmt/api"
+import { getAccessInboxCount } from "@/features/access/api"
 import { useAuth } from "@/features/auth"
 import type { MenuGroup } from "@/types/menu"
 
@@ -53,7 +54,7 @@ function saveCollapsedGroups(set: Set<string>) {
 }
 
 function isActive(pathname: string, url: string) {
-  return pathname === url || (url !== "/dashboard" && pathname.startsWith(url + "/"))
+  return pathname === url || (url !== "/console" && pathname.startsWith(url + "/"))
 }
 
 export function AppSidebarNav({ groups }: AppSidebarNavProps) {
@@ -68,7 +69,9 @@ export function AppSidebarNav({ groups }: AppSidebarNavProps) {
   const [inboxCount, setInboxCount] = useState(0)
   useEffect(() => {
     let alive = true
-    const tick = () => getMyInboxCount().then((n) => alive && setInboxCount(n))
+    // 변경 요청 + 데이터셋 이용 신청(TODO-083) 결재 대기 합계
+    const tick = () => Promise.all([getMyInboxCount(), getAccessInboxCount()])
+      .then(([a, b]) => alive && setInboxCount(a + b))
     void tick()
     const t = setInterval(tick, 60_000)
     return () => {
@@ -150,7 +153,7 @@ export function AppSidebarNav({ groups }: AppSidebarNavProps) {
     <>
       {/* 메뉴 검색 — 스크롤과 무관하게 상단 고정. 아이콘 모드에서는 숨김. */}
       <div className="sticky top-0 z-10 bg-sidebar px-2 pt-2 group-data-[collapsible=icon]:hidden">
-        <div className="relative">
+        <div className="relative" data-tour="menu-search">
           <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-sidebar-foreground/60" />
           <SidebarInput
             ref={searchInputRef}

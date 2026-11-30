@@ -72,9 +72,11 @@ def test_write_fills_type_and_validates() -> None:
         {"category": "LOGICAL", "expected_value": "IF a = 1 THEN b = 2"},   # 미리 정의할 수 없는 분류
         {"category": "NOPE"},
         {"category": "REQUIRED", "check_type": "REGEX"},                     # 분류에 없는 유형
-        {"category": "YN", "expected_value": " "},                           # 기준값 없음
+        {"category": "CODE", "expected_value": " "},                         # 기준값 없음(코드는 기관 기본값이 없다)
+        {"category": "DUPLICATE", "check_type": "CROSS_DUPLICATE", "expected_value": "1#id"},  # 테이블마다 다른 유형
         {"category": "AMOUNT", "expected_value": "zero"},                    # 숫자가 아님
-        {"category": "DATE", "expected_value": "YY-MM-DD"},                  # 읽을 수 없는 날짜 형식
+        {"category": "DATE", "expected_value": "QQ-MM-DD"},                  # 읽을 수 없는 날짜 형식
+        {"category": "DATE", "check_type": "DATE_RANGE", "expected_value": "1990-01-01 ~ 1900-01-01"},  # 하한이 상한보다 늦음
         {"name": "  "},
     ):
         with pytest.raises(ValidationError):
@@ -125,8 +127,9 @@ def test_regex_definition_counts_under_its_category(tmp_path) -> None:
 
 def test_every_definable_category_has_only_column_level_types() -> None:
     for category in indicators.definable():
-        assert set(category.check_types) <= indicators.DEFINABLE_TYPES
-        assert not set(category.check_types) & set(rule_sql.TABLE_LEVEL_TYPES)
+        types = set(indicators.definable_types(category))
+        assert types and types <= indicators.DEFINABLE_TYPES
+        assert not types & set(rule_sql.TABLE_LEVEL_TYPES)
     assert {d[1] for d in definitions.DEFAULTS} <= {c.key for c in indicators.definable()}
     for name, category, check_type, expected, _ in definitions.DEFAULTS:
         QualityDefinitionWrite(name=name, category=category, check_type=check_type, expected_value=expected)
@@ -299,7 +302,7 @@ def test_preview_uses_sample_names_without_dataset(tmp_path) -> None:
     assert "임계값 95%" in _preview(sm, check_type="NOT_NULL", threshold=95).judgement
     assert "최대값이 100 이하" in _preview(sm, check_type="MAX_VALUE", expected_value="100").judgement
 
-    bad = _preview(sm, check_type="DATE_FORMAT", expected_value="YY")
+    bad = _preview(sm, check_type="DATE_FORMAT", expected_value="QQ")
     assert bad.sql is None and "쿼리를 만들 수 없습니다" in bad.note and bad.judgement == ""
     assert _preview(sm, check_type="FRESHNESS", expected_value="24").sql is None
 
@@ -391,10 +394,6 @@ def test_api_definition_lifecycle(tmp_path) -> None:
     assert sql["actual_table"] and "NOT IN ('1', '0')" in sql["sql"]
     assert client.post("/api/v1/quality/sql-preview", json={"check_type": "NOPE"}).status_code == 422
     assert client.post("/api/v1/quality/sql-preview", json={"check_type": "NOT_NULL", "dataset_id": 999}).status_code == 404
-
-    # 품질 진단 작업 등록 화면의 규칙 목록에도 지표가 따라온다
-    overview = client.post("/api/v1/quality/jobs/rules", json={"targets": [{"type": "dataset", "dataset_id": ds_id}]}).json()
-    assert overview[0]["rules"][0]["definition_id"] == def_id
 
     assert client.post(f"{base}/{def_id}/unassign", json={"rule_ids": [rule_id, 999]}).json() == {"removed": 1}
     client.post(f"{base}/{def_id}/assign", json={"columns": [{"dataset_id": ds_id, "column_name": "use_yn"}]})

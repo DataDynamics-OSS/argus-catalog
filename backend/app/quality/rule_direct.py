@@ -11,14 +11,18 @@ Trino 연결이 없는 데이터셋은 품질 워커가 원천 DB 를 직접 읽
   - ``nulls``        NOT_NULL                     → ``[NULL 수]``
   - ``distinct``     UNIQUE                       → ``[고유값 수]``
   - ``bound``        MIN_VALUE·MAX_VALUE          → ``[최소·최대, 비-NULL 수, 벗어난 수]``
-  - ``text``         ACCEPTED_VALUES·REGEX·DATE_FORMAT·BROKEN_TEXT·WHITESPACE·DUMMY_VALUE → ``[비-NULL 수, 위반 수]``
+  - ``text``         ACCEPTED_VALUES·REGEX·DATE_FORMAT·BROKEN_TEXT·WHITESPACE·DUMMY_VALUE·NUMERIC → ``[비-NULL 수, 위반 수]``
   - ``compare``      COLUMN_COMPARE               → ``[둘 다 비-NULL 수, 위반 수]``
   - ``logical``      LOGICAL                      → ``[전제가 참인 수, 결론이 거짓인 수]``
   - ``formula``      FORMULA                      → ``[둘 다 비-NULL 수, 다른 수]``
+  - ``daterange``    DATE_RANGE                   → ``[날짜로 읽은 수, 범위 밖 수]``
+
+NUMERIC(문자 컬럼의 숫자 값)은 ``text`` 명세의 ``match`` 로 본다(숫자 타입 컬럼은 ``valid``).
 
 명세 밖의 직접 진단:
 
-  - REFERENTIAL  참조 데이터셋이 **같은 원본 데이터 소스**에 있을 때 — 원본에 조인 쿼리를 하나 낸다(``referential_sql``).
+  - REFERENTIAL · CROSS_DUPLICATE  참조(비교) 데이터셋이 **같은 원본 데이터 소스**에 있을 때 — 원본에 조인 쿼리를 하나
+    낸다(``referential_sql`` — 테이블 간 중복은 ``overlap=True``).
   - CUSTOM_PYTHON  품질 워커의 플러그인 함수 ``fn(df, params)`` — 워커가 읽은 행으로 pandas DataFrame 을 만들어 부른다.
 
   - DIVERSITY · COMPOSITE_UNIQUE  값(키) 묶음별 행 수를 원천에서 다시 집계하는 쿼리를 하나 낸다(``group_counts_sql`` —
@@ -53,9 +57,10 @@ from app.quality.rule_sql import (
 # 다양성 · 여러 컬럼 키는 묶음별 집계 쿼리를 따로 낸다(``diversity_sql`` · ``composite_unique_sql``)
 _GROUPED_TYPES = ("DIVERSITY", "COMPOSITE_UNIQUE")
 PROBE_TYPES = tuple(t for t in rule_sql.TRINO_CHECK_TYPES
-                    if t not in ("FUNCTION", "REFERENTIAL", "CONTINUITY", *_GROUPED_TYPES))
+                    if t not in ("FUNCTION", *rule_sql.REFERENCE_TYPES, "CONTINUITY", *_GROUPED_TYPES))
 # 직접 진단으로 평가할 수 있는 유형
-DIRECT_CHECK_TYPES = (*PROBE_TYPES, "FRESHNESS", "REFERENTIAL", "CUSTOM_PYTHON", "CONTINUITY", *_GROUPED_TYPES)
+DIRECT_CHECK_TYPES = (*PROBE_TYPES, "FRESHNESS", *rule_sql.REFERENCE_TYPES, "CUSTOM_PYTHON", "CONTINUITY",
+                      *_GROUPED_TYPES)
 # 어느 한 경로라도 평가하는 유형 — 품질 탭이 만드는 모든 유형
 ENGINE_CHECK_TYPES = tuple(dict.fromkeys((*rule_sql.TRINO_PATH_TYPES, *DIRECT_CHECK_TYPES)))
 
@@ -69,7 +74,8 @@ _FULL_AGGREGATE_TYPES = ("postgresql", "mysql", "mariadb")
 _PORTABLE_AGGREGATES = ("ROW_COUNT", "NOT_NULL", "FRESHNESS", "CONTINUITY")
 
 # date_parse 형식 → strptime 형식
-_STRPTIME = {"%Y": "%Y", "%m": "%m", "%d": "%d", "%H": "%H", "%i": "%M", "%s": "%S", "%f": "%f"}
+_STRPTIME = {"%Y": "%Y", "%y": "%y", "%m": "%m", "%b": "%b", "%M": "%B", "%d": "%d", "%H": "%H", "%i": "%M", "%s": "%S",
+             "%f": "%f"}
 
 
 def _bare(name: str) -> str:
@@ -88,73 +94,33 @@ def _column(name: str, column_types: dict[str, str] | None) -> str:
     return bare
 
 
-def _literal(tokens: list, at: int) -> tuple[dict, int]:
-    """``tokens[at]`` 의 값 → (명세 상수, 차지한 낱말 수). 날짜 · 시각 상수는 ``{"date"}`` · ``{"timestamp"}``."""
-    temporal = rule_sql.temporal_literal(tokens, at)
-    if temporal:
-        return {temporal[0].lower(): temporal[1]}, 2
-    kind, value = tokens[at]
-    if kind == "str":
-        return {"str": value[1:-1].replace("''", "'")}, 1
-    return {"num": value}, 1
-
-
 def condition_tree(text: str, column_types: dict[str, str] | None = None) -> dict:
-    """조건 → 평가 트리. 받아들이는 모양은 ``rule_sql.condition_sql`` 과 같다(그쪽이 먼저 검사한다).
+    """조건 → 평가 트리. 모양과 트리는 ``rule_sql.parse_condition`` 과 같고, 컬럼 이름만 스키마에 적힌 이름으로 바꾼다.
 
-    트리: ``{"or": [{"and": [비교, …]}, …]}`` — SQL 처럼 AND 가 OR 보다 먼저 묶인다. 비교는
-    ``{"col", "op", "right"}``(``right`` 는 ``{"col"}``·``{"str"}``·``{"num"}``), ``{"col", "op": "IS NULL"|"IS NOT NULL"}``,
-    ``{"col", "op": "IN"|"NOT IN", "values": [...]}``.
+    트리: ``{"or": [{"and": [항목, …]}, …]}`` — SQL 처럼 AND 가 OR 보다 먼저 묶인다. 항목은 비교
+    ``{"col", "op", "right"}``(``right`` 는 ``{"col"}``·``{"str"}``·``{"num"}``·``{"date"}``·``{"timestamp"}``),
+    ``{"col", "op": "IS NULL"|"IS NOT NULL"}``, ``{"col", "op": "IN"|"NOT IN", "values": [...]}``, 또는 괄호로 묶은
+    트리(``{"or": …}`` — 이것을 읽으려면 품질 워커가 괄호를 아는 판이어야 한다).
     """
-    rule_sql.condition_sql(text, column_types)  # 모양 검사 — 틀리면 같은 메시지의 ExpressionError
-    tokens = _tokens(text)
-    groups: list[list[dict]] = [[]]
-    i = 0
+    tree = rule_sql.parse_condition(text, column_types)
 
-    def word(at: int) -> str:
-        return tokens[at][1].upper() if at < len(tokens) and tokens[at][0] == "name" else ""
+    def rename(node: dict) -> dict:
+        if "or" in node:
+            return {"or": [{"and": [rename(item) for item in group["and"]]} for group in node["or"]]}
+        out = {**node, "col": _column(node["col"], column_types)}
+        right = node.get("right")
+        if isinstance(right, dict) and "col" in right:
+            out["right"] = {"col": _column(right["col"], column_types)}
+        return out
 
-    while i < len(tokens):
-        col = _column(tokens[i][1], column_types)
-        i += 1
-        if word(i) == "IS":
-            negate = word(i + 1) == "NOT"
-            groups[-1].append({"col": col, "op": "IS NOT NULL" if negate else "IS NULL"})
-            i += 2 + negate
-        elif word(i) == "IN" or (word(i) == "NOT" and word(i + 1) == "IN"):
-            negate = word(i) == "NOT"
-            i += 2 + negate  # IN ( 다음
-            values = []
-            while tokens[i][1] != ")":
-                if tokens[i][1] == ",":
-                    i += 1
-                    continue
-                lit, used = _literal(tokens, i)
-                values.append(lit)
-                i += used
-            i += 1
-            groups[-1].append({"col": col, "op": "NOT IN" if negate else "IN", "values": values})
-        else:
-            op = "<>" if tokens[i][1] == "!=" else tokens[i][1]
-            i += 1
-            kind, value = tokens[i]
-            if kind == "name" and rule_sql.temporal_literal(tokens, i) is None:
-                right, used = {"col": _column(value, column_types)}, 1
-            else:
-                right, used = _literal(tokens, i)
-            groups[-1].append({"col": col, "op": op, "right": right})
-            i += used
-        if i < len(tokens):
-            if word(i) == "OR":
-                groups.append([])
-            i += 1
-    return {"or": [{"and": g} for g in groups]}
+    return rename(tree)
 
 
 def formula_tree(expected: str | None, column_types: dict[str, str] | None = None) -> tuple[dict, float]:
     """FORMULA 기대값 → (계산 트리, 허용 오차). 받아들이는 모양은 ``rule_sql.parse_formula`` 와 같다.
 
     트리: ``{"col"}`` · ``{"num"}`` · ``{"neg": t}`` · ``{"op": "+"|"-"|"*"|"/", "l": t, "r": t}`` — 곱셈·나눗셈이 먼저.
+    함수는 ``{"fn": "round"|"trunc"|"floor"|"ceil"|"abs", "args": [t, …]}`` (둘째 인자는 자릿수 — 정수 상수).
     """
     _, tolerance = rule_sql.parse_formula(expected, column_types)  # 모양 검사
     tokens = _tokens(str(expected or ""))
@@ -194,6 +160,14 @@ def formula_tree(expected: str | None, column_types: dict[str, str] | None = Non
             pos += 1  # ")"
             return node
         kind, value = tokens[pos]
+        if kind == "name" and pos + 1 < len(tokens) and tokens[pos + 1][1] == "(":
+            pos += 2
+            args = [expr()]
+            while peek() == ",":
+                pos += 1
+                args.append(expr())
+            pos += 1  # ")"
+            return {"fn": value.lower(), "args": args}
         pos += 1
         return {"col": _column(value, column_types)} if kind == "name" else {"num": value}
 
@@ -205,12 +179,15 @@ def is_char(column_type: str | None) -> bool:
     return bool(_CHAR_RE.match((column_type or "").strip()))
 
 
-def probe(rule: RuleSpec, column_types: dict[str, str] | None = None) -> dict | None:
+def probe(rule: RuleSpec, column_types: dict[str, str] | None = None, today=None) -> dict | None:
     """규칙 → 직접 진단 명세. 직접 진단하지 않는 유형이면 None.
 
     기대값·컬럼이 잘못된 규칙은 ``rule_sql.compile_rule`` 이 먼저 ``Outcome`` 으로 실패 판정하므로, 이 함수는
     그 검사를 통과한 규칙만 받는다고 본다. 그래도 식을 읽지 못하면 ``ExpressionError``.
+    ``today`` 는 날짜 범위의 ``TODAY`` (``compile_rule`` 과 같은 값 — 없으면 원천 데이터 시간대 기본값의 오늘).
     """
+    if today is None:
+        today = rule_sql.source_today(None)
     check = rule.check_type
     if check not in PROBE_TYPES:
         return None
@@ -263,17 +240,40 @@ def probe(rule: RuleSpec, column_types: dict[str, str] | None = None) -> dict | 
     if check == "WHITESPACE":
         extra = rule_sql.extra_characters_pattern(expected)
         return {**text, "forbid": [rule_sql.WHITESPACE_PATTERN] + ([extra] if extra else [])}
+    if check == "NUMERIC":
+        if rule_sql.is_numeric_type(column_type):
+            return {**text, "valid": True}  # 숫자 타입은 언제나 숫자 — 진단 건수만
+        return {**text, "match": rule_sql.NUMERIC_PATTERN}
+    if check == "DATE_RANGE":
+        return _date_range_probe(rule, column, column_type, today)
     # DATE_FORMAT
     if column_type.strip().lower().startswith(_TEMPORAL_PREFIXES):
         return {**text, "valid": True}  # 날짜·시각 타입은 DBMS 가 유효성을 보장한다 — 진단 건수만
-    spec = rule_sql.date_format_spec(expected)
+    spec = rule_sql.date_format_spec(expected or rule_sql.DEFAULT_DATE_FORMAT)
     date: dict = {"shape": spec.shape}
     if spec.parse_format:
-        fmt = spec.parse_format
-        for trino, python in _STRPTIME.items():
-            fmt = fmt.replace(trino, python)
-        date.update({"format": fmt, "suffix": spec.suffix})
+        date.update({"format": strptime_format(spec.parse_format), "suffix": spec.suffix})
     return {**text, "date": date}
+
+
+def strptime_format(trino_format: str) -> str:
+    """date_parse 형식 → strptime 형식. 낱말마다 바꾼다(``%i``(분) → ``%M``, ``%M``(월 이름) → ``%B`` 이 엉키지 않게)."""
+    return _re.sub(r"%[A-Za-z]", lambda m: _STRPTIME.get(m.group(0), m.group(0)), trino_format)
+
+
+def _date_range_probe(rule: RuleSpec, column: str, column_type: str, today) -> dict:
+    """날짜 범위 — ``{"kind": "daterange", "column", "lower", "upper", "date"}``. 경계는 ISO 날짜(``TODAY`` 를 푼 것).
+    ``date`` 는 문자열 날짜의 모양 · 형식(날짜 · 시각 타입 컬럼은 None). 워커는 ``[날짜로 읽은 수, 범위 밖 수]`` 를 돌려준다."""
+    spec = rule_sql.date_range_spec(rule.expected_value)
+    lower, upper = spec.bounds(today)
+    date = None
+    if not column_type.strip().lower().startswith(_TEMPORAL_PREFIXES):
+        if spec.date_format is None:
+            raise ExpressionError(f"'{column}' 는 날짜 · 시각 타입이 아닙니다 — 기대값 끝에 날짜 형식을 적으세요")
+        fmt, suffix = rule_sql.range_parse_format(spec.date_format)
+        date = {"shape": spec.date_format.shape, "format": strptime_format(fmt), "suffix": suffix}
+    return {"column": column, "kind": "daterange", "lower": lower.isoformat() if lower else None,
+            "upper": upper.isoformat() if upper else None, "date": date}
 
 
 # ---------------------------------------------------------------------------
@@ -349,6 +349,55 @@ def _text_literal(source_type: str, value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
+_COUNT_CALL = _re.compile(r"\bcount\(", _re.IGNORECASE)
+_ONE_ELSE_ZERO = _re.compile(r"\bTHEN 1 ELSE 0 END\b", _re.IGNORECASE)
+
+
+_ORACLE_TSTZ = _re.compile(r"\bWITH\s+TIME\s+ZONE\b", _re.IGNORECASE)
+
+
+def is_oracle_tstz(source_type: str | None, column_type: str | None) -> bool:
+    """Oracle ``TIMESTAMP WITH TIME ZONE`` 컬럼인가(``WITH LOCAL TIME ZONE`` 은 아님) — DEF-172."""
+    t = column_type or ""
+    return (source_type or "").lower() == "oracle" and bool(_ORACLE_TSTZ.search(t)) and "LOCAL" not in t.upper()
+
+
+def oracle_utc_text(expr: str) -> str:
+    """Oracle 시간대 붙은 시각 식 → UTC ISO 문자열(``2024-01-02 03:04:05.000000+00:00``) — DEF-172.
+
+    python-oracledb thin 은 지역 이름 시간대(``Asia/Seoul``) 값을 읽지 못하고(DPY-3022) 오프셋 값은 시간대를 떼고
+    돌려준다. 원천에서 UTC 로 바꿔 오프셋을 붙인 문자열로 읽으면 실패하지 않고, 최신성 판정(``parse_timestamp``)이
+    같은 순간으로 해석한다. 형식이 고정이라 문자열 최소 · 최대가 시각 순서와 같다.
+    """
+    return f"(TO_CHAR(SYS_EXTRACT_UTC({expr}), 'YYYY-MM-DD HH24:MI:SS.FF6') || '+00:00')"
+
+
+def mssql_big_counts(sql: str) -> str:
+    """SQL Server 용 — ``count`` 와 0/1 합이 int(21억 상한)라 큰 테이블에서 8115 산술 오버플로가 난다(DEF-DQ-006).
+
+    ``count(`` 를 ``COUNT_BIG(`` 로, ``SUM(CASE … THEN 1 ELSE 0 END)`` 의 1 을 BIGINT 로 바꿔 합도 BIGINT 가 되게 한다.
+    다른 원천은 그대로 둔다(PostgreSQL · MySQL · Oracle 의 count 는 이미 64비트 이상).
+    """
+    return _ONE_ELSE_ZERO.sub("THEN CAST(1 AS BIGINT) ELSE 0 END", _COUNT_CALL.sub("COUNT_BIG(", sql))
+
+
+def big_count_steps(source_type: str | None, steps: list[dict]) -> list[dict]:
+    """워커 단계들의 SQL(대체 쿼리 · 최빈값 쿼리 포함)에 :func:`mssql_big_counts` 를 적용 — SQL Server 원천만."""
+    if source_type != "mssql":
+        return steps
+
+    def fix(step: dict) -> dict:
+        out = dict(step)
+        if isinstance(out.get("sql"), str):
+            out["sql"] = mssql_big_counts(out["sql"])
+        for k in ("fallback", "top"):
+            if isinstance(out.get(k), list):
+                out[k] = [fix(s) if isinstance(s, dict) else s for s in out[k]]
+        return out
+
+    return [fix(s) for s in steps]
+
+
 def _count_if(condition: str) -> str:
     """조건이 참인 행 수 — PostgreSQL · MySQL 이 함께 읽는다. 행이 없어도 0."""
     return f"COALESCE(SUM(CASE WHEN {condition} THEN 1 ELSE 0 END), 0)"
@@ -389,10 +438,14 @@ def aggregate(rule: RuleSpec, column_types: dict[str, str] | None, source_type: 
         return Aggregate(())
     if check == "FRESHNESS":
         # 시각 컬럼의 최댓값 — 판정(경과 시간)은 Trino 경로와 같은 rule_sql.judge_freshness
-        col = quote_ident(source_type, _column(rule.column_name or "", column_types))
-        return Aggregate((f"max({col})", f"count({col})"))
+        name = _column(rule.column_name or "", column_types)
+        col = quote_ident(source_type, name)
+        latest = f"max({col})"
+        if is_oracle_tstz(source_type, _lookup(column_types, name)[1]):
+            latest = oracle_utc_text(latest)  # DEF-172 — 지역 이름 시간대 값을 thin 드라이버가 읽지 못한다
+        return Aggregate((latest, f"count({col})"))
     if check not in ("NOT_NULL", "UNIQUE", "MIN_VALUE", "MAX_VALUE", "ACCEPTED_VALUES", "COLUMN_COMPARE", "DATE_FORMAT",
-                     "DUMMY_VALUE", "CONTINUITY"):
+                     "DUMMY_VALUE", "CONTINUITY", "NUMERIC"):
         return None
     column = _column(rule.column_name or "", column_types)
     _, column_type = _lookup(column_types, column)
@@ -426,6 +479,10 @@ def aggregate(rule: RuleSpec, column_types: dict[str, str] | None, source_type: 
         key = _text_key(source_type, col, family)
         bad = f"{col} IS NOT NULL AND {key} NOT IN ({', '.join(_text_literal(source_type, v) for v in accepted)})"
         return Aggregate((f"count({col})", _count_if(bad)), sample(bad))
+    if check == "NUMERIC":
+        if not _is_numeric(family):
+            return None  # 문자열의 숫자 모양(정규식)은 DB 마다 다르다 — 워커가 읽는다
+        return Aggregate((f"count({col})", "0"))
     if check == "DATE_FORMAT":
         if not column_type.strip().lower().startswith(_TEMPORAL_PREFIXES):
             return None  # 문자열의 날짜 모양 · 달력 검사는 워커가 한다
@@ -602,10 +659,12 @@ def custom_python(expected: str | None) -> dict:
 
 
 def referential_sql(source_type: str, child: tuple[str | None, str], column: str,
-                    parent: tuple[str | None, str], parent_column: str) -> str:
+                    parent: tuple[str | None, str], parent_column: str, *, overlap: bool = False) -> str:
     """참조관계 — 같은 원본 안에서 자식 값이 부모 컬럼에 있는지. 결과 한 행 ``[진단 건수, 없는 값 수]``.
+    ``overlap`` 이면 테이블 간 중복 — ``[진단 건수, 다른 테이블에도 있는 값의 행 수]``.
 
-    Trino 경로의 쿼리와 같은 뜻이다(NULL 인 자식 값은 세지 않는다). PostgreSQL·MySQL 이 함께 읽는 표준 SQL 이다.
+    Trino 경로의 쿼리와 같은 뜻이다(NULL 인 자식 값은 세지 않는다, ``rule_sql.reference_join``). PostgreSQL·MySQL 이 함께
+    읽는 표준 SQL 이다.
     """
     def table(ref: tuple[str | None, str]) -> str:
         schema, name = ref
@@ -613,19 +672,19 @@ def referential_sql(source_type: str, child: tuple[str | None, str], column: str
         return f"{quote_ident(source_type, schema)}.{quoted}" if schema else quoted
 
     col, pcol = quote_ident(source_type, column), quote_ident(source_type, parent_column)
-    return (
-        f"SELECT count(*), sum(CASE WHEN p.k IS NULL THEN 1 ELSE 0 END) FROM {table(child)} c "
-        f"LEFT JOIN (SELECT DISTINCT {pcol} AS k FROM {table(parent)} WHERE {pcol} IS NOT NULL) p "
-        f"ON c.{col} = p.k WHERE c.{col} IS NOT NULL"
-    )
+    counted = "p.k IS NOT NULL" if overlap else "p.k IS NULL"
+    return (f"SELECT count(*), sum(CASE WHEN {counted} THEN 1 ELSE 0 END) "
+            + rule_sql.reference_join(table(child), col, table(parent), pcol))
 
 
 def referential_sample_sql(source_type: str, child: tuple[str | None, str], column: str,
-                           parent: tuple[str | None, str], parent_column: str, limit: int) -> str:
-    """참조관계의 위반 행(부모에 없는 자식 값을 가진 행) 몇 개 — ``referential_sql`` 과 같은 조인."""
+                           parent: tuple[str | None, str], parent_column: str, limit: int, *,
+                           overlap: bool = False) -> str:
+    """참조관계의 위반 행(부모에 없는 자식 값을 가진 행) 몇 개 — ``referential_sql`` 과 같은 조인.
+    ``overlap`` 이면 테이블 간 중복의 위반 행(다른 테이블에도 있는 값을 가진 행)."""
     count_sql = referential_sql(source_type, child, column, parent, parent_column)
     joined = count_sql.split(" FROM ", 1)[1]
-    return limited_select(source_type, "c.*", f"FROM {joined} AND p.k IS NULL", limit)
+    return limited_select(source_type, "c.*", f"FROM {joined} AND p.k {'IS NOT NULL' if overlap else 'IS NULL'}", limit)
 
 
 def limited_select(source_type: str, columns: str, rest: str, limit: int) -> str:
@@ -672,9 +731,18 @@ def quote_ident(source_type: str, name: str) -> str:
     return '"' + str(name).replace('"', '""') + '"'
 
 
-def select_sql(source_type: str, schema: str | None, table: str, columns: list[str]) -> str:
-    """워커가 원천에 낼 읽기 쿼리. 읽을 컬럼이 없으면(행 수만 보는 규칙) 상수 하나를 읽는다."""
-    cols = ", ".join(quote_ident(source_type, c) for c in columns) if columns else "1"
+def select_sql(source_type: str, schema: str | None, table: str, columns: list[str],
+               column_types: dict[str, str] | None = None) -> str:
+    """워커가 원천에 낼 읽기 쿼리. 읽을 컬럼이 없으면(행 수만 보는 규칙) 상수 하나를 읽는다.
+
+    Oracle 시간대 붙은 시각 컬럼은 UTC 문자열로 읽는다(DEF-172, :func:`oracle_utc_text`) — 같은 이름으로 별칭."""
+    def read(c: str) -> str:
+        q = quote_ident(source_type, c)
+        if is_oracle_tstz(source_type, _lookup(column_types, c)[1] if column_types else None):
+            return f"{oracle_utc_text(q)} AS {q}"
+        return q
+
+    cols = ", ".join(read(c) for c in columns) if columns else "1"
     target = quote_ident(source_type, table)
     if schema:
         target = f"{quote_ident(source_type, schema)}.{target}"

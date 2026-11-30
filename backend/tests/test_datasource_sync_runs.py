@@ -343,19 +343,19 @@ async def _test_connection_test_routing() -> None:
 
 async def _synced(db, ds, *names, status="active"):
     for n in names:
-        db.add(cm.Dataset(urn=f"{ds.datasource_id}.{n}.dataset", name=n.rsplit(".", 1)[1], datasource_id=ds.id,
+        db.add(cm.Dataset(urn=f"urn:argus:dataset:{ds.datasource_id}:{n}", name=n.rsplit(".", 1)[1], datasource_id=ds.id,
                           is_synced="true", status=status, origin="PROD"))
     await db.commit()
 
 
 async def _test_container_of_preview_and_remove_outside() -> None:
     c = svc.container_of
-    assert c("hive", "k", "k.sales.orders.dataset") == "sales"
-    assert c("iceberg-rest", "k", "k.sales.emea.orders.dataset") == "sales.emea"
-    assert c("iceberg-hadoop", "k", "k.sales.emea.orders.dataset") == "sales.emea"
-    assert c("trino", "k", "k.hive.default.t.dataset") == "hive"
-    assert c("greenplum", "k", "k.gp.public.t.dataset") == "public"
-    assert c("hive", "k", "other.sales.t.dataset") is None and c("hive", "k", "k.t.dataset") is None
+    assert c("hive", "urn:argus:dataset:ds-k:sales.orders") == "sales"
+    assert c("iceberg-rest", "urn:argus:dataset:ds-k:sales.emea.orders") == "sales.emea"
+    assert c("iceberg-hadoop", "urn:argus:dataset:ds-k:sales.emea.orders") == "sales.emea"
+    assert c("trino", "urn:argus:dataset:ds-k:hive.default.t") == "hive"
+    assert c("greenplum", "urn:argus:dataset:ds-k:gp.public.t") == "public"
+    assert c("hive", "k.sales.t.dataset") is None and c("hive", "urn:argus:dataset:ds-k:t") is None
 
     make_db = await _make_session()
     async with make_db() as db:
@@ -372,7 +372,7 @@ async def _test_container_of_preview_and_remove_outside() -> None:
         st = await rt.put_sync_scope(hive.id, SyncSettingsUpdate(scope=scope, remove_outside=True), _User(), db)
         assert st.removed_outside == 2
         rows = (await db.execute(select(cm.Dataset.urn, cm.Dataset.status))).all()
-        statuses = {u.split(".")[1] + "." + u.split(".")[2]: st_ for u, st_ in rows}
+        statuses = {u.rsplit(":", 1)[1]: st_ for u, st_ in rows}
         assert statuses == {"sales.a": "active", "sales.b": "active", "hr.c": "removed", "tmp.d": "removed",
                             "hr.gone": "removed"}
 
@@ -447,11 +447,11 @@ async def _test_browse() -> None:
 async def _test_table_scope_and_excludes() -> None:
     """3단계 — 일부 테이블·제외 패턴: 판정·미리보기·범위 밖 제거·탐색 테이블 건수·내장 수집 필터·metadata-sync 전달."""
     sp = svc.split_of
-    assert sp("trino", "k", "k.hive.default.t.dataset") == ("hive", "default.t")
-    assert sp("greenplum", "k", "k.gp.public.t.dataset") == ("public", "t")
-    assert sp("iceberg-rest", "k", "k.sales.emea.t.dataset") == ("sales.emea", "t")
-    assert sp("mssql", "k", "k.app.dbo.t.dataset") == ("app", "dbo.t")
-    assert sp("oracle", "k", "k.HR.EMPLOYEES.dataset") == ("HR", "EMPLOYEES")
+    assert sp("trino", "urn:argus:dataset:ds-k:hive.default.t") == ("hive", "default.t")
+    assert sp("greenplum", "urn:argus:dataset:ds-k:gp.public.t") == ("public", "t")
+    assert sp("iceberg-rest", "urn:argus:dataset:ds-k:sales.emea.t") == ("sales.emea", "t")
+    assert sp("mssql", "urn:argus:dataset:ds-k:app.dbo.t") == ("app", "dbo.t")
+    assert sp("oracle", "urn:argus:dataset:ds-k:HR.EMPLOYEES") == ("HR", "EMPLOYEES")
     assert svc.executor_for("oracle") == svc.executor_for("mssql") == svc.executor_for("hive")
     scope = SyncScope.model_validate({
         "include": [{"path": ["sales"]}, {"path": ["hr"], "tables": ["people", "People", " teams "]}],
@@ -679,7 +679,55 @@ async def _test_schedule() -> None:
         svc._schedule_backoff.clear()
 
 
+async def _test_once_listing_and_changers() -> None:
+    """TODO-031 — "이번 한 번만" 실행 구분, 대상 조회 진행 별도 컬럼, 범위 · 예약 변경자 분리."""
+
+    class _Other:
+        username = "other"
+
+    make_db = await _make_session()
+    fake = _Sync()
+    restore = _patch_httpx(fake)
+    try:
+        async with make_db() as db:
+            hive = await _hive(db)
+            st = await rt.put_sync_scope(hive.id, SyncSettingsUpdate(scope=ALL), _User(), db)
+            assert st.scope_updated_by == "tester" and st.scope_updated_at and st.schedule_updated_by is None
+            st = await rt.put_sync_schedule(hive.id, SyncScheduleUpdate(enabled=True, interval_minutes=60), _Other(), db)
+            # 예약을 바꿔도 범위 변경자는 그대로, 예약 변경자가 따로 남는다(마지막 변경은 예약)
+            assert (st.scope_updated_by, st.schedule_updated_by, st.updated_by) == ("tester", "other", "other")
+
+            saved = await rt.start_sync_run(hive.id, _User(), None, db)
+            assert saved.scope_override is False
+            await rt.report_sync_run(saved.id, SyncRunReport(status="SUCCEEDED", phase="DONE"), _User(), db)
+            once = await rt.start_sync_run(
+                hive.id, _User(), SyncRunStart(scope=SyncScope.model_validate({"include": [{"path": ["sales"]}]})), db)
+            assert once.scope_override is True and once.trigger_type == "MANUAL"
+
+            # 대상 조회 진행은 테이블 진행과 따로
+            r = await rt.report_sync_run(once.id, SyncRunReport(
+                status="RUNNING", phase="LISTING", listing_done=1, listing_total=3), _User(), db)
+            assert (r.listing_done, r.listing_total, r.progress_done, r.progress_total) == (1, 3, 0, None)
+            # 예전 metadata-sync(listing 키 없음)의 보고는 대상 조회 진행을 지우지 않는다
+            r = await rt.report_sync_run(once.id, SyncRunReport(
+                status="RUNNING", phase="COLLECTING", progress_done=2, progress_total=5), _User(), db)
+            assert (r.listing_done, r.listing_total, r.progress_done) == (1, 3, 2)
+            runs = await rt.list_datasource_sync_runs(hive.id, _User(), 20, db)
+            assert [x.scope_override for x in runs] == [True, False]
+
+            # 도입 전 행 — 범위 쪽을 마지막 변경으로 보인다
+            row = await db.get(cm.DatasourceSyncSetting, hive.id)
+            row.scope_updated_by = row.scope_updated_at = row.schedule_updated_by = row.schedule_updated_at = None
+            await db.commit()
+            await db.refresh(row)
+            st = await rt.get_sync_scope(hive.id, _User(), db)
+            assert st.scope_updated_by == "other" and st.scope_updated_at is not None and st.schedule_updated_by is None
+    finally:
+        restore()
+
+
 _CASES = (
+    _test_once_listing_and_changers,
     _test_schedule,
     _test_container_of_preview_and_remove_outside,
     _test_table_scope_and_excludes,

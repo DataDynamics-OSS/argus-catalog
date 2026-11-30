@@ -61,9 +61,9 @@ async def _seed(factory) -> dict:
         src = cm.Datasource(datasource_id="ds-dev", name="dev src", type="mysql", origin="DEV")
         db.add(src)
         await db.flush()
-        owned = cm.Dataset(urn="ds-dev.db.owned.DEV.dataset", name="db.owned", datasource_id=src.id,
+        owned = cm.Dataset(urn="urn:argus:dataset:ds-dev:db.owned", name="db.owned", datasource_id=src.id,
                            qualified_name="ds-dev.db.owned", origin="DEV", created_by="alice")
-        other = cm.Dataset(urn="ds-dev.db.other.DEV.dataset", name="db.other", datasource_id=src.id,
+        other = cm.Dataset(urn="urn:argus:dataset:ds-dev:db.other", name="db.other", datasource_id=src.id,
                            qualified_name="ds-dev.db.other", origin="DEV", created_by="bob")
         db.add_all([owned, other])
         await db.flush()

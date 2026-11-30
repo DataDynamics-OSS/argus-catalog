@@ -56,7 +56,9 @@ services:
     image: argus-catalog-ai-service:latest
     command: ["assistant", "--port", "8930"]
     ports:
-      - "8930:8930"
+      # 바인드 주소 — 기본은 모든 인터페이스(백엔드가 다른 호스트 · compose 에서 host.docker.internal 로 부르는 배치).
+      # 백엔드와 같은 호스트에서만 부르면 ARGUS_AI_ASSISTANT_BIND=127.0.0.1 로 내부 전용(TODO-045).
+      - "${ARGUS_AI_ASSISTANT_BIND:-0.0.0.0}:8930:8930"
     env_file:
       - path: .env
         required: false

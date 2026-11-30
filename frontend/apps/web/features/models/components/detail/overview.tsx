@@ -1,5 +1,6 @@
 "use client"
 
+import { useEntityLinks } from "@/lib/entity-links"
 import { DetailSection } from "@/components/detail-section"
 import { useEffect, useMemo, useState } from "react"
 import Link from "next/link"
@@ -186,6 +187,7 @@ export function OverviewTab({
 }) {
   const [card, setCard] = useState<ModelCard | null>(null)
   const [cardLoading, setCardLoading] = useState(true)
+  const links = useEntityLinks()
 
   useEffect(() => {
     setCardLoading(true)
@@ -274,7 +276,7 @@ export function OverviewTab({
               <ul className="space-y-2">
                 {linked.map((o) => (
                   <li key={o.name} className="text-sm">
-                    <Link href={`/dashboard/oci-hub/${encodeURIComponent(o.name)}`} className="font-medium text-primary hover:underline">
+                    <Link href={links.ociModel(o.name)} className="font-medium text-primary hover:underline">
                       {o.display_name || o.name}
                     </Link>
                     <p className="text-xs">
@@ -296,7 +298,7 @@ export function OverviewTab({
               <ul className="space-y-1.5 text-sm">
                 {datasets.map((l) => (
                   <li key={l.id} className="truncate">
-                    <Link href={`/dashboard/datasets/${l.dataset_id}`} className="text-primary hover:underline">
+                    <Link href={links.dataset(l.dataset_id)} className="text-primary hover:underline">
                       {l.dataset_name || `데이터셋 ${l.dataset_id}`}
                     </Link>
                   </li>

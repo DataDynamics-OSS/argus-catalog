@@ -1,20 +1,82 @@
 "use client"
 
 // Dataset 상세 페이지의 "변경 이력" 탭 — 데이터셋 스키마 스냅샷 목록과 ADD/DROP/MODIFY 변경 내역을 펼쳐 본다.
+// 이름 변경 후보(TODO-DSET-001)는 추가 항목 아래에 보이고, 스키마 편집 권한이 있으면 [값 옮기기] · [무시]로 처리한다.
 
 import { useCallback, useEffect, useState } from "react"
 import { ChevronRight, History, Loader2, Minus, Plus, RefreshCw } from "lucide-react"
 
 import { DetailSection } from "@/components/detail-section"
+import { Button } from "@workspace/ui/components/button"
+
 import {
+  applyRenameCandidate,
+  dismissRenameCandidate,
   fetchSchemaHistory,
   type SchemaSnapshot,
   type SchemaChangeEntry,
 } from "@/features/datasets/api"
-import { errorMessage } from "@/lib/notify"
+import { applyResultMessage, candidateStatusText, curatedSummary } from "@/features/datasets/rename-candidate"
+import { errorMessage, notifyError, notifySuccess } from "@/lib/notify"
 
 type SchemaHistoryTabProps = {
   datasetId: number
+  /** 스키마 편집 권한(소유자 · 관리자 + datasets.schema-edit) — 이름 변경 후보 [값 옮기기] · [무시] */
+  canEdit?: boolean
+}
+
+type CandidateActions = {
+  datasetId: number
+  snapshotId: number
+  canEdit: boolean
+  onChanged: () => void
+}
+
+function RenameCandidateLine({ change, actions }: { change: SchemaChangeEntry; actions: CandidateActions }) {
+  const [busy, setBusy] = useState(false)
+  const c = change.rename_candidate
+  if (!c?.from) return null
+  const summary = curatedSummary(c)
+  const status = candidateStatusText(c)
+
+  const run = async (kind: "apply" | "dismiss") => {
+    setBusy(true)
+    try {
+      if (kind === "apply") {
+        notifySuccess(applyResultMessage(await applyRenameCandidate(actions.datasetId, actions.snapshotId, change.field)))
+      } else {
+        await dismissRenameCandidate(actions.datasetId, actions.snapshotId, change.field)
+        notifySuccess("이름 변경 후보를 닫았습니다.")
+      }
+      actions.onChanged()
+    } catch (e) {
+      notifyError(e, kind === "apply" ? "값을 옮기지 못했습니다." : "이름 변경 후보를 닫지 못했습니다.")
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="pl-8 flex flex-wrap items-center gap-2 px-2 pb-1 text-sm">
+      <span className="font-semibold text-blue-600">이름 변경 후보</span>
+      <span>
+        <span className="line-through text-muted-foreground">{c.from}</span> &rarr; <span>{change.field}</span>
+      </span>
+      {summary && <span className="text-muted-foreground">옮길 값: {summary}</span>}
+      {status ? (
+        <span className="text-muted-foreground">— {status}</span>
+      ) : actions.canEdit ? (
+        <>
+          <Button size="sm" variant="outline" className="h-7" disabled={busy} onClick={() => run("apply")}>
+            값 옮기기
+          </Button>
+          <Button size="sm" variant="ghost" className="h-7" disabled={busy} onClick={() => run("dismiss")}>
+            무시
+          </Button>
+        </>
+      ) : null}
+    </div>
+  )
 }
 
 function formatDate(iso: string): string {
@@ -49,9 +111,10 @@ function ChangeTypeBadge({ type }: { type: string }) {
   )
 }
 
-function ChangeDetail({ change }: { change: SchemaChangeEntry }) {
+function ChangeDetail({ change, actions }: { change: SchemaChangeEntry; actions: CandidateActions }) {
   // 본문/값 모두 text-sm 으로 키우고 monospace 는 유지 (key=value 정렬 가독성).
   return (
+    <>
     <div className="flex items-start gap-3 py-1 px-2 text-sm font-[family-name:var(--font-d2coding)]">
       <ChangeTypeBadge type={change.type} />
       <span className="font-medium min-w-[120px]">{change.field}</span>
@@ -83,10 +146,14 @@ function ChangeDetail({ change }: { change: SchemaChangeEntry }) {
         )}
       </div>
     </div>
+    {change.type === "ADD" && change.rename_candidate?.from && (
+      <RenameCandidateLine change={change} actions={actions} />
+    )}
+    </>
   )
 }
 
-function SnapshotRow({ snapshot }: { snapshot: SchemaSnapshot }) {
+function SnapshotRow({ snapshot, actions }: { snapshot: SchemaSnapshot; actions: Omit<CandidateActions, "snapshotId"> }) {
   const [open, setOpen] = useState(false)
 
   return (
@@ -116,7 +183,7 @@ function SnapshotRow({ snapshot }: { snapshot: SchemaSnapshot }) {
           <td colSpan={4} className="p-0">
             <div className="border-t border-b bg-muted/10 py-1">
               {snapshot.changes.map((c, i) => (
-                <ChangeDetail key={`${c.field}-${i}`} change={c} />
+                <ChangeDetail key={`${c.field}-${i}`} change={c} actions={{ ...actions, snapshotId: snapshot.id }} />
               ))}
             </div>
           </td>
@@ -135,7 +202,7 @@ function SnapshotRow({ snapshot }: { snapshot: SchemaSnapshot }) {
   )
 }
 
-export function SchemaHistoryTab({ datasetId }: SchemaHistoryTabProps) {
+export function SchemaHistoryTab({ datasetId, canEdit = false }: SchemaHistoryTabProps) {
   const [snapshots, setSnapshots] = useState<SchemaSnapshot[]>([])
   const [total, setTotal] = useState(0)
   const [isLoading, setIsLoading] = useState(true)
@@ -195,7 +262,7 @@ export function SchemaHistoryTab({ datasetId }: SchemaHistoryTabProps) {
               </thead>
               <tbody className="divide-y">
                 {snapshots.map((snap) => (
-                  <SnapshotRow key={snap.id} snapshot={snap} />
+                  <SnapshotRow key={snap.id} snapshot={snap} actions={{ datasetId, canEdit, onChanged: load }} />
                 ))}
               </tbody>
             </table>
