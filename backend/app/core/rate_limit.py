@@ -3,12 +3,16 @@
 
 에이전트 텔레메트리 수집처럼 외부 런타임이 대량으로 보내는 요청이 정책 받기(통제 기능)를 굶기지 않도록 호출자별로
 초당 허용 건수를 둔다. 값은 프로세스마다 따로 센다 — 여러 프로세스·인스턴스면 실제 한도는 그 수만큼 곱해진다.
+
+속도 제한(``check_telemetry_rate``, 기본 끔)과 별개로, 수집이 동시에 처리하는 요청 수 상한(``telemetry_slot``, 기본 켬)이
+있다 — 아래 "텔레메트리 수집 동시 처리 상한" 참고.
 """
 
 from __future__ import annotations
 
+import asyncio
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
 
 from fastapi import HTTPException
 
@@ -67,3 +71,107 @@ def check_telemetry_rate(key: str, cost: float = 1.0) -> None:
             detail="텔레메트리 수집 한도를 넘었습니다. 잠시 뒤 다시 보내거나 묶음 수집(invocations/batch)을 쓰세요.",
             headers={"Retry-After": str(max(1, int(wait + 0.999)))},
         )
+
+
+# ---------------------------------------------------------------------------
+# 텔레메트리 수집 동시 처리 상한 (DEF-AGT-006)
+# ---------------------------------------------------------------------------
+# 수집 요청이 몰리면 요청마다 DB 연결을 하나씩 잡아 연결 풀이 바닥나고, 풀을 기다리던 요청은 수집이든 정책 받기든
+# 가리지 않고 실패했다. 수집이 동시에 쓰는 자리를 풀보다 작게 묶어 두면 남는 연결로 정책 받기(통제 기능)가 계속 돈다.
+# 자리가 없으면 잠깐 기다리고, 그래도 없으면 503 + Retry-After 로 돌려보낸다 — 런타임은 모아 두었다가 다시 보낸다.
+
+
+class ConcurrencyGate:
+    """동시에 ``limit`` 건까지만 통과시키는 문. 빈 자리를 ``timeout`` 초까지 기다린다."""
+
+    def __init__(self, limit: int, timeout: float) -> None:
+        self.limit = max(1, int(limit))
+        self.timeout = max(0.0, float(timeout))
+        self._active = 0
+        self._waiters: deque[asyncio.Future] = deque()
+
+    @property
+    def active(self) -> int:
+        return self._active
+
+    @property
+    def waiting(self) -> int:
+        return len(self._waiters)
+
+    async def acquire(self) -> bool:
+        """자리를 얻으면 True. ``timeout`` 안에 얻지 못하면 False."""
+        if self._active < self.limit:
+            self._active += 1
+            return True
+        if self.timeout <= 0:
+            return False
+        fut: asyncio.Future = asyncio.get_running_loop().create_future()
+        self._waiters.append(fut)
+        try:
+            await asyncio.wait_for(fut, self.timeout)
+            return True
+        except asyncio.TimeoutError:
+            # 시간 초과와 동시에 자리를 넘겨받았으면 그 자리를 쓴다(버리면 자리 하나가 샌다)
+            return fut.done() and not fut.cancelled()
+        except asyncio.CancelledError:
+            # 자리를 넘겨받은 직후 취소됐으면 그 자리를 다음 대기자에게 돌려준다
+            if fut.done() and not fut.cancelled():
+                self.release()
+            raise
+        finally:
+            if not fut.done() or fut.cancelled():
+                try:
+                    self._waiters.remove(fut)
+                except ValueError:
+                    pass
+
+    def release(self) -> None:
+        """자리를 돌려준다 — 기다리는 요청이 있으면 그쪽에 바로 넘긴다(먼저 온 순서)."""
+        while self._waiters:
+            fut = self._waiters.popleft()
+            if not fut.done():
+                fut.set_result(None)
+                return
+        self._active = max(0, self._active - 1)
+
+
+_gate: ConcurrencyGate | None = None
+_gate_ready = False
+
+
+def telemetry_gate() -> ConcurrencyGate | None:
+    """텔레메트리 수집용 문(설정 ``agents.telemetry_admission``). 꺼져 있으면 None."""
+    global _gate, _gate_ready
+    if not _gate_ready:
+        from app.core.config import settings
+
+        limit = settings.agent_telemetry_max_concurrent
+        if limit == 0:
+            limit = max(1, (settings.db_pool_size + settings.db_pool_max_overflow) * 3 // 4)
+        _gate = ConcurrencyGate(limit, settings.agent_telemetry_queue_timeout) if limit > 0 else None
+        _gate_ready = True
+    return _gate
+
+
+def reset_telemetry_gate() -> None:
+    """설정을 바꾼 뒤 문을 다시 만들게 한다(테스트용)."""
+    global _gate, _gate_ready
+    _gate, _gate_ready = None, False
+
+
+async def telemetry_slot():
+    """FastAPI 의존성 — 텔레메트리 수집 요청 한 건이 처리되는 동안 자리 하나를 쥔다. 자리가 없으면 503."""
+    gate = telemetry_gate()
+    if gate is None:
+        yield
+        return
+    if not await gate.acquire():
+        raise HTTPException(
+            status_code=503,
+            detail="텔레메트리 수집이 밀려 있습니다. 잠시 뒤 다시 보내거나 묶음 수집(invocations/batch)을 쓰세요.",
+            headers={"Retry-After": "1"},
+        )
+    try:
+        yield
+    finally:
+        gate.release()

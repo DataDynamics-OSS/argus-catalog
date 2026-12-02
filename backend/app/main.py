@@ -22,6 +22,7 @@ from fastapi.exception_handlers import http_exception_handler as _default_http_e
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import DataError, IntegrityError, OperationalError, ProgrammingError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import __version__
@@ -403,6 +404,20 @@ async def schema_mismatch_handler(request: Request, exc: ProgrammingError | Oper
         raise exc
     logger.error("DB 스키마 불일치 (%s %s): %s", request.method, request.url.path, exc.orig)
     return JSONResponse(status_code=500, content={"detail": MISMATCH_MESSAGE})
+
+
+@app.exception_handler(PoolTimeoutError)
+async def pool_timeout_handler(request: Request, exc: PoolTimeoutError):
+    """DB 연결 풀을 기다리다 시간이 넘으면 500 대신 503 + ``Retry-After`` 로 알린다(DEF-AGT-006).
+
+    서버 버그가 아니라 일시적인 과부하이므로, 부른 쪽(런타임·SDK)이 잠시 뒤 다시 시도할 수 있게 한다.
+    """
+    logger.warning("DB 연결 풀 대기 시간 초과 (%s %s): %s", request.method, request.url.path, exc)
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "서버가 바빠 요청을 처리하지 못했습니다. 잠시 뒤 다시 시도하세요."},
+        headers={"Retry-After": "1"},
+    )
 
 
 def _integrity_message(exc: IntegrityError) -> str:

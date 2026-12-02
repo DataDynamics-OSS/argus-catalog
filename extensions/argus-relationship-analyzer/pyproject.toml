@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "argus-relationship-analyzer"
-version = "1.0.0"
+version = "1.0.1"
 description = "사용 기반 컬럼 관계 분석 잡(2단계: analyze→rollup). argus-sql-parse + DB 만 의존."
 license = {text = "Apache-2.0"}
 authors = [{name = "Data Dynamics Inc."}]

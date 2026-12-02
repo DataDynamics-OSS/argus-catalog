@@ -49,7 +49,7 @@ from sqlalchemy import (
     func,
 )
 
-from app.core.database import Base
+from app.core.database import BIG_ID, Base
 
 
 class AIAgent(Base):
@@ -372,7 +372,7 @@ class AIAgentInvocationLog(Base):
 
     __tablename__ = "catalog_ai_agent_invocation_log"
 
-    id = Column(Integer, primary_key=True, autoincrement=True)
+    id = Column(BIG_ID, primary_key=True, autoincrement=True)
     agent_id = Column(
         Integer, ForeignKey("catalog_ai_agents.id", ondelete="CASCADE"), nullable=False, index=True
     )
@@ -474,7 +474,7 @@ class AIAgentHookEvent(Base):
     # 에이전트별 최신순 조회(``list_hook_events``) · 보존 기간 정리
     __table_args__ = (Index("idx_ai_agent_hook_agent_time", "agent_id", "occurred_at"),)
 
-    id = Column(Integer, primary_key=True, autoincrement=True)
+    id = Column(BIG_ID, primary_key=True, autoincrement=True)
     agent_id = Column(
         Integer, ForeignKey("catalog_ai_agents.id", ondelete="CASCADE"), nullable=False, index=True
     )

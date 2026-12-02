@@ -6,6 +6,25 @@
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-02
+
+### Changed
+- **AI 에이전트 기록 보존 기간 기본값**: 설정 `agents.log_retention_days`(기본 365일, 0 = 지우지 않음). 에이전트에
+  `log_retention_days` 가 없으면 이 값으로 호출 원장 · 집행 훅 이벤트를 지운다(예전에는 값이 없으면 지우지 않았다). **업그레이드 뒤 첫 정리
+  회차에 보존 기간이 없는 에이전트의 365일 넘은 기록이 지워진다** — 더 오래 두려면 에이전트 값을 늘리거나 설정을 0 으로. 누적 표 · 미터링 수치는 남는다
+- **텔레메트리 수집 동시 처리 상한**: `POST /ai-agents/{name}/invocations[/batch]` · `/hook-events` 는 프로세스마다 동시에
+  DB 연결 풀의 3/4 까지만 처리한다(설정 `agents.telemetry_admission.max_concurrent` · `queue_timeout_seconds`, 기본 자동 · 2초). 자리를 얻지 못하면
+  503 + `Retry-After: 1` — 런타임은 잠시 뒤 다시 보낸다. DB 연결 풀 대기 시간 초과는 어느 API 든 500 대신 503 + `Retry-After: 1`
+- **수집 응답 `ignored_fields`**: 호출 기록 · 훅 이벤트 수집 본문에 스키마에 없는 필드가 있으면 응답에 그 이름 목록을 싣는다
+  (값은 예전처럼 저장하지 않는다). 모르는 필드가 없으면 응답은 그대로다
+
+### Fixed
+- **AI 에이전트 호출 원장 · 집행 훅 이벤트 · MCP 감사 이벤트의 id 를 64비트로**: 32비트 번호는 초당 300건이면 약 83일 만에
+  바닥나 수집이 멈췄다. DDL: `catalog_ai_agent_invocation_log` · `catalog_ai_agent_hook_events` · `catalog_mcp_audit_events` 의 `id` 를 `BIGINT` 로
+  (시퀀스 포함). **DDL 재적용 때 처음 한 번은 세 표를 다시 쓴다** — 행이 많으면 그동안 수집이 기다리므로 수집을 멈춘 시간에 적용한다
+- **텔레메트리가 몰려도 정책 받기가 실패하지 않는다**: 수집이 DB 연결 풀을 다 쓰면 `GET /ai-agents/{name}/policy` 까지 500 으로
+  실패했다. 수집 동시 처리 상한으로 연결을 남겨 두고, 정책 받기는 세대를 읽지 못해도 60초 안의 캐시 번들로 답한다
+
 ## [1.0.0] - 2026-11-30
 
 ### Added
@@ -1546,7 +1565,8 @@
 - **알림** — 스키마 변경 영향 분석 + 품질 실패 트리거, Webhook 통지
 - 백엔드(FastAPI) · 프론트엔드(Next.js) · Python SDK(`argus-model`) · AI 에이전트 구성
 
-[Unreleased]: https://github.com/DataDynamics-OSS/argus-catalog/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/DataDynamics-OSS/argus-catalog/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/DataDynamics-OSS/argus-catalog/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/DataDynamics-OSS/argus-catalog/compare/v0.9.0...v1.0.0
 [0.9.0]: https://github.com/DataDynamics-OSS/argus-catalog/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/DataDynamics-OSS/argus-catalog/compare/v0.7.0...v0.8.0

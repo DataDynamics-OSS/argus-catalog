@@ -6,7 +6,7 @@ SQLAlchemy 비동기 엔진을 통해 PostgreSQL 과 MariaDB/MySQL 을 지원한
 
 import logging
 
-from sqlalchemy import text
+from sqlalchemy import BigInteger, Integer, text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
@@ -18,6 +18,11 @@ logger = logging.getLogger(__name__)
 class Base(DeclarativeBase):
     """모든 ORM 모델의 공통 선언 베이스."""
     pass
+
+
+# 계속 쌓이는 기록 표(호출 원장·훅 이벤트·MCP 감사)의 PK 타입 — 32비트 번호는 초당 수백 건이면 몇 달 만에 바닥난다
+# (DEF-AGT-005). SQLite(테스트)는 INTEGER PRIMARY KEY 여야 자동 증가하므로 그쪽만 Integer.
+BIG_ID = BigInteger().with_variant(Integer, "sqlite")
 
 
 def _build_database_url() -> str:

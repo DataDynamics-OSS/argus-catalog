@@ -1530,7 +1530,7 @@ CREATE TABLE IF NOT EXISTS catalog_ai_agent_evals (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS catalog_ai_agent_invocation_log (
-    id INT AUTO_INCREMENT PRIMARY KEY COMMENT 'PK',
+    id BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT 'PK',
     agent_id INT NOT NULL COMMENT '호출된 에이전트 (catalog_ai_agents(id) 참조, ON DELETE CASCADE)' REFERENCES catalog_ai_agents(id) ON DELETE CASCADE,
     invoked_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP COMMENT '호출 시각',
     consumer VARCHAR(200) COMMENT '호출 주체 (사용자/팀/에이전트 식별자)',
@@ -1545,6 +1545,8 @@ CREATE TABLE IF NOT EXISTS catalog_ai_agent_invocation_log (
     INDEX idx_ai_agent_invlog_time (invoked_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 -- 보존 기간 정리(에이전트별 오래된 행)
+-- id 는 BIGINT(DEF-AGT-005) — 예전 설치(INT)를 바꾼다. 같은 정의면 그대로 둔다. 처음 바꿀 때는 표를 다시 쓴다.
+ALTER TABLE catalog_ai_agent_invocation_log MODIFY COLUMN id BIGINT NOT NULL AUTO_INCREMENT COMMENT 'PK';
 CREATE INDEX IF NOT EXISTS idx_ai_agent_invlog_agent_time ON catalog_ai_agent_invocation_log(agent_id, invoked_at);
 
 -- 호출 미터링 일 단위 누적 — 수집은 원장에 넣고 여기에 더하기만 한다(app.agents.metering)
@@ -1598,7 +1600,7 @@ UPDATE catalog_policy_epoch SET epoch = epoch + 1, updated_at = CURRENT_TIMESTAM
 -- ---- AI Agent 집행 훅 이벤트 (Phase 3 연동 인터페이스) ----
 
 CREATE TABLE IF NOT EXISTS catalog_ai_agent_hook_events (
-    id INT AUTO_INCREMENT PRIMARY KEY COMMENT 'PK',
+    id BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT 'PK',
     agent_id INT NOT NULL COMMENT '대상 AI 에이전트 (catalog_ai_agents(id) 참조, CASCADE)' REFERENCES catalog_ai_agents(id) ON DELETE CASCADE,
     occurred_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP COMMENT '훅 이벤트 발생 시각',
     stage VARCHAR(20) NOT NULL COMMENT '집행 단계 (access/pre_exec/post_exec)',
@@ -1614,6 +1616,8 @@ CREATE TABLE IF NOT EXISTS catalog_ai_agent_hook_events (
     INDEX idx_ai_agent_hook_time (occurred_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 -- 에이전트별 최신순 조회 · 보존 기간 정리
+-- id 는 BIGINT(DEF-AGT-005) — 예전 설치(INT)를 바꾼다. 같은 정의면 그대로 둔다. 처음 바꿀 때는 표를 다시 쓴다.
+ALTER TABLE catalog_ai_agent_hook_events MODIFY COLUMN id BIGINT NOT NULL AUTO_INCREMENT COMMENT 'PK';
 CREATE INDEX IF NOT EXISTS idx_ai_agent_hook_agent_time ON catalog_ai_agent_hook_events(agent_id, occurred_at);
 
 -- ===========================================================================
@@ -2621,7 +2625,7 @@ CREATE TABLE IF NOT EXISTS catalog_mcp_policy_history (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='MCP 배포 승인 정책 저장 이력';
 
 CREATE TABLE IF NOT EXISTS catalog_mcp_audit_events (
-    id INT AUTO_INCREMENT PRIMARY KEY,
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
     deployment_id INT NOT NULL,
     ts DATETIME NOT NULL,
     session_id VARCHAR(200),
@@ -2646,6 +2650,8 @@ CREATE TABLE IF NOT EXISTS catalog_mcp_audit_events (
     CONSTRAINT fk_mcp_audit_tool FOREIGN KEY (tool_id) REFERENCES catalog_mcp_server_tools(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='MCP 변경 도구 호출 감사 이벤트';
 -- 배포 조건 없는 최신순 목록(통제 현황 최근 호출 · 전체 감사 이벤트)용
+-- id 는 BIGINT(DEF-AGT-005) — 예전 설치(INT)를 바꾼다. 같은 정의면 그대로 둔다. 처음 바꿀 때는 표를 다시 쓴다.
+ALTER TABLE catalog_mcp_audit_events MODIFY COLUMN id BIGINT NOT NULL AUTO_INCREMENT;
 CREATE INDEX IF NOT EXISTS ix_mcp_audit_events_ts_id ON catalog_mcp_audit_events (ts, id);
 
 CREATE TABLE IF NOT EXISTS catalog_mcp_server_versions (

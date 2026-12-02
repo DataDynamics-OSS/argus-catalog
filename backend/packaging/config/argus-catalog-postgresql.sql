@@ -1561,7 +1561,7 @@ CREATE TABLE IF NOT EXISTS catalog_ai_agent_evals (
 CREATE INDEX IF NOT EXISTS idx_ai_agent_evals_agent ON catalog_ai_agent_evals(agent_id);
 
 CREATE TABLE IF NOT EXISTS catalog_ai_agent_invocation_log (
-    id SERIAL PRIMARY KEY,
+    id BIGSERIAL PRIMARY KEY,
     agent_id INT NOT NULL REFERENCES catalog_ai_agents(id) ON DELETE CASCADE,
     invoked_at TIMESTAMPTZ DEFAULT now(),
     consumer VARCHAR(200),
@@ -1573,6 +1573,11 @@ CREATE TABLE IF NOT EXISTS catalog_ai_agent_invocation_log (
     cost NUMERIC(12, 6),
     session_id VARCHAR(200)
 );
+-- id 는 BIGINT — 계속 쌓이는 기록이라 32비트 번호는 초당 수백 건이면 몇 달 만에 바닥난다(DEF-AGT-005).
+-- 예전 설치(SERIAL)는 아래 두 문장이 바꾼다. 이미 BIGINT 면 아무 일도 하지 않는다. 처음 바꿀 때는 표를 다시 쓰므로
+-- 행이 많으면 그동안 수집이 기다린다(백만 행에 수 초~수십 초) — 업그레이드는 수집을 멈춘 시간에 한다.
+ALTER TABLE catalog_ai_agent_invocation_log ALTER COLUMN id TYPE BIGINT;
+ALTER SEQUENCE IF EXISTS catalog_ai_agent_invocation_log_id_seq AS BIGINT;
 CREATE INDEX IF NOT EXISTS idx_ai_agent_invlog_agent ON catalog_ai_agent_invocation_log(agent_id);
 CREATE INDEX IF NOT EXISTS idx_ai_agent_invlog_time ON catalog_ai_agent_invocation_log(invoked_at);
 -- 보존 기간 정리(에이전트별 오래된 행)
@@ -1639,7 +1644,7 @@ COMMENT ON TABLE catalog_ai_agent_invocation_log IS '에이전트 호출 미터�
 -- ---- AI Agent 집행 훅 이벤트 (Phase 3 연동 인터페이스) ----
 
 CREATE TABLE IF NOT EXISTS catalog_ai_agent_hook_events (
-    id SERIAL PRIMARY KEY,
+    id BIGSERIAL PRIMARY KEY,
     agent_id INT NOT NULL REFERENCES catalog_ai_agents(id) ON DELETE CASCADE,
     occurred_at TIMESTAMPTZ DEFAULT now(),
     stage VARCHAR(20) NOT NULL,
@@ -1652,6 +1657,11 @@ CREATE TABLE IF NOT EXISTS catalog_ai_agent_hook_events (
     consumer VARCHAR(200),
     event_metadata JSONB
 );
+-- id 는 BIGINT — 계속 쌓이는 기록이라 32비트 번호는 초당 수백 건이면 몇 달 만에 바닥난다(DEF-AGT-005).
+-- 예전 설치(SERIAL)는 아래 두 문장이 바꾼다. 이미 BIGINT 면 아무 일도 하지 않는다. 처음 바꿀 때는 표를 다시 쓰므로
+-- 행이 많으면 그동안 수집이 기다린다(백만 행에 수 초~수십 초) — 업그레이드는 수집을 멈춘 시간에 한다.
+ALTER TABLE catalog_ai_agent_hook_events ALTER COLUMN id TYPE BIGINT;
+ALTER SEQUENCE IF EXISTS catalog_ai_agent_hook_events_id_seq AS BIGINT;
 CREATE INDEX IF NOT EXISTS idx_ai_agent_hook_agent ON catalog_ai_agent_hook_events(agent_id);
 CREATE INDEX IF NOT EXISTS idx_ai_agent_hook_time ON catalog_ai_agent_hook_events(occurred_at);
 -- 에이전트별 최신순 조회 · 보존 기간 정리
@@ -3795,7 +3805,7 @@ CREATE TABLE IF NOT EXISTS catalog_mcp_policy_history (
 CREATE INDEX IF NOT EXISTS ix_mcp_policy_history_deployment ON catalog_mcp_policy_history (deployment_id);
 
 CREATE TABLE IF NOT EXISTS catalog_mcp_audit_events (
-    id SERIAL PRIMARY KEY,
+    id BIGSERIAL PRIMARY KEY,
     deployment_id INT NOT NULL REFERENCES catalog_mcp_deployments(id) ON DELETE CASCADE,
     ts TIMESTAMPTZ NOT NULL,
     session_id VARCHAR(200),
@@ -3816,6 +3826,11 @@ CREATE TABLE IF NOT EXISTS catalog_mcp_audit_events (
     received_at TIMESTAMPTZ DEFAULT now(),
     CONSTRAINT uq_mcp_audit_event UNIQUE (deployment_id, event_hash)
 );
+-- id 는 BIGINT — 계속 쌓이는 기록이라 32비트 번호는 초당 수백 건이면 몇 달 만에 바닥난다(DEF-AGT-005).
+-- 예전 설치(SERIAL)는 아래 두 문장이 바꾼다. 이미 BIGINT 면 아무 일도 하지 않는다. 처음 바꿀 때는 표를 다시 쓰므로
+-- 행이 많으면 그동안 수집이 기다린다(백만 행에 수 초~수십 초) — 업그레이드는 수집을 멈춘 시간에 한다.
+ALTER TABLE catalog_mcp_audit_events ALTER COLUMN id TYPE BIGINT;
+ALTER SEQUENCE IF EXISTS catalog_mcp_audit_events_id_seq AS BIGINT;
 CREATE INDEX IF NOT EXISTS ix_mcp_audit_events_ts ON catalog_mcp_audit_events (deployment_id, ts);
 -- 배포 조건 없는 최신순 목록(통제 현황 최근 호출 · 전체 감사 이벤트)용
 CREATE INDEX IF NOT EXISTS ix_mcp_audit_events_ts_id ON catalog_mcp_audit_events (ts, id);

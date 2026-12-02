@@ -4,7 +4,7 @@
 
     <groupId>io.datadynamics.argus.catalog.collector</groupId>
     <artifactId>starrocks-audit-plugin</artifactId>
-    <version>1.0.0</version>
+    <version>1.0.1</version>
     <packaging>jar</packaging>
     <name>StarRocks Query Audit Plugin</name>
     <description>StarRocks AuditPlugin that captures query events and sends them to Argus Catalog via HTTP</description>

@@ -290,6 +290,15 @@ class Settings:
             _get_nested("agents", "telemetry_rate_limit", "per_second", 0) or 0)
         # 순간 허용량(토큰 버킷 크기) — 0 이면 per_second 의 2배
         self.agent_telemetry_rate_burst: int = int(_get_nested("agents", "telemetry_rate_limit", "burst", 0) or 0)
+        # 보존 기간(log_retention_days)을 정하지 않은 에이전트의 호출 원장·집행 훅 이벤트 보존 기간(일) — 0 이면 지우지 않는다.
+        # 에이전트에 값이 있으면 그 값이 우선한다(TODO-AGT-003).
+        self.agent_log_retention_days: int = max(0, int(_get("agents", "log_retention_days", 365) or 0))
+        # 텔레메트리 수집(invocations·hook-events)이 한 프로세스에서 동시에 처리하는 요청 수 상한 — DB 연결 풀을 수집이
+        # 다 써서 정책 받기가 실패하지 않게 한다(DEF-AGT-006). 0 이면 풀 크기(size + max_overflow)의 3/4 로 정한다. 음수면 끔.
+        self.agent_telemetry_max_concurrent: int = int(_get_nested("agents", "telemetry_admission", "max_concurrent", 0) or 0)
+        # 빈 자리를 기다리는 최대 시간(초) — 넘으면 503 + Retry-After
+        self.agent_telemetry_queue_timeout: float = float(
+            _get_nested("agents", "telemetry_admission", "queue_timeout_seconds", 2) or 0)
 
 
 def init_settings(

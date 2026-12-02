@@ -182,7 +182,7 @@ async def test_purge_respects_retention_and_keeps_rollup(api):
         old = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=40)
         await db.execute(update(AIAgentInvocationLog).values(invoked_at=old))
         await db.commit()
-        assert await metering.purge_expired_logs(db) == 0  # 보존 기간 미설정 — 지우지 않는다
+        assert await metering.purge_expired_logs(db) == 0  # 보존 기간 미설정 — 기본값(365일) 안이라 지우지 않는다
         await db.execute(update(AIAgent).where(AIAgent.id == agent.id).values(log_retention_days=30))
         await db.commit()
         assert await metering.purge_expired_logs(db) == 2

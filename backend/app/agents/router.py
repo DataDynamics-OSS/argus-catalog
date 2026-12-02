@@ -57,13 +57,15 @@ from app.agents.schemas import (
     AIAgentVersionCreate,
     AIAgentVersionResponse,
     HookEventIngest,
+    HookEventIngestResponse,
     HookEventResponse,
     PaginatedAIAgentDiscoveries,
     PaginatedAIAgents,
+    merge_ignored_fields,
 )
 from app.core.auth import AdminUser, CurrentUser, OptionalUser, PermissionDenied, TokenUser
 from app.core.database import get_session
-from app.core.rate_limit import check_telemetry_rate
+from app.core.rate_limit import check_telemetry_rate, telemetry_slot
 from app.permissions.router import check_feature, require_feature
 
 logger = logging.getLogger(__name__)
@@ -753,7 +755,15 @@ async def add_ai_agent_eval(current: CurrentUser,
 # ---------------------------------------------------------------------------
 
 
-@router.post("/{name}/invocations")
+def _ingest_result(result: dict, ignored: list[str]) -> dict:
+    """수집 응답 — 스키마에 없어 저장하지 않은 필드가 있으면 ``ignored_fields`` 로 알린다(DEF-AGT-007)."""
+    if ignored:
+        logger.debug("수집 본문의 모르는 필드 무시: %s", ignored)
+        result["ignored_fields"] = ignored
+    return result
+
+
+@router.post("/{name}/invocations", dependencies=[Depends(telemetry_slot)])
 async def ingest_ai_agent_invocation(
     _caller: CurrentUser, name: str, req: AIAgentInvocationIngest, session: AsyncSession = Depends(get_session)
 ):
@@ -765,10 +775,10 @@ async def ingest_ai_agent_invocation(
         # 카탈로그에 없는 에이전트 — 응답은 404 그대로, 이름은 '미등록 에이전트'로 기록
         await discovery.record(session, name, "invocation", _caller.username, req.consumer)
         raise HTTPException(status_code=404, detail=_NOT_FOUND.format(name=name))
-    return {"status": "ok"}
+    return _ingest_result({"status": "ok"}, req.ignored_fields)
 
 
-@router.post("/{name}/invocations/batch")
+@router.post("/{name}/invocations/batch", dependencies=[Depends(telemetry_slot)])
 async def ingest_ai_agent_invocation_batch(
     _caller: CurrentUser, name: str, req: AIAgentInvocationBatch, session: AsyncSession = Depends(get_session)
 ):
@@ -780,7 +790,7 @@ async def ingest_ai_agent_invocation_batch(
     if count is None:
         await discovery.record(session, name, "invocation", _caller.username, req.items[0].consumer)
         raise HTTPException(status_code=404, detail=_NOT_FOUND.format(name=name))
-    return {"status": "ok", "count": count}
+    return _ingest_result({"status": "ok", "count": count}, merge_ignored_fields(req.items))
 
 
 @router.get("/{name}/metering", response_model=AIAgentMeteringResponse)
@@ -848,7 +858,8 @@ async def get_ai_agent_policy(name: str, request: Request, session: AsyncSession
     return Response(content=cached.body, media_type="application/json", headers=headers)
 
 
-@router.post("/{name}/hook-events", response_model=HookEventResponse)
+@router.post("/{name}/hook-events", response_model=HookEventIngestResponse, response_model_exclude_unset=True,
+             dependencies=[Depends(telemetry_slot)])
 async def ingest_ai_agent_hook_event(
     _caller: CurrentUser, name: str, req: HookEventIngest, session: AsyncSession = Depends(get_session)
 ):
@@ -860,6 +871,9 @@ async def ingest_ai_agent_hook_event(
     if not ev:
         await discovery.record(session, name, "hook_event", _caller.username, req.consumer)
         raise HTTPException(status_code=404, detail=_NOT_FOUND.format(name=name))
+    if req.ignored_fields:
+        logger.debug("훅 이벤트의 모르는 필드 무시: %s %s", name, req.ignored_fields)
+        ev.ignored_fields = req.ignored_fields
     return ev
 
 

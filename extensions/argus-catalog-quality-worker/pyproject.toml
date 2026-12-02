@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "argus-catalog-quality-worker"
-version = "1.0.0"
+version = "1.0.1"
 description = "Data quality worker for Argus Catalog (runs quality checks on Trino or directly on source databases)"
 license = {text = "Apache-2.0"}
 authors = [{name = "Data Dynamics Inc."}]

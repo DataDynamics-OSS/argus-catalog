@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "argus-catalog-metadata-sync"
-version = "1.0.0"
+version = "1.0.1"
 description = "Metadata synchronization service for Argus Catalog"
 license = {text = "Apache-2.0"}
 authors = [{name = "Data Dynamics Inc."}]

@@ -698,7 +698,35 @@ class AIAgentEvalResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-class AIAgentInvocationIngest(BaseModel):
+class ReportsIgnoredFields(BaseModel):
+    """수집 본문에서 스키마에 없는 필드 이름을 모아 둔다(DEF-AGT-007).
+
+    모르는 필드는 예전처럼 저장하지 않지만, 응답 ``ignored_fields`` 로 알려 보낸 쪽이 저장된 줄 알지 않게 한다.
+    런타임이 새 버전 필드를 먼저 보내도 수집이 끊기지 않도록 422 로 거절하지는 않는다.
+    """
+
+    ignored_fields: list[str] = Field(default_factory=list, exclude=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _collect_ignored_fields(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        known = set(cls.model_fields)
+        for f in cls.model_fields.values():
+            if f.alias:
+                known.add(f.alias)
+        unknown = sorted(str(k) for k in data if k not in known)
+        # 이름만 최대 50개 · 100자까지 — 응답이 본문 크기에 끌려가지 않게
+        return {**{k: v for k, v in data.items() if k in known}, "ignored_fields": [k[:100] for k in unknown[:50]]}
+
+
+def merge_ignored_fields(items: list[ReportsIgnoredFields]) -> list[str]:
+    """여러 건에서 무시된 필드 이름을 합친다(정렬 · 중복 제거)."""
+    return sorted({k for it in items for k in it.ignored_fields})
+
+
+class AIAgentInvocationIngest(ReportsIgnoredFields):
     """외부 런타임이 호출마다 push 하는 텔레메트리."""
 
     status: str = Field("success", max_length=20)  # success / error
@@ -914,7 +942,7 @@ class AIAgentPolicyBundle(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-class HookEventIngest(BaseModel):
+class HookEventIngest(ReportsIgnoredFields):
     """외부 런타임의 3-단계 인라인 훅이 집행 결과를 보고하는 페이로드."""
 
     # 집행 단계 — 접근 판정 / 실행 전 / 실행 후. 그 밖의 값은 422.
@@ -944,3 +972,9 @@ class HookEventResponse(BaseModel):
     metadata: dict[str, Any] | None = Field(default=None, alias="event_metadata")
 
     model_config = {"from_attributes": True, "populate_by_name": True}
+
+
+class HookEventIngestResponse(HookEventResponse):
+    """훅 이벤트 수집 응답 — 저장하지 않은(스키마에 없는) 필드가 있으면 그 이름을 함께 알린다."""
+
+    ignored_fields: list[str] | None = None

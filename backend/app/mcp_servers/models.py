@@ -47,7 +47,7 @@ from sqlalchemy import (
 )
 from sqlalchemy import inspect as sa_inspect
 
-from app.core.database import Base
+from app.core.database import BIG_ID, Base
 
 # ---------------------------------------------------------------------------
 # 정의
@@ -491,7 +491,7 @@ class McpAuditEvent(Base):
         Index("ix_mcp_audit_events_ts_id", "ts", "id"),
     )
 
-    id = Column(Integer, primary_key=True, autoincrement=True)
+    id = Column(BIG_ID, primary_key=True, autoincrement=True)
     deployment_id = Column(
         Integer, ForeignKey("catalog_mcp_deployments.id", ondelete="CASCADE"), nullable=False
     )

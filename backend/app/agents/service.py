@@ -72,6 +72,7 @@ from app.agents.schemas import (
     AIAgentVersionResponse,
     DataPoint,
     HookEventIngest,
+    HookEventIngestResponse,
     HookEventResponse,
     NameCount,
     PaginatedAIAgents,
@@ -1297,7 +1298,7 @@ async def get_policy_bundle(session: AsyncSession, name: str) -> AIAgentPolicyBu
 
 async def ingest_hook_event(
     session: AsyncSession, name: str, req: HookEventIngest
-) -> HookEventResponse | None:
+) -> HookEventIngestResponse | None:
     """외부 런타임의 인라인 훅이 보고한 집행 이벤트를 감사 기록으로 적재한다.
 
     에이전트 id 조회 한 번 + INSERT 한 번. 발생 시각은 여기서 정해 넣으므로 다시 읽지 않는다.
@@ -1311,7 +1312,7 @@ async def ingest_hook_event(
                           occurred_at=_dt.datetime.now(_dt.timezone.utc), **data)
     session.add(ev)
     await session.flush()
-    resp = HookEventResponse.model_validate(ev)
+    resp = HookEventIngestResponse.model_validate(ev)
     await session.commit()
     logger.debug(
         "AIAgent 훅 이벤트: agent=%s stage=%s decision=%s policy=%s",
@@ -1323,34 +1324,14 @@ async def ingest_hook_event(
     return resp
 
 
-async def purge_expired_hook_events(session: AsyncSession, batch: int = 5000) -> int:
-    """에이전트의 ``log_retention_days`` 가 지난 집행 훅 이벤트를 지운다(TODO-AGT-002). 지운 건수. 커밋 포함.
+async def purge_expired_hook_events(session: AsyncSession, batch: int = 5000, default_days: int | None = None) -> int:
+    """보존 기간이 지난 집행 훅 이벤트를 지운다(TODO-AGT-002 · TODO-AGT-003). 지운 건수. 커밋 포함.
 
-    ``log_retention_days`` 는 "호출·판단 로그 보존 기간"이라 호출 원장(``metering.purge_expired_logs``)과 같은 기준을 쓴다.
-    값이 없는 에이전트의 기록은 지우지 않는다. ``batch`` 건씩 지우고 묶음마다 커밋한다(잠금을 짧게).
-    미터링 갱신 작업(``metering.run_once``)이 보존 정리 회차(1시간마다)에 같은 작업 잠금 안에서 부른다.
+    ``log_retention_days`` 는 "호출·판단 로그 보존 기간"이라 호출 원장(``metering.purge_expired_logs``)과 같은 기준을 쓴다 —
+    에이전트의 값, 없으면 설정 ``agents.log_retention_days``(기본 365일, 0 = 지우지 않음). ``batch`` 건씩 지우고 묶음마다
+    커밋한다. 미터링 갱신 작업(``metering.run_once``)이 보존 정리 회차(1시간마다)에 같은 작업 잠금 안에서 부른다.
     """
-    import asyncio
-
-    agents = (await session.execute(
-        select(AIAgent.id, AIAgent.log_retention_days).where(AIAgent.log_retention_days > 0)
-    )).all()
-    now = _dt.datetime.now(_dt.timezone.utc)
-    removed = 0
-    for agent_id, days in agents:
-        cutoff = now - _dt.timedelta(days=int(days))
-        while True:
-            ids = list((await session.execute(
-                select(AIAgentHookEvent.id)
-                .where(AIAgentHookEvent.agent_id == agent_id, AIAgentHookEvent.occurred_at < cutoff)
-                .limit(batch)
-            )).scalars().all())
-            if not ids:
-                break
-            await session.execute(sa_delete(AIAgentHookEvent).where(AIAgentHookEvent.id.in_(ids)))
-            await session.commit()
-            removed += len(ids)
-            await asyncio.sleep(0)
+    removed = await metering.purge_expired_rows(session, AIAgentHookEvent, AIAgentHookEvent.occurred_at, batch, default_days)
     if removed:
         logger.info("보존 기간이 지난 집행 훅 이벤트 삭제: %d건", removed)
     return removed

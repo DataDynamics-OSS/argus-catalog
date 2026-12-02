@@ -11,8 +11,8 @@
 - 에이전트 관측 캐시 컬럼(usage_count·latency_p50/p95·error_rate·avg_token_usage·reputation_score·last_invoked_at):
   백그라운드 작업(``metering_loop``)이 ``refresh_seconds`` 마다 바뀐 에이전트만 갱신한다. 그만큼 늦게 반영된다.
 - 옛 원장 일괄 집계(``backfill_step``): 업그레이드 때 DDL 이 기록한 원장 위치까지 한 번 누적 표로 옮긴다.
-- 보존 기간(``purge_expired_logs``): 에이전트의 ``log_retention_days`` 가 지난 원장 행을 지운다(누적 표는 남는다).
-  같은 회차에 집행 훅 이벤트도 같은 기준으로 지운다(``service.purge_expired_hook_events``).
+- 보존 기간(``purge_expired_logs``): 에이전트의 ``log_retention_days``(없으면 설정 ``agents.log_retention_days``)가 지난
+  원장 행을 지운다(누적 표는 남는다). 같은 회차에 집행 훅 이벤트도 같은 기준으로 지운다(``service.purge_expired_hook_events``).
 
 관측 캐시 갱신은 ``updated_at`` 을 건드리지 않는다 — ``updated_at`` 은 정책 버전(``policy_version``)이라 호출 기록이
 들어올 때마다 정책 버전·ETag 가 바뀌던 문제도 함께 없앴다.
@@ -436,34 +436,57 @@ async def backfill_pending(session: AsyncSession) -> bool:
     return (await _get_state(session, STATE_BACKFILL_DONE) or 0) < upto
 
 
-async def purge_expired_logs(session: AsyncSession, batch: int = 5000) -> int:
-    """``log_retention_days`` 가 지난 원장 행을 지운다(누적 표는 남긴다). 지운 건수. 커밋 포함.
+def default_retention_days() -> int:
+    """보존 기간을 정하지 않은 에이전트에 쓰는 기본값(설정 ``agents.log_retention_days``, 0 이면 지우지 않는다)."""
+    from app.core.config import settings
 
+    return max(0, int(getattr(settings, "agent_log_retention_days", 0) or 0))
+
+
+async def purge_expired_rows(session: AsyncSession, model, time_col, batch: int = 5000,
+                             default_days: int | None = None) -> int:
+    """에이전트별 기록 표(``model`` — ``agent_id`` · ``id`` 와 시각 컬럼 ``time_col``)에서 보존 기간이 지난 행을 지운다.
+
+    에이전트에 ``log_retention_days`` 가 있으면 그 값, 없으면 ``default_days``(None 이면 설정값)를 쓴다. 기본값이 0 이면
+    값이 없는 에이전트의 기록은 지우지 않는다. ``batch`` 건씩 지우고 묶음마다 커밋한다(잠금을 짧게). 지운 건수.
+    """
+    if default_days is None:
+        default_days = default_retention_days()
+    now = _dt.datetime.now(_dt.timezone.utc)
+    removed = 0
+
+    async def _drain(*conds) -> None:
+        nonlocal removed
+        while True:
+            ids = list((await session.execute(select(model.id).where(*conds).limit(batch))).scalars().all())
+            if not ids:
+                return
+            await session.execute(delete(model).where(model.id.in_(ids)))
+            await session.commit()
+            removed += len(ids)
+            await asyncio.sleep(0)
+
+    agents = (await session.execute(
+        select(AIAgent.id, AIAgent.log_retention_days).where(AIAgent.log_retention_days > 0)
+    )).all()
+    for agent_id, days in agents:
+        await _drain(model.agent_id == agent_id, time_col < now - _dt.timedelta(days=int(days)))
+    if default_days > 0:
+        # 값이 없는 에이전트는 한꺼번에 — 에이전트 수만큼 쿼리를 내지 않는다
+        unset = select(AIAgent.id).where((AIAgent.log_retention_days.is_(None)) | (AIAgent.log_retention_days <= 0))
+        await _drain(time_col < now - _dt.timedelta(days=default_days), model.agent_id.in_(unset))
+    return removed
+
+
+async def purge_expired_logs(session: AsyncSession, batch: int = 5000, default_days: int | None = None) -> int:
+    """보존 기간이 지난 원장 행을 지운다(누적 표는 남긴다). 지운 건수. 커밋 포함.
+
+    기간은 에이전트의 ``log_retention_days``, 없으면 설정 ``agents.log_retention_days``(기본 365일, 0 = 지우지 않음).
     일괄 집계가 남아 있으면 지우지 않는다(아직 옮기지 않은 행을 잃지 않게).
     """
     if await backfill_pending(session):
         return 0
-    agents = (await session.execute(
-        select(AIAgent.id, AIAgent.log_retention_days).where(AIAgent.log_retention_days.is_not(None))
-    )).all()
-    now = _dt.datetime.now(_dt.timezone.utc)
-    removed = 0
-    for agent_id, days in agents:
-        if not days or days <= 0:
-            continue
-        cutoff = now - _dt.timedelta(days=int(days))
-        while True:
-            ids = list((await session.execute(
-                select(AIAgentInvocationLog.id)
-                .where(AIAgentInvocationLog.agent_id == agent_id, AIAgentInvocationLog.invoked_at < cutoff)
-                .limit(batch)
-            )).scalars().all())
-            if not ids:
-                break
-            await session.execute(delete(AIAgentInvocationLog).where(AIAgentInvocationLog.id.in_(ids)))
-            await session.commit()
-            removed += len(ids)
-            await asyncio.sleep(0)
+    removed = await purge_expired_rows(session, AIAgentInvocationLog, AIAgentInvocationLog.invoked_at, batch, default_days)
     if removed:
         logger.info("보존 기간이 지난 호출 기록 삭제: %d건", removed)
     return removed

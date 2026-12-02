@@ -210,9 +210,12 @@ async def current_epoch(session: AsyncSession) -> int | None:
         from app.agents.models import PolicyEpoch
 
         return await session.scalar(select(PolicyEpoch.epoch).where(PolicyEpoch.id == 1))
-    except Exception as e:  # noqa: BLE001 — DDL 미적용 등: 캐시 없이 매번 조립
-        logger.debug("정책 세대 읽기 실패 — 캐시 없이 조립: %s", e)
-        await session.rollback()
+    except Exception as e:  # noqa: BLE001 — DDL 미적용 · DB 과부하: 수명 안의 캐시가 있으면 그것으로, 없으면 조립
+        logger.debug("정책 세대 읽기 실패: %s", e)
+        try:
+            await session.rollback()
+        except Exception:  # noqa: BLE001 — 연결을 얻지 못한 세션
+            pass
         return None
 
 
@@ -235,9 +238,13 @@ async def _build(session: AsyncSession, name: str, epoch: int | None) -> CachedB
 async def get_bundle(session: AsyncSession, name: str) -> CachedBundle | None:
     """에이전트 정책 번들(본문·ETag). 에이전트가 없으면 None."""
     epoch = await current_epoch(session)
-    if epoch is None:
-        return await _build(session, name, None)
     hit = _cache.get(name)
+    if epoch is None:
+        # 세대를 읽지 못했다(DB 과부하 · 연결 풀 대기 초과 등). 수명 안의 번들이 있으면 그것으로 답한다 — 통제 경로인
+        # 정책 받기는 DB 가 잠깐 막혀도 계속 돌아야 한다(DEF-AGT-006). 세대 표가 없는 설치는 캐시에 넣지 않으므로 늘 조립한다.
+        if hit is not None and time.monotonic() - hit.built_at < MAX_AGE_SECONDS:
+            return hit
+        return await _build(session, name, None)
     if hit is not None and hit.epoch == epoch and time.monotonic() - hit.built_at < MAX_AGE_SECONDS:
         _cache.move_to_end(name)
         return hit

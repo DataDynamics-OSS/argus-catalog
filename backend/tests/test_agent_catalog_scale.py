@@ -236,7 +236,7 @@ async def test_hook_event_ingest_and_retention_purge():
     factory = await _factory()
     async with factory() as db:
         db.add(_agent(1, log_retention_days=30))
-        db.add(_agent(2))  # 보존 기간 없음 — 지우지 않는다
+        db.add(_agent(2))  # 보존 기간 없음 — 기본값(365일) 안이라 지우지 않는다
         await db.commit()
         ev = await service.ingest_hook_event(db, "ag-001", s.HookEventIngest(stage="access", decision="deny"))
         assert ev.id and ev.occurred_at and ev.decision == "deny"
