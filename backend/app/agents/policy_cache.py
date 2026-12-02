@@ -153,6 +153,7 @@ def _before_commit(session: Session) -> None:
         session.flush()
     if not session.info.pop("_policy_dirty", False):
         return
+    session.info["_sender_dirty"] = True  # 커밋 뒤 수집 권한 캐시를 비운다(_after_commit)
     try:
         conn = session.connection()
         if _epoch_table_exists(conn):
@@ -161,8 +162,17 @@ def _before_commit(session: Session) -> None:
         logger.warning("정책 세대 올리기 실패 — 캐시 수명(%ss) 안에 반영됨: %s", MAX_AGE_SECONDS, e)
 
 
+def _after_commit(session: Session) -> None:
+    """에이전트 · MCP 정책이 바뀐 커밋 뒤 이 프로세스의 수집 권한 캐시를 비운다(소유자 변경 · 삭제를 바로 반영)."""
+    if session.info.pop("_sender_dirty", False):
+        from app.agents import sender_cache
+
+        sender_cache.clear()
+
+
 def _after_rollback(session: Session, *args) -> None:
     session.info.pop("_policy_dirty", None)
+    session.info.pop("_sender_dirty", None)
 
 
 _installed = False
@@ -176,6 +186,7 @@ def install() -> None:
     event.listen(Session, "before_flush", _before_flush)
     event.listen(Session, "do_orm_execute", _do_orm_execute)
     event.listen(Session, "before_commit", _before_commit)
+    event.listen(Session, "after_commit", _after_commit)
     event.listen(Session, "after_rollback", _after_rollback)
     _installed = True
 

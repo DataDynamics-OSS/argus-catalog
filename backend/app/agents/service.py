@@ -1025,13 +1025,17 @@ async def _recompute_reputation(session: AsyncSession, agent: AIAgent) -> None:
     logger.debug("평판 재계산: agent=%s eval_avg=%s score=%s", agent.name, eval_avg, score)
 
 
-async def ingest_invocations(session: AsyncSession, name: str, items: list[AIAgentInvocationIngest]) -> int | None:
+async def ingest_invocations(
+    session: AsyncSession, name: str, items: list[AIAgentInvocationIngest], agent_id: int | None = None
+) -> int | None:
     """호출 텔레메트리 여러 건을 적재한다. 에이전트가 없으면 None(라우터가 발견 기록에 남기고 404).
 
     원장에 넣고 일 단위 누적 표에 더하기만 한다 — 원장 크기와 무관하게 일정한 비용이다(``app.agents.metering``).
     에이전트 관측 캐시 컬럼(usage_count·p95·오류율·평판)은 백그라운드 갱신 작업이 반영한다.
+    ``agent_id`` 는 호출한 쪽이 이미 확인한 id — 주면 다시 조회하지 않는다(TODO-AGT-005).
     """
-    agent_id = await session.scalar(select(AIAgent.id).where(AIAgent.name == name))
+    if agent_id is None:
+        agent_id = await session.scalar(select(AIAgent.id).where(AIAgent.name == name))
     if agent_id is None:
         return None
     n = await metering.record_invocations(session, agent_id, items)
@@ -1040,9 +1044,11 @@ async def ingest_invocations(session: AsyncSession, name: str, items: list[AIAge
     return n
 
 
-async def ingest_invocation(session: AsyncSession, name: str, req: AIAgentInvocationIngest) -> bool:
+async def ingest_invocation(
+    session: AsyncSession, name: str, req: AIAgentInvocationIngest, agent_id: int | None = None
+) -> bool:
     """호출 텔레메트리 한 건을 적재한다. 에이전트가 없으면 False."""
-    return await ingest_invocations(session, name, [req]) is not None
+    return await ingest_invocations(session, name, [req], agent_id=agent_id) is not None
 
 
 async def refresh_observed_metrics(session: AsyncSession, name: str | None = None) -> int:
@@ -1297,13 +1303,14 @@ async def get_policy_bundle(session: AsyncSession, name: str) -> AIAgentPolicyBu
 
 
 async def ingest_hook_event(
-    session: AsyncSession, name: str, req: HookEventIngest
+    session: AsyncSession, name: str, req: HookEventIngest, agent_id: int | None = None
 ) -> HookEventIngestResponse | None:
     """외부 런타임의 인라인 훅이 보고한 집행 이벤트를 감사 기록으로 적재한다.
 
-    에이전트 id 조회 한 번 + INSERT 한 번. 발생 시각은 여기서 정해 넣으므로 다시 읽지 않는다.
+    에이전트 id 조회 한 번(``agent_id`` 를 받으면 생략, TODO-AGT-005) + INSERT 한 번. 발생 시각은 여기서 정해 넣으므로 다시 읽지 않는다.
     """
-    agent_id = await session.scalar(select(AIAgent.id).where(AIAgent.name == name))
+    if agent_id is None:
+        agent_id = await session.scalar(select(AIAgent.id).where(AIAgent.name == name))
     if agent_id is None:
         return None
     data = req.model_dump()

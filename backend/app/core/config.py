@@ -103,8 +103,10 @@ class Settings:
         self.db_username: str = _get("database", "username", "argus")
         self.db_password: str = _get("database", "password", "argus")
         # 풀 크기는 프로세스마다 — 프로세스 수 × (size + max_overflow) 가 DB max_connections 를 넘지 않게 잡는다.
-        self.db_pool_size: int = int(_get_nested("database", "pool", "size", 20))
-        self.db_pool_max_overflow: int = int(_get_nested("database", "pool", "max_overflow", 20))
+        # 초과분(max_overflow)은 반납될 때 닫히고 다시 필요하면 새로 맺는다 — 부하가 출렁이면 접속 · 인증을 되풀이하므로
+        # 기본은 초과분 없이 size 만 쓴다(TODO-AGT-005). 한 번 늘어난 연결은 recycle 때까지 유지된다.
+        self.db_pool_size: int = int(_get_nested("database", "pool", "size", 40))
+        self.db_pool_max_overflow: int = int(_get_nested("database", "pool", "max_overflow", 0))
         # 풀이 다 찼을 때 연결을 기다리는 최대 시간(초) — 넘으면 요청이 실패한다.
         self.db_pool_timeout: int = int(_get_nested("database", "pool", "timeout", 10))
         self.db_pool_recycle: int = int(_get_nested("database", "pool", "recycle", 3600))
@@ -299,6 +301,8 @@ class Settings:
         # 빈 자리를 기다리는 최대 시간(초) — 넘으면 503 + Retry-After
         self.agent_telemetry_queue_timeout: float = float(
             _get_nested("agents", "telemetry_admission", "queue_timeout_seconds", 2) or 0)
+        # 수집 권한 확인용 에이전트 캐시 수명(초, 프로세스마다). 0 이하면 요청마다 DB 에서 읽는다(TODO-AGT-005).
+        self.agent_telemetry_sender_cache_seconds: float = float(_get("agents", "telemetry_sender_cache_seconds", 5) or 0)
 
 
 def init_settings(

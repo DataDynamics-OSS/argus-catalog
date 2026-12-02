@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "argus-catalog-sqlglot-impala"
-version = "1.0.1"
+version = "1.0.2"
 description = "Impala SQL dialect support for sqlglot — pre-processing and lineage parsing"
 license = {text = "Apache-2.0"}
 authors = [{name = "Data Dynamics Inc."}]

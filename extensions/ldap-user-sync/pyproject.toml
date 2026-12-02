@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ldap-user-sync"
-version = "1.0.1"
+version = "1.0.2"
 description = "OpenLDAP/Active Directory 사용자를 Argus Catalog 와 동기화하는 배치 CLI (추가/비활성화, 부서 포함)"
 license = {text = "Apache-2.0"}
 authors = [{name = "Data Dynamics Inc."}]

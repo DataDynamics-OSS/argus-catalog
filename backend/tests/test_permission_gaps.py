@@ -161,6 +161,8 @@ async def test_mcp_audit_events_owner_or_admin(monkeypatch):
 # ---------------------------------------------------------------------------
 
 async def test_agent_telemetry_sender_must_edit_agent(factory):
+    from sqlalchemy import select
+
     from app.agents.models import AIAgent
     from app.agents.router import _assert_telemetry_sender
 
@@ -168,13 +170,15 @@ async def test_agent_telemetry_sender_must_edit_agent(factory):
         s.add(AIAgent(name="ag", urn="ag.agent", version="0.1.0", status="active",
                       owner_email="Alice@x.io", created_by="carol"))
         await s.commit()
-        assert await _assert_telemetry_sender(s, "unknown", BOB) is False  # 미등록 — 발견 기록으로
+        agent_id = await s.scalar(select(AIAgent.id).where(AIAgent.name == "ag"))
+        assert await _assert_telemetry_sender(s, "unknown", BOB) is None  # 미등록 — 발견 기록으로
         with pytest.raises(HTTPException) as e:
             await _assert_telemetry_sender(s, "ag", BOB)
         assert e.value.status_code == 403
-        assert await _assert_telemetry_sender(s, "ag", ALICE) is True  # 소유자(이메일 대소문자 무시)
-        assert await _assert_telemetry_sender(s, "ag", TokenUser(sub="c", username="carol", roles=["argus-user"]))
-        assert await _assert_telemetry_sender(s, "ag", ADMIN)
+        # 등록된 에이전트면 그 id 를 돌려준다(저장 함수가 다시 조회하지 않게, TODO-AGT-005)
+        assert await _assert_telemetry_sender(s, "ag", ALICE) == agent_id  # 소유자(이메일 대소문자 무시)
+        assert await _assert_telemetry_sender(s, "ag", TokenUser(sub="c", username="carol", roles=["argus-user"])) == agent_id
+        assert await _assert_telemetry_sender(s, "ag", ADMIN) == agent_id
 
 
 # ---------------------------------------------------------------------------

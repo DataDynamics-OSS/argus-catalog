@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "argus-sql-parse"
-version = "1.0.1"
+version = "1.0.2"
 description = "sqlglot 기반 SQL 파싱 — 컬럼 lineage / JOIN 키 관계 추출 (DB·설정 비의존 순수 라이브러리)"
 license = {text = "Apache-2.0"}
 authors = [{name = "Data Dynamics Inc."}]

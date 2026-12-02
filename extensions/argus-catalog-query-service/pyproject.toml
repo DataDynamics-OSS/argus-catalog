@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "argus-catalog-query-service"
-version = "1.0.1"
+version = "1.0.2"
 description = "쿼리 수집(저장 전용) API + 배치(lineage/relationship) 서비스 — query_history 를 읽어 카탈로그에 lineage·관계를 채운다"
 license = {text = "Apache-2.0"}
 authors = [{name = "Data Dynamics Inc."}]

@@ -11,10 +11,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from collections import OrderedDict, deque
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 
 
 class TokenBucketLimiter:
@@ -159,18 +160,75 @@ def reset_telemetry_gate() -> None:
     _gate, _gate_ready = None, False
 
 
-async def telemetry_slot():
-    """FastAPI 의존성 — 텔레메트리 수집 요청 한 건이 처리되는 동안 자리 하나를 쥔다. 자리가 없으면 503."""
+# 수집 경로 — ``POST /api/v1/ai-agents/{name}/hook-events`` · ``/invocations`` · ``/invocations/batch``
+_INGEST_PREFIX = "/api/v1/ai-agents/"
+_INGEST_TAILS = frozenset({"hook-events", "invocations", "invocations/batch"})
+# 미들웨어가 자리를 이미 쥐었다는 표시(ASGI scope). 있으면 라우트 의존성 ``telemetry_slot`` 은 다시 잡지 않는다.
+SLOT_SCOPE_KEY = "argus.telemetry_slot"
+_REJECT_DETAIL = "텔레메트리 수집이 밀려 있습니다. 잠시 뒤 다시 보내거나 묶음 수집(invocations/batch)을 쓰세요."
+_REJECT_BODY = json.dumps({"detail": _REJECT_DETAIL}, ensure_ascii=False).encode()
+_REJECT_HEADERS = [
+    (b"content-type", b"application/json"),
+    (b"content-length", str(len(_REJECT_BODY)).encode()),
+    (b"retry-after", b"1"),
+]
+
+
+def is_telemetry_ingest(method: str, path: str) -> bool:
+    """동시 처리 상한을 거치는 수집 요청인지."""
+    if method != "POST" or not path.startswith(_INGEST_PREFIX):
+        return False
+    name, _, tail = path[len(_INGEST_PREFIX):].partition("/")
+    return bool(name) and tail in _INGEST_TAILS
+
+
+class TelemetryAdmissionMiddleware:
+    """수집 요청의 동시 처리 상한을 요청 처리 맨 앞에서 적용한다(순수 ASGI, TODO-AGT-005 · TODO-AGT-004).
+
+    상한이 라우트 의존성에만 있을 때는 거절할 요청도 경로 찾기 · 로그인 게이트 · 인증 · DB 세션 생성을 다 거친 뒤에야
+    503 을 받았다 — 부하가 용량을 크게 넘으면 거절에 CPU 를 써서 저장량이 줄었다(design/perf-improvement-phase1.md).
+    여기서는 메서드와 경로만 보고 자리를 잡는다. 자리를 얻지 못하면 바로 503 + ``Retry-After: 1``.
+
+    **인증보다 앞이다** — 수집이 밀려 있을 때는 인증되지 않은 수집 요청도 401 이 아니라 503 을 받는다(본문은 고정 문구).
+    """
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http" or not is_telemetry_ingest(scope["method"], scope["path"]):
+            await self.app(scope, receive, send)
+            return
+        gate = telemetry_gate()
+        if gate is None:
+            await self.app(scope, receive, send)
+            return
+        if not await gate.acquire():
+            await send({"type": "http.response.start", "status": 503, "headers": _REJECT_HEADERS})
+            await send({"type": "http.response.body", "body": _REJECT_BODY})
+            return
+        scope[SLOT_SCOPE_KEY] = True
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            gate.release()
+
+
+async def telemetry_slot(request: Request):
+    """FastAPI 의존성 — 텔레메트리 수집 요청 한 건이 처리되는 동안 자리 하나를 쥔다. 자리가 없으면 503.
+
+    ``TelemetryAdmissionMiddleware`` 가 이미 자리를 쥔 요청이면 아무것도 하지 않는다. 미들웨어 없이 라우터만 쓰는
+    앱(테스트 · 임베드)에서는 여기서 상한을 건다.
+    """
+    if request.scope.get(SLOT_SCOPE_KEY):
+        yield
+        return
     gate = telemetry_gate()
     if gate is None:
         yield
         return
     if not await gate.acquire():
-        raise HTTPException(
-            status_code=503,
-            detail="텔레메트리 수집이 밀려 있습니다. 잠시 뒤 다시 보내거나 묶음 수집(invocations/batch)을 쓰세요.",
-            headers={"Retry-After": "1"},
-        )
+        raise HTTPException(status_code=503, detail=_REJECT_DETAIL, headers={"Retry-After": "1"})
     try:
         yield
     finally:

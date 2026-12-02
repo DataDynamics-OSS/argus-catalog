@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "argus-catalog-python-source-analyzer"
-version = "1.0.1"
+version = "1.0.2"
 description = "Python source code analyzer for extracting ORM/DB table mappings"
 license = {text = "Apache-2.0"}
 authors = [{name = "Data Dynamics Inc."}]

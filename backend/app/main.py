@@ -54,6 +54,7 @@ from app.core.database import (
 )
 from app.core.logging import setup_logging
 from app.core.password_gate import PasswordChangeGateMiddleware
+from app.core.rate_limit import TelemetryAdmissionMiddleware
 from app.core.secrets import check_required_secrets
 from app.core.security import SecurityHeadersMiddleware
 from app.external.router import router as external_router
@@ -329,13 +330,16 @@ app = FastAPI(
 )
 
 # 미들웨어는 모두 순수 ASGI(TODO-086) — BaseHTTPMiddleware 는 요청마다 태스크·스트림을 만들어 비싸다.
-# 나중에 추가한 것이 바깥이다: CORS → 보안 헤더 → 로그인 게이트 → 요청자 IP → 비밀번호 변경 게이트 → 라우터.
+# 나중에 추가한 것이 바깥이다: CORS → 보안 헤더 → 수집 동시 처리 상한 → 로그인 게이트 → 요청자 IP → 비밀번호 변경 게이트 → 라우터.
 # 강제 비밀번호 변경 게이트(로컬 모드) — 화이트리스트 외 API 를 차단
 app.add_middleware(PasswordChangeGateMiddleware)
 # 관리 감사 로그용 요청자 IP(contextvar)
 app.add_middleware(ClientIpMiddleware)
 # /api/v1/* 로그인 게이트 — 사용자 토큰 없는 요청은 401 (자체 토큰을 쓰는 경로만 예외)
 app.add_middleware(ApiAuthGateMiddleware)
+# 텔레메트리 수집 동시 처리 상한 — 넘친 수집 요청은 로그인 게이트 · 라우팅보다 앞에서 503 으로 돌려보낸다(TODO-AGT-005).
+# 보안 헤더 · CORS 안쪽이라 503 응답에도 그 헤더가 붙는다
+app.add_middleware(TelemetryAdmissionMiddleware)
 # 보안 헤더 — 게이트가 바로 돌려주는 401·403 응답에도 붙도록 게이트 바깥에 둔다
 app.add_middleware(SecurityHeadersMiddleware)
 
@@ -522,6 +526,29 @@ app.include_router(federation_export_router, prefix="/api/v1")
 app.include_router(impala_profile_router, prefix="/api/v1")
 app.include_router(change_mgmt_router, prefix="/api/v1")
 app.include_router(access_router, prefix="/api/v1")  # 데이터셋 이용 신청(TODO-083)
+
+
+# 호출이 가장 많은 경로 — 에이전트 런타임이 초당 수백~수천 번 부른다. Starlette 는 경로를 등록 순서대로 하나씩 맞춰 보므로
+# (경로 700여 개 중 170번째쯤) 이 경로들을 맨 앞으로 옮겨 요청마다 드는 비교를 없앤다(TODO-AGT-005). 같은 메서드로 이
+# 경로에 맞는 다른 라우트가 없어야 순서를 바꿔도 결과가 같다 — tests/test_agent_ingest_perf.py 가 확인한다.
+HOT_ROUTES = (
+    ("POST", "/api/v1/ai-agents/{name}/hook-events"),
+    ("POST", "/api/v1/ai-agents/{name}/invocations"),
+    ("POST", "/api/v1/ai-agents/{name}/invocations/batch"),
+    ("GET", "/api/v1/ai-agents/{name}/policy"),
+)
+
+
+def _prioritize_hot_routes() -> None:
+    hot = []
+    for method, path in HOT_ROUTES:
+        hot += [r for r in app.router.routes
+                if getattr(r, "path", None) == path and method in (getattr(r, "methods", None) or ())]
+    if hot:
+        app.router.routes[:] = hot + [r for r in app.router.routes if r not in hot]
+
+
+_prioritize_hot_routes()
 
 
 

@@ -1,6 +1,6 @@
 {
   "name": "argus-catalog-manual",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Argus Catalog — Antora-based user manual (HTML + PDF).",
   "private": true,
   "scripts": {

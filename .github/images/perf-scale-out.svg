@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 400" width="920" height="400" role="img" aria-label="멀티유저 × 멀티 에이전트 — 노드를 늘렸을 때 (scale out)" font-family="-apple-system, 'Segoe UI', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif">
+<title>멀티유저 × 멀티 에이전트 — 노드를 늘렸을 때 (scale out)</title>
+<desc>용량  2코어 (노드 1): 12.5,  4코어 (노드 2): 30,  8코어 (노드 4): 50,  16코어 (노드 8): 80 / 포화 때 저장되는 텔레메트리  2코어 (노드 1): 600,  4코어 (노드 2): 1,250,  8코어 (노드 4): 2,320,  16코어 (노드 8): 4,230</desc>
+<rect width="920" height="400" fill="#ffffff"/>
+<text x="24.0" y="32.0" font-size="16" text-anchor="start" fill="#191919" font-weight="600">멀티유저 × 멀티 에이전트 — 노드를 늘렸을 때 (scale out)</text>
+<text x="24.0" y="52.0" font-size="12" text-anchor="start" fill="#666666" font-weight="400">API 노드(2코어 · 2프로세스)를 1 · 2 · 4 · 8개로. PostgreSQL 16 은 따로 둔 4코어 · 16GB 한 대를 모든 노드가 함께 씁니다</text>
+<rect x="24.0" y="69.0" width="12" height="12" rx="2" fill="#257de0"/>
+<text x="41.0" y="79.0" font-size="12" text-anchor="start" fill="#191919" font-weight="400">2코어 노드를 늘림</text>
+<line x1="139.0" y1="74" x2="161.0" y2="74" stroke="#191919" stroke-width="2" stroke-dasharray="4 3"/>
+<text x="167.0" y="79.0" font-size="12" text-anchor="start" fill="#191919" font-weight="400">노드 1개 값에 비례</text>
+<text x="70.0" y="108.0" font-size="12" text-anchor="start" fill="#191919" font-weight="600">용량</text>
+<line x1="70.0" y1="352.0" x2="452.0" y2="352.0" stroke="#e6e6e6"/>
+<text x="64.0" y="356.0" font-size="11" text-anchor="end" fill="#666666" font-weight="400">0</text>
+<line x1="70.0" y1="294.5" x2="452.0" y2="294.5" stroke="#e6e6e6"/>
+<text x="64.0" y="298.5" font-size="11" text-anchor="end" fill="#666666" font-weight="400">25</text>
+<line x1="70.0" y1="237.0" x2="452.0" y2="237.0" stroke="#e6e6e6"/>
+<text x="64.0" y="241.0" font-size="11" text-anchor="end" fill="#666666" font-weight="400">50</text>
+<line x1="70.0" y1="179.5" x2="452.0" y2="179.5" stroke="#e6e6e6"/>
+<text x="64.0" y="183.5" font-size="11" text-anchor="end" fill="#666666" font-weight="400">75</text>
+<line x1="70.0" y1="122.0" x2="452.0" y2="122.0" stroke="#e6e6e6"/>
+<text x="64.0" y="126.0" font-size="11" text-anchor="end" fill="#666666" font-weight="400">100</text>
+<text x="452.0" y="108.0" font-size="11" text-anchor="end" fill="#666666" font-weight="400">턴/초</text>
+<path d="M100.8,352.0 v-24.8 a4,4 0 0 1 4,-4 h26.0 a4,4 0 0 1 4,4 v24.8 z" fill="#257de0"/>
+<text x="117.8" y="318.2" font-size="11" text-anchor="middle" fill="#191919" font-weight="600">12.5</text>
+<text x="117.8" y="368.0" font-size="12" text-anchor="middle" fill="#191919" font-weight="400">2코어 (노드 1)</text>
+<path d="M196.2,352.0 v-65.0 a4,4 0 0 1 4,-4 h26.0 a4,4 0 0 1 4,4 v65.0 z" fill="#257de0"/>
+<text x="213.2" y="278.0" font-size="11" text-anchor="middle" fill="#191919" font-weight="600">30</text>
+<line x1="191.2" y1="294.5" x2="235.2" y2="294.5" stroke="#191919" stroke-width="2" stroke-dasharray="4 3"/>
+<text x="213.2" y="368.0" font-size="12" text-anchor="middle" fill="#191919" font-weight="400">4코어 (노드 2)</text>
+<path d="M291.8,352.0 v-111.0 a4,4 0 0 1 4,-4 h26.0 a4,4 0 0 1 4,4 v111.0 z" fill="#257de0"/>
+<text x="308.8" y="231.0" font-size="11" text-anchor="middle" fill="#191919" font-weight="600">50</text>
+<line x1="286.8" y1="237.0" x2="330.8" y2="237.0" stroke="#191919" stroke-width="2" stroke-dasharray="4 3"/>
+<text x="308.8" y="368.0" font-size="12" text-anchor="middle" fill="#191919" font-weight="400">8코어 (노드 4)</text>
+<path d="M387.2,352.0 v-180.0 a4,4 0 0 1 4,-4 h26.0 a4,4 0 0 1 4,4 v180.0 z" fill="#257de0"/>
+<text x="404.2" y="163.0" font-size="11" text-anchor="middle" fill="#191919" font-weight="600">80</text>
+<line x1="382.2" y1="122.0" x2="426.2" y2="122.0" stroke="#191919" stroke-width="2" stroke-dasharray="4 3"/>
+<text x="404.2" y="368.0" font-size="12" text-anchor="middle" fill="#191919" font-weight="400">16코어 (노드 8)</text>
+<line x1="70.0" y1="352.0" x2="452.0" y2="352.0" stroke="#666666"/>
+<text x="261.0" y="386.0" font-size="11" text-anchor="middle" fill="#666666" font-weight="400">API 총 코어 수</text>
+<text x="506.0" y="108.0" font-size="12" text-anchor="start" fill="#191919" font-weight="600">포화 때 저장되는 텔레메트리</text>
+<line x1="506.0" y1="352.0" x2="888.0" y2="352.0" stroke="#e6e6e6"/>
+<text x="500.0" y="356.0" font-size="11" text-anchor="end" fill="#666666" font-weight="400">0</text>
+<line x1="506.0" y1="306.0" x2="888.0" y2="306.0" stroke="#e6e6e6"/>
+<text x="500.0" y="310.0" font-size="11" text-anchor="end" fill="#666666" font-weight="400">1,000</text>
+<line x1="506.0" y1="260.0" x2="888.0" y2="260.0" stroke="#e6e6e6"/>
+<text x="500.0" y="264.0" font-size="11" text-anchor="end" fill="#666666" font-weight="400">2,000</text>
+<line x1="506.0" y1="214.0" x2="888.0" y2="214.0" stroke="#e6e6e6"/>
+<text x="500.0" y="218.0" font-size="11" text-anchor="end" fill="#666666" font-weight="400">3,000</text>
+<line x1="506.0" y1="168.0" x2="888.0" y2="168.0" stroke="#e6e6e6"/>
+<text x="500.0" y="172.0" font-size="11" text-anchor="end" fill="#666666" font-weight="400">4,000</text>
+<line x1="506.0" y1="122.0" x2="888.0" y2="122.0" stroke="#e6e6e6"/>
+<text x="500.0" y="126.0" font-size="11" text-anchor="end" fill="#666666" font-weight="400">5,000</text>
+<text x="888.0" y="108.0" font-size="11" text-anchor="end" fill="#666666" font-weight="400">건/초</text>
+<path d="M536.8,352.0 v-23.6 a4,4 0 0 1 4,-4 h26.0 a4,4 0 0 1 4,4 v23.6 z" fill="#257de0"/>
+<text x="553.8" y="319.4" font-size="11" text-anchor="middle" fill="#191919" font-weight="600">600</text>
+<text x="553.8" y="368.0" font-size="12" text-anchor="middle" fill="#191919" font-weight="400">2코어 (노드 1)</text>
+<path d="M632.2,352.0 v-53.5 a4,4 0 0 1 4,-4 h26.0 a4,4 0 0 1 4,4 v53.5 z" fill="#257de0"/>
+<text x="649.2" y="289.5" font-size="11" text-anchor="middle" fill="#191919" font-weight="600">1,250</text>
+<line x1="627.2" y1="296.8" x2="671.2" y2="296.8" stroke="#191919" stroke-width="2" stroke-dasharray="4 3"/>
+<text x="649.2" y="368.0" font-size="12" text-anchor="middle" fill="#191919" font-weight="400">4코어 (노드 2)</text>
+<path d="M727.8,352.0 v-102.7 a4,4 0 0 1 4,-4 h26.0 a4,4 0 0 1 4,4 v102.7 z" fill="#257de0"/>
+<text x="744.8" y="235.6" font-size="11" text-anchor="middle" fill="#191919" font-weight="600">2,320</text>
+<line x1="722.8" y1="241.6" x2="766.8" y2="241.6" stroke="#191919" stroke-width="2" stroke-dasharray="4 3"/>
+<text x="744.8" y="368.0" font-size="12" text-anchor="middle" fill="#191919" font-weight="400">8코어 (노드 4)</text>
+<path d="M823.2,352.0 v-190.6 a4,4 0 0 1 4,-4 h26.0 a4,4 0 0 1 4,4 v190.6 z" fill="#257de0"/>
+<text x="840.2" y="152.4" font-size="11" text-anchor="middle" fill="#191919" font-weight="600">4,230</text>
+<line x1="818.2" y1="131.2" x2="862.2" y2="131.2" stroke="#191919" stroke-width="2" stroke-dasharray="4 3"/>
+<text x="840.2" y="368.0" font-size="12" text-anchor="middle" fill="#191919" font-weight="400">16코어 (노드 8)</text>
+<line x1="506.0" y1="352.0" x2="888.0" y2="352.0" stroke="#666666"/>
+<text x="697.0" y="386.0" font-size="11" text-anchor="middle" fill="#666666" font-weight="400">API 총 코어 수</text>
+</svg>

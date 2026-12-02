@@ -4,7 +4,7 @@
 
     <groupId>io.datadynamics.argus.catalog.collector</groupId>
     <artifactId>hive-query-hook</artifactId>
-    <version>1.0.1</version>
+    <version>1.0.2</version>
     <packaging>jar</packaging>
     <name>Hive Query Audit Hook</name>
 

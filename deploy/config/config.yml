@@ -43,8 +43,8 @@ database:
   username: ${db.username:argus}
   password: ${db.password:argus}
   pool:
-    size: ${db.pool.size:20}
-    max_overflow: ${db.pool.max_overflow:20}
+    size: ${db.pool.size:40}
+    max_overflow: ${db.pool.max_overflow:0}
     timeout: ${db.pool.timeout:10}
     recycle: ${db.pool.recycle:3600}
   echo: ${db.echo:false}
@@ -95,5 +95,7 @@ agents:
   telemetry_admission:
     max_concurrent: ${agents.telemetry_admission.max_concurrent:0}
     queue_timeout_seconds: ${agents.telemetry_admission.queue_timeout_seconds:2}
+  # 수집 권한 확인용 에이전트 캐시 수명(초, 프로세스마다). 0 = 요청마다 DB 에서 읽음. 소유자 변경 · 삭제가 다른 프로세스에 이만큼 늦게 반영된다.
+  telemetry_sender_cache_seconds: ${agents.telemetry_sender_cache_seconds:5}
   # 보존 기간을 정하지 않은 에이전트의 호출 원장·집행 훅 이벤트 보존 기간(일). 0 = 지우지 않음. 에이전트의 값이 우선한다.
   log_retention_days: ${agents.log_retention_days:365}

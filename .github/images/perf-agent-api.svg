@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 320" width="820" height="320" role="img" aria-label="AI 에이전트 연동 API — 시나리오별 처리량" font-family="-apple-system, 'Segoe UI', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif">
+<title>AI 에이전트 연동 API — 시나리오별 처리량</title>
+<desc>정책 받기 동시 10 662 rps · p95 0.018초; 수집 중 정책 받기 (수집 2 + 정책 10) 514 rps · 0.024초; 정책 받기 동시 200 475 rps · 1.57초; 호출 기록 수집 동시 10 · 누적 100만 건 188 rps · 0.065초; 호출 기록 수집 동시 10 · 누적 0건 187 rps · 0.066초; 미터링 조회 · 누적 100만 건 141 rps · 0.017초</desc>
+<rect width="820" height="320" fill="#ffffff"/>
+<text x="24.0" y="32.0" font-size="16" text-anchor="start" fill="#191919" font-weight="600">AI 에이전트 연동 API — 시나리오별 처리량</text>
+<text x="24.0" y="52.0" font-size="12" text-anchor="start" fill="#666666" font-weight="400">PostgreSQL 16 · 백엔드 · 부하기를 같은 2코어에 둔 조건 (묶음 수집은 단위가 달라 표에만 있습니다)</text>
+<line x1="324.0" y1="70" x2="324.0" y2="280" stroke="#e6e6e6"/>
+<text x="324.0" y="296.0" font-size="11" text-anchor="middle" fill="#666666" font-weight="400">0</text>
+<line x1="410.5" y1="70" x2="410.5" y2="280" stroke="#e6e6e6"/>
+<text x="410.5" y="296.0" font-size="11" text-anchor="middle" fill="#666666" font-weight="400">200</text>
+<line x1="497.0" y1="70" x2="497.0" y2="280" stroke="#e6e6e6"/>
+<text x="497.0" y="296.0" font-size="11" text-anchor="middle" fill="#666666" font-weight="400">400</text>
+<line x1="583.5" y1="70" x2="583.5" y2="280" stroke="#e6e6e6"/>
+<text x="583.5" y="296.0" font-size="11" text-anchor="middle" fill="#666666" font-weight="400">600</text>
+<line x1="670.0" y1="70" x2="670.0" y2="280" stroke="#e6e6e6"/>
+<text x="670.0" y="296.0" font-size="11" text-anchor="middle" fill="#666666" font-weight="400">800</text>
+<text x="670.0" y="312.0" font-size="11" text-anchor="end" fill="#666666" font-weight="400">초당 요청 수 (rps)</text>
+<text x="314.0" y="98.0" font-size="12" text-anchor="end" fill="#191919" font-weight="400">정책 받기 동시 10</text>
+<path d="M324.0,85.0 h282.3 a4,4 0 0 1 4,4 v8.0 a4,4 0 0 1 -4,4 h-282.3 z" fill="#257de0"/>
+<text x="618.3" y="98.0" font-size="12" text-anchor="start" fill="#191919" font-weight="600">662 rps · p95 0.018초</text>
+<text x="314.0" y="132.0" font-size="12" text-anchor="end" fill="#191919" font-weight="400">수집 중 정책 받기 (수집 2 + 정책 10)</text>
+<path d="M324.0,119.0 h218.3 a4,4 0 0 1 4,4 v8.0 a4,4 0 0 1 -4,4 h-218.3 z" fill="#257de0"/>
+<text x="554.3" y="132.0" font-size="12" text-anchor="start" fill="#191919" font-weight="600">514 rps · 0.024초</text>
+<text x="314.0" y="166.0" font-size="12" text-anchor="end" fill="#191919" font-weight="400">정책 받기 동시 200</text>
+<path d="M324.0,153.0 h201.4 a4,4 0 0 1 4,4 v8.0 a4,4 0 0 1 -4,4 h-201.4 z" fill="#257de0"/>
+<text x="537.4" y="166.0" font-size="12" text-anchor="start" fill="#191919" font-weight="600">475 rps · 1.57초</text>
+<text x="314.0" y="200.0" font-size="12" text-anchor="end" fill="#191919" font-weight="400">호출 기록 수집 동시 10 · 누적 100만 건</text>
+<path d="M324.0,187.0 h77.3 a4,4 0 0 1 4,4 v8.0 a4,4 0 0 1 -4,4 h-77.3 z" fill="#257de0"/>
+<text x="413.3" y="200.0" font-size="12" text-anchor="start" fill="#191919" font-weight="600">188 rps · 0.065초</text>
+<text x="314.0" y="234.0" font-size="12" text-anchor="end" fill="#191919" font-weight="400">호출 기록 수집 동시 10 · 누적 0건</text>
+<path d="M324.0,221.0 h76.9 a4,4 0 0 1 4,4 v8.0 a4,4 0 0 1 -4,4 h-76.9 z" fill="#257de0"/>
+<text x="412.9" y="234.0" font-size="12" text-anchor="start" fill="#191919" font-weight="600">187 rps · 0.066초</text>
+<text x="314.0" y="268.0" font-size="12" text-anchor="end" fill="#191919" font-weight="400">미터링 조회 · 누적 100만 건</text>
+<path d="M324.0,255.0 h57.0 a4,4 0 0 1 4,4 v8.0 a4,4 0 0 1 -4,4 h-57.0 z" fill="#257de0"/>
+<text x="393.0" y="268.0" font-size="12" text-anchor="start" fill="#191919" font-weight="600">141 rps · 0.017초</text>
+<line x1="324" y1="70" x2="324" y2="280" stroke="#666666"/>
+</svg>

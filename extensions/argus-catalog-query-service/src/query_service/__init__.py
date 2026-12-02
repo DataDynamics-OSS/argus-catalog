@@ -5,4 +5,4 @@
 저장만 한다. 모든 파싱(lineage, 관계)은 내장 스케줄러 배치가 query_history 를 읽어 수행한다.
 """
 
-__version__ = "1.0.1"
+__version__ = "1.0.2"

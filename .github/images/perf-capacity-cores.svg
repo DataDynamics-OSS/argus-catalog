@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 380" width="820" height="380" role="img" aria-label="멀티유저 × 멀티 에이전트 — 사양별 용량 (scale up)" font-family="-apple-system, 'Segoe UI', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif">
+<title>멀티유저 × 멀티 에이전트 — 사양별 용량 (scale up)</title>
+<desc>용량 1.0.1 2코어: 7.5, 1.0.1 4코어: 20, 1.0.1 8코어: 40, 1.0.1 16코어: 80, 1.0.2 2코어: 12.5, 1.0.2 4코어: 35, 1.0.2 8코어: 70, 1.0.2 16코어: 120 / 포화 때 저장되는 텔레메트리 1.0.1 2코어: 340, 1.0.1 4코어: 625, 1.0.1 8코어: 1,350, 1.0.1 16코어: 2,500, 1.0.2 2코어: 480, 1.0.2 4코어: 1,050, 1.0.2 8코어: 1,850, 1.0.2 16코어: 3,590</desc>
+<rect width="820" height="380" fill="#ffffff"/>
+<text x="24.0" y="32.0" font-size="16" text-anchor="start" fill="#191919" font-weight="600">멀티유저 × 멀티 에이전트 — 사양별 용량 (scale up)</text>
+<text x="24.0" y="52.0" font-size="12" text-anchor="start" fill="#666666" font-weight="400">서버와 PostgreSQL 16 을 같은 코어 묶음에 둔 한 대. 기준을 모두 지키는 가장 높은 부하</text>
+<rect x="24.0" y="69.0" width="12" height="12" rx="2" fill="#f47230"/>
+<text x="41.0" y="79.0" font-size="12" text-anchor="start" fill="#191919" font-weight="400">1.0.1</text>
+<rect x="103.0" y="69.0" width="12" height="12" rx="2" fill="#00b894"/>
+<text x="120.0" y="79.0" font-size="12" text-anchor="start" fill="#191919" font-weight="400">1.0.2</text>
+<text x="70.0" y="108.0" font-size="12" text-anchor="start" fill="#191919" font-weight="600">용량</text>
+<line x1="70.0" y1="332.0" x2="402.0" y2="332.0" stroke="#e6e6e6"/>
+<text x="64.0" y="336.0" font-size="11" text-anchor="end" fill="#666666" font-weight="400">0</text>
+<line x1="70.0" y1="262.0" x2="402.0" y2="262.0" stroke="#e6e6e6"/>
+<text x="64.0" y="266.0" font-size="11" text-anchor="end" fill="#666666" font-weight="400">50</text>
+<line x1="70.0" y1="192.0" x2="402.0" y2="192.0" stroke="#e6e6e6"/>
+<text x="64.0" y="196.0" font-size="11" text-anchor="end" fill="#666666" font-weight="400">100</text>
+<line x1="70.0" y1="122.0" x2="402.0" y2="122.0" stroke="#e6e6e6"/>
+<text x="64.0" y="126.0" font-size="11" text-anchor="end" fill="#666666" font-weight="400">150</text>
+<text x="402.0" y="108.0" font-size="11" text-anchor="end" fill="#666666" font-weight="400">턴/초</text>
+<path d="M81.0,332.0 v-6.5 a4,4 0 0 1 4,-4 h21.5 a4,4 0 0 1 4,4 v6.5 z" fill="#f47230"/>
+<text x="95.8" y="316.5" font-size="11" text-anchor="middle" fill="#191919" font-weight="600">7.5</text>
+<path d="M112.5,332.0 v-13.5 a4,4 0 0 1 4,-4 h21.5 a4,4 0 0 1 4,4 v13.5 z" fill="#00b894"/>
+<text x="127.2" y="309.5" font-size="11" text-anchor="middle" fill="#191919" font-weight="600">12.5</text>
+<text x="111.5" y="348.0" font-size="12" text-anchor="middle" fill="#191919" font-weight="400">2코어</text>
+<path d="M164.0,332.0 v-24.0 a4,4 0 0 1 4,-4 h21.5 a4,4 0 0 1 4,4 v24.0 z" fill="#f47230"/>
+<text x="178.8" y="299.0" font-size="11" text-anchor="middle" fill="#191919" font-weight="600">20</text>
+<path d="M195.5,332.0 v-45.0 a4,4 0 0 1 4,-4 h21.5 a4,4 0 0 1 4,4 v45.0 z" fill="#00b894"/>
+<text x="210.2" y="278.0" font-size="11" text-anchor="middle" fill="#191919" font-weight="600">35</text>
+<text x="194.5" y="348.0" font-size="12" text-anchor="middle" fill="#191919" font-weight="400">4코어</text>
+<path d="M247.0,332.0 v-52.0 a4,4 0 0 1 4,-4 h21.5 a4,4 0 0 1 4,4 v52.0 z" fill="#f47230"/>
+<text x="261.8" y="271.0" font-size="11" text-anchor="middle" fill="#191919" font-weight="600">40</text>
+<path d="M278.5,332.0 v-94.0 a4,4 0 0 1 4,-4 h21.5 a4,4 0 0 1 4,4 v94.0 z" fill="#00b894"/>
+<text x="293.2" y="229.0" font-size="11" text-anchor="middle" fill="#191919" font-weight="600">70</text>
+<text x="277.5" y="348.0" font-size="12" text-anchor="middle" fill="#191919" font-weight="400">8코어</text>
+<path d="M330.0,332.0 v-108.0 a4,4 0 0 1 4,-4 h21.5 a4,4 0 0 1 4,4 v108.0 z" fill="#f47230"/>
+<text x="344.8" y="215.0" font-size="11" text-anchor="middle" fill="#191919" font-weight="600">80</text>
+<path d="M361.5,332.0 v-164.0 a4,4 0 0 1 4,-4 h21.5 a4,4 0 0 1 4,4 v164.0 z" fill="#00b894"/>
+<text x="376.2" y="159.0" font-size="11" text-anchor="middle" fill="#191919" font-weight="600">120</text>
+<text x="360.5" y="348.0" font-size="12" text-anchor="middle" fill="#191919" font-weight="400">16코어</text>
+<line x1="70.0" y1="332.0" x2="402.0" y2="332.0" stroke="#666666"/>
+<text x="456.0" y="108.0" font-size="12" text-anchor="start" fill="#191919" font-weight="600">포화 때 저장되는 텔레메트리</text>
+<line x1="456.0" y1="332.0" x2="788.0" y2="332.0" stroke="#e6e6e6"/>
+<text x="450.0" y="336.0" font-size="11" text-anchor="end" fill="#666666" font-weight="400">0</text>
+<line x1="456.0" y1="279.5" x2="788.0" y2="279.5" stroke="#e6e6e6"/>
+<text x="450.0" y="283.5" font-size="11" text-anchor="end" fill="#666666" font-weight="400">1,000</text>
+<line x1="456.0" y1="227.0" x2="788.0" y2="227.0" stroke="#e6e6e6"/>
+<text x="450.0" y="231.0" font-size="11" text-anchor="end" fill="#666666" font-weight="400">2,000</text>
+<line x1="456.0" y1="174.5" x2="788.0" y2="174.5" stroke="#e6e6e6"/>
+<text x="450.0" y="178.5" font-size="11" text-anchor="end" fill="#666666" font-weight="400">3,000</text>
+<line x1="456.0" y1="122.0" x2="788.0" y2="122.0" stroke="#e6e6e6"/>
+<text x="450.0" y="126.0" font-size="11" text-anchor="end" fill="#666666" font-weight="400">4,000</text>
+<text x="788.0" y="108.0" font-size="11" text-anchor="end" fill="#666666" font-weight="400">건/초</text>
+<path d="M467.0,332.0 v-13.9 a4,4 0 0 1 4,-4 h21.5 a4,4 0 0 1 4,4 v13.9 z" fill="#f47230"/>
+<text x="481.8" y="309.1" font-size="11" text-anchor="middle" fill="#191919" font-weight="600">340</text>
+<path d="M498.5,332.0 v-21.2 a4,4 0 0 1 4,-4 h21.5 a4,4 0 0 1 4,4 v21.2 z" fill="#00b894"/>
+<text x="513.2" y="301.8" font-size="11" text-anchor="middle" fill="#191919" font-weight="600">480</text>
+<text x="497.5" y="348.0" font-size="12" text-anchor="middle" fill="#191919" font-weight="400">2코어</text>
+<path d="M550.0,332.0 v-28.8 a4,4 0 0 1 4,-4 h21.5 a4,4 0 0 1 4,4 v28.8 z" fill="#f47230"/>
+<text x="564.8" y="294.2" font-size="11" text-anchor="middle" fill="#191919" font-weight="600">625</text>
+<path d="M581.5,332.0 v-51.1 a4,4 0 0 1 4,-4 h21.5 a4,4 0 0 1 4,4 v51.1 z" fill="#00b894"/>
+<text x="596.2" y="271.9" font-size="11" text-anchor="middle" fill="#191919" font-weight="600">1,050</text>
+<text x="580.5" y="348.0" font-size="12" text-anchor="middle" fill="#191919" font-weight="400">4코어</text>
+<path d="M633.0,332.0 v-66.9 a4,4 0 0 1 4,-4 h21.5 a4,4 0 0 1 4,4 v66.9 z" fill="#f47230"/>
+<text x="647.8" y="256.1" font-size="11" text-anchor="middle" fill="#191919" font-weight="600">1,350</text>
+<path d="M664.5,332.0 v-93.1 a4,4 0 0 1 4,-4 h21.5 a4,4 0 0 1 4,4 v93.1 z" fill="#00b894"/>
+<text x="679.2" y="229.9" font-size="11" text-anchor="middle" fill="#191919" font-weight="600">1,850</text>
+<text x="663.5" y="348.0" font-size="12" text-anchor="middle" fill="#191919" font-weight="400">8코어</text>
+<path d="M716.0,332.0 v-127.2 a4,4 0 0 1 4,-4 h21.5 a4,4 0 0 1 4,4 v127.2 z" fill="#f47230"/>
+<text x="730.8" y="195.8" font-size="11" text-anchor="middle" fill="#191919" font-weight="600">2,500</text>
+<path d="M747.5,332.0 v-184.5 a4,4 0 0 1 4,-4 h21.5 a4,4 0 0 1 4,4 v184.5 z" fill="#00b894"/>
+<text x="762.2" y="138.5" font-size="11" text-anchor="middle" fill="#191919" font-weight="600">3,590</text>
+<text x="746.5" y="348.0" font-size="12" text-anchor="middle" fill="#191919" font-weight="400">16코어</text>
+<line x1="456.0" y1="332.0" x2="788.0" y2="332.0" stroke="#666666"/>
+</svg>

@@ -6,6 +6,22 @@
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-03
+
+### Changed
+- **텔레메트리 수집 요청당 비용 줄이기**: 호출 기록 · 훅 이벤트 수집이 요청마다 같은 에이전트를 두 번 읽던 것을 한 번으로 줄이고
+  (권한 확인에 필요한 id · 등록자 · 소유자만), 그 값을 프로세스 메모리에 잠깐 둔다 — 설정 `agents.telemetry_sender_cache_seconds`(기본 5초, 0 = 끔).
+  같은 프로세스에서 에이전트를 고치거나 지우면 바로 비우고, **다른 프로세스에는 소유자 변경 · 삭제가 최대 이 시간만큼 늦게 반영된다**.
+  호출이 가장 많은 네 경로(훅 이벤트 · 호출 기록 · 호출 기록 묶음 수집, 정책 받기)를 경로 목록 맨 앞에 둔다.
+  멀티유저 × 멀티 에이전트 부하의 용량이 2 · 4 · 8 · 16코어에서 7.5 · 20 · 40 · 80 → 12.5 · 35 · 70 · 120턴/초가 됐다(README 성능 시험)
+- **넘친 텔레메트리 수집 요청을 요청 처리 맨 앞에서 돌려보내기**: 동시 처리 상한을 넘은 수집 요청은 경로 찾기 · 로그인 확인 ·
+  DB 세션 생성을 거치지 않고 바로 503 + `Retry-After: 1` 을 받는다 — 거절에 쓰던 CPU 를 저장에 쓴다.
+  4코어에서 밀려드는 과부하(60워크플로/초)의 저장량이 336 → 963건/초.
+  **수집이 밀려 있는 동안에는 인증되지 않은 수집 요청과 속도 제한에 걸릴 요청도 401 · 429 가 아니라 503 을 받는다**(자리가 있으면 예전과 같다)
+- **DB 연결 풀 기본값을 40 + 0 으로(예전 20 + 20)**: 초과분 연결은 반납될 때 닫히고 다시 맺을 때마다 접속 · 인증을 되풀이했다.
+  프로세스당 최대 연결 수(40)는 그대로다. **한 번 늘어난 연결을 `db.pool.recycle` 때까지 유지하므로 한가할 때의 연결 수는 예전보다 많을 수 있다** —
+  설정 파일에 `db.pool.size` · `db.pool.max_overflow` 를 직접 적어 둔 설치는 그 값이 그대로 쓰인다
+
 ## [1.0.1] - 2026-12-02
 
 ### Changed
@@ -1565,7 +1581,8 @@
 - **알림** — 스키마 변경 영향 분석 + 품질 실패 트리거, Webhook 통지
 - 백엔드(FastAPI) · 프론트엔드(Next.js) · Python SDK(`argus-model`) · AI 에이전트 구성
 
-[Unreleased]: https://github.com/DataDynamics-OSS/argus-catalog/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/DataDynamics-OSS/argus-catalog/compare/v1.0.2...HEAD
+[1.0.2]: https://github.com/DataDynamics-OSS/argus-catalog/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/DataDynamics-OSS/argus-catalog/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/DataDynamics-OSS/argus-catalog/compare/v0.9.0...v1.0.0
 [0.9.0]: https://github.com/DataDynamics-OSS/argus-catalog/compare/v0.8.0...v0.9.0

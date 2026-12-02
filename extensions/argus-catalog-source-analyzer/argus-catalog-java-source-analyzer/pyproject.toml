@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "argus-catalog-java-source-analyzer"
-version = "1.0.1"
+version = "1.0.2"
 description = "Java source code analyzer for extracting ORM table mappings (JPA, MyBatis, JDBC)"
 license = {text = "Apache-2.0"}
 authors = [{name = "Data Dynamics Inc."}]

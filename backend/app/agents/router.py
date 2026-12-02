@@ -20,7 +20,16 @@ from fastapi.responses import PlainTextResponse, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agents import bulk, card_import, discovery, manifest, policy_cache, service, views
+from app.agents import (
+    bulk,
+    card_import,
+    discovery,
+    manifest,
+    policy_cache,
+    sender_cache,
+    service,
+    views,
+)
 from app.agents.models import AIAgent
 from app.agents.schemas import (
     AgentResourceUsage,
@@ -96,20 +105,28 @@ async def _assert_agent_editor(session: AsyncSession, name: str, current: TokenU
     return agent
 
 
-async def _assert_telemetry_sender(session: AsyncSession, name: str, current: TokenUser) -> bool:
+async def _assert_telemetry_sender(session: AsyncSession, name: str, current: TokenUser) -> int | None:
     """호출 기록 · 훅 이벤트 수집 가드 — 등록된 에이전트면 관리자 · 등록자 · 소유자만(아니면 403, DEF-125).
 
     외부 런타임은 그 에이전트 소유자나 관리자에게 발급된 API 키로 보낸다. 아무 로그인 사용자나 남의 에이전트
-    지표(호출 수 · 비용 · 평판)와 집행 기록을 꾸며 넣지 못하게 한다. 카탈로그에 없는 이름이면 False —
-    호출한 쪽이 '미등록 에이전트' 로 기록하고 404 를 돌려준다(발견 기능은 그대로).
+    지표(호출 수 · 비용 · 평판)와 집행 기록을 꾸며 넣지 못하게 한다. 등록된 에이전트면 그 id 를 돌려주고(저장 함수가
+    다시 조회하지 않게), 카탈로그에 없는 이름이면 None — 호출한 쪽이 '미등록 에이전트' 로 기록하고 404 를 돌려준다.
+
+    권한 확인에 필요한 세 값만 읽어 ``sender_cache`` 에 잠깐 둔다(TODO-AGT-005) — 수집은 초당 수백~수천 건이고
+    같은 에이전트가 되풀이된다.
     """
-    agent = (await session.execute(select(AIAgent).where(AIAgent.name == name))).scalars().first()
-    if agent is None:
-        return False
-    if not manifest._can_edit(agent, current):
+    sender = sender_cache.get(name)
+    if sender is None:
+        row = (await session.execute(
+            select(AIAgent.id, AIAgent.created_by, AIAgent.owner_email).where(AIAgent.name == name))).first()
+        if row is None:
+            return None
+        sender = sender_cache.Sender(row[0], row[1], row[2])
+        sender_cache.put(name, sender)
+    if not manifest._can_edit(sender, current):
         logger.warning("AI Agent 텔레메트리 수집 거부(403): %s (요청자 %s)", name, current.username)
         raise PermissionDenied("에이전트의 등록자·소유자 또는 관리자만 호출 기록을 보낼 수 있습니다.", user=current, kind="OWNER", key="AI 에이전트 소유자")
-    return True
+    return sender.agent_id
 
 
 # ---------------------------------------------------------------------------
@@ -770,8 +787,8 @@ async def ingest_ai_agent_invocation(
     """외부 런타임이 호출 텔레메트리를 push 한다(미터링 누적 — 관측 캐시·평판은 백그라운드 갱신)."""
     logger.debug("POST /ai-agents/%s/invocations: status=%s", name, req.status)
     check_telemetry_rate(_caller.username)
-    registered = await _assert_telemetry_sender(session, name, _caller)
-    if not registered or not await service.ingest_invocation(session, name, req):
+    agent_id = await _assert_telemetry_sender(session, name, _caller)
+    if agent_id is None or not await service.ingest_invocation(session, name, req, agent_id=agent_id):
         # 카탈로그에 없는 에이전트 — 응답은 404 그대로, 이름은 '미등록 에이전트'로 기록
         await discovery.record(session, name, "invocation", _caller.username, req.consumer)
         raise HTTPException(status_code=404, detail=_NOT_FOUND.format(name=name))
@@ -785,8 +802,8 @@ async def ingest_ai_agent_invocation_batch(
     """호출 텔레메트리 묶음(최대 1000건)을 한 요청으로 받는다. 속도 제한은 건수만큼 센다."""
     logger.debug("POST /ai-agents/%s/invocations/batch: %d건", name, len(req.items))
     check_telemetry_rate(_caller.username, cost=len(req.items))
-    registered = await _assert_telemetry_sender(session, name, _caller)
-    count = await service.ingest_invocations(session, name, req.items) if registered else None
+    agent_id = await _assert_telemetry_sender(session, name, _caller)
+    count = await service.ingest_invocations(session, name, req.items, agent_id=agent_id) if agent_id is not None else None
     if count is None:
         await discovery.record(session, name, "invocation", _caller.username, req.items[0].consumer)
         raise HTTPException(status_code=404, detail=_NOT_FOUND.format(name=name))
@@ -866,8 +883,8 @@ async def ingest_ai_agent_hook_event(
     """외부 런타임의 인라인 훅이 집행 결과(허용/차단/마스킹/HITL 등)를 보고한다."""
     logger.debug("POST /ai-agents/%s/hook-events: %s/%s", name, req.stage, req.decision)
     check_telemetry_rate(_caller.username)
-    registered = await _assert_telemetry_sender(session, name, _caller)
-    ev = await service.ingest_hook_event(session, name, req) if registered else None
+    agent_id = await _assert_telemetry_sender(session, name, _caller)
+    ev = await service.ingest_hook_event(session, name, req, agent_id=agent_id) if agent_id is not None else None
     if not ev:
         await discovery.record(session, name, "hook_event", _caller.username, req.consumer)
         raise HTTPException(status_code=404, detail=_NOT_FOUND.format(name=name))

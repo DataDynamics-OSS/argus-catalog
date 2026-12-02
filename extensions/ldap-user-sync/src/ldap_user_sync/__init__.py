@@ -8,4 +8,4 @@ LDAP 을 사용자 원천(source of truth)으로 삼아:
 모든 변경은 catalog REST API 를 관리자 권한으로 호출해 수행하며, 토큰 만료는 자동 갱신한다.
 """
 
-__version__ = "1.0.1"
+__version__ = "1.0.2"
